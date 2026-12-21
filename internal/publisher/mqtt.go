@@ -138,6 +138,7 @@ func BuildDiscoveryConfigsWithOptions(v VehicleMeta, opts DiscoveryOptions) []Di
 		{key: "ac_on", name: "AC Status", icon: "mdi:air-conditioner"},
 		{key: "sentry_mode", name: "Sentry Status", icon: "mdi:shield-car"},
 		{key: "maintenance_due", name: "Maintenance Due", deviceClass: "problem"},
+		{key: "account_auth_ok", name: "Account Auth OK", deviceClass: "connectivity", icon: "mdi:key-check"},
 	}
 	for _, b := range binSensors {
 		uid := fmt.Sprintf("mimate_%d_%s", v.ID, b.key)
@@ -282,6 +283,11 @@ func BuildTelemetryMessages(vehicleID int64, snap provider.TelemetrySnapshot, co
 	addStr(&msgs, "availability", "online")
 	addStr(&msgs, "state", collectorState)
 	addStr(&msgs, "vehicle_activity", activity)
+	if collectorState == "AuthExpired" {
+		addStr(&msgs, "account_auth_ok", "OFF")
+	} else {
+		addStr(&msgs, "account_auth_ok", "ON")
+	}
 	if snap.Gear != "" {
 		addStr(&msgs, "gear", snap.Gear)
 	}

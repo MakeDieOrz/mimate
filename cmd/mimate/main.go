@@ -54,6 +54,10 @@ func main() {
 		err = cmdServe(ctx, args)
 	case "account":
 		err = cmdAccount(ctx, args)
+	case "vault":
+		err = cmdVault(ctx, args)
+	case "export":
+		err = cmdExport(ctx, args)
 	case "sync":
 		err = cmdSync(ctx, args)
 	case "probe":
@@ -96,8 +100,10 @@ Usage:
 Commands:
   serve        Start daemon, minimal HTMX admin UI, read-only API, and optional /mcp
   account      Manage encrypted Xiaomi accounts in PostgreSQL (import-env)
+  vault        Manage encrypted credential vault (rotate)
+  export       Export zero-secret JSON bundle of analytics & config (--out, --mock)
   sync         Run cloud history sync, live poll, --backfill, or --recalculate against PostgreSQL
-  probe        Read-only protocol & sleep diagnostics (init-env | login | register-device | vehicles | snapshot | charging-iids | sleep-check | trips | charges | home-charger | ad | maintenance | configs | photos | inbox)
+  probe        Read-only protocol & sleep diagnostics (init-env | login | register-device | vehicles | snapshot | charging-iids | charging-diff | sleep-check | trips | charges | home-charger | ad | maintenance | configs | photos | inbox)
   mcp          Start read-only zero-wake MCP server (--stdio, --mock)
   status       Show latest cached vehicle status (--vehicle-id, --json, --mock)
   trips        Query recorded drives (--vehicle-id, --limit, --json, --mock)
@@ -149,6 +155,7 @@ func cmdServe(ctx context.Context, args []string) error {
 	sched := engine.NewSleepSafeScheduler(engine.DefaultConfig())
 	var adminStore web.AdminStore
 	var onSync func(context.Context)
+	var testNotifier func(context.Context) error
 	if !*useMock {
 		rwDSN := os.Getenv("MIMATE_DATABASE_URL")
 		if rwDSN != "" {
@@ -161,30 +168,52 @@ func cmdServe(ctx context.Context, args []string) error {
 					collectorCfg := collector.DefaultConfig()
 					var runner *collector.Runner
 
+					var pubs []publisher.Publisher
 					if whURL := strings.TrimSpace(os.Getenv("MIMATE_WEBHOOK_URL")); whURL != "" {
-						var allowed []string
-						for _, h := range strings.Split(os.Getenv("MIMATE_WEBHOOK_ALLOWED_HOSTS"), ",") {
-							if h = strings.TrimSpace(h); h != "" {
-								allowed = append(allowed, h)
-							}
-						}
 						whPub, werr := publisher.NewWebhookPublisher(publisher.WebhookConfig{
 							URL:          whURL,
 							Secret:       os.Getenv("MIMATE_WEBHOOK_SECRET"),
-							AllowedHosts: allowed,
+							AllowedHosts: splitCSV(os.Getenv("MIMATE_WEBHOOK_ALLOWED_HOSTS")),
 							Timeout:      10 * time.Second,
 						})
 						if werr != nil {
 							fmt.Fprintf(os.Stderr, "warning: webhook disabled (%v)\n", werr)
 						} else {
-							collectorCfg.OnEvent = func(evt publisher.Event) {
-								go func() {
-									wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-									defer cancel()
-									_ = whPub.Publish(wctx, evt)
-								}()
-							}
+							pubs = append(pubs, whPub)
 							fmt.Fprintln(os.Stderr, "webhook event alerts enabled (HMAC-SHA256)")
+						}
+					}
+					if barkURL := strings.TrimSpace(os.Getenv("MIMATE_BARK_URL")); barkURL != "" {
+						barkPub, berr := publisher.NewBarkPublisher(publisher.BarkConfig{
+							URL:                 barkURL,
+							Group:               os.Getenv("MIMATE_BARK_GROUP"),
+							Sound:               os.Getenv("MIMATE_BARK_SOUND"),
+							Icon:                os.Getenv("MIMATE_BARK_ICON"),
+							TimeSensitiveEvents: splitCSV(os.Getenv("MIMATE_BARK_TIME_SENSITIVE")),
+							AllowedHosts:        splitCSV(os.Getenv("MIMATE_BARK_ALLOWED_HOSTS")),
+							Timeout:             10 * time.Second,
+						})
+						if berr != nil {
+							fmt.Fprintf(os.Stderr, "warning: bark disabled (%v)\n", berr)
+						} else {
+							pubs = append(pubs, barkPub)
+							fmt.Fprintln(os.Stderr, "bark iOS alerts enabled")
+						}
+					}
+					if multiPub := publisher.NewMultiPublisher(pubs...); multiPub.Len() > 0 {
+						collectorCfg.OnEvent = func(evt publisher.Event) {
+							go func() {
+								pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+								defer cancel()
+								_ = multiPub.Publish(pctx, evt)
+							}()
+						}
+						testNotifier = func(nctx context.Context) error {
+							return multiPub.Publish(nctx, publisher.Event{
+								Type:      "test_notification",
+								Timestamp: time.Now().UTC(),
+								Payload:   map[string]interface{}{"source": "admin_ui"},
+							})
 						}
 					}
 
@@ -252,6 +281,9 @@ func cmdServe(ctx context.Context, args []string) error {
 									OverheadPhotoJPEG:   extras.OverheadPhotoJPEG,
 								})
 							}
+							collectorCfg.OnAuthStatus = func(v storage.VehicleRecord, authOK bool) {
+								_ = bridge.PublishAuthStatus(publisher.VehicleMeta{ID: v.ID, Name: v.DisplayName, Model: v.Model}, authOK)
+							}
 							fmt.Fprintf(os.Stderr, "MQTT bridge connected (climate=%v sentry=%v)\n", enableClimate, enableSentry)
 						}
 					}
@@ -283,6 +315,9 @@ func cmdServe(ctx context.Context, args []string) error {
 	}
 	if adminStore != nil {
 		srv.SetAdminStore(adminStore, onSync)
+	}
+	if testNotifier != nil {
+		srv.SetTestNotifier(testNotifier)
 	}
 
 	httpSrv := &http.Server{
@@ -390,6 +425,85 @@ func cmdAccount(ctx context.Context, args []string) error {
 	return nil
 }
 
+func cmdVault(ctx context.Context, args []string) error {
+	if len(args) == 0 || args[0] != "rotate" {
+		return fmt.Errorf("usage: mimate vault rotate")
+	}
+	dsn := os.Getenv("MIMATE_DATABASE_URL")
+	if dsn == "" {
+		return fmt.Errorf("MIMATE_DATABASE_URL is required")
+	}
+	kr, err := vault.LoadKeyRingFromEnv("MIMATE_MASTER_KEY_FILE", "MIMATE_MASTER_KEY")
+	if err != nil {
+		return fmt.Errorf("load master keyring: %w", err)
+	}
+	pool, err := storage.OpenPool(ctx, dsn)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	repo := storage.NewPGRepo(pool, kr)
+	rep, err := repo.RotateVaultCredentials(ctx)
+	if err != nil {
+		return err
+	}
+	return printJSON(rep)
+}
+
+func cmdExport(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("export", flag.ContinueOnError)
+	outPath := fs.String("out", "", "optional output file path (mode 0600; defaults to stdout)")
+	useMock := fs.Bool("mock", false, "export mock dataset without database")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	var q query.Querier
+	var geofences []storage.GeofenceRecord
+	var tariffs []storage.TariffPlanRecord
+	if *useMock {
+		q = query.NewMockQuerier()
+	} else {
+		dsn := os.Getenv("MIMATE_DATABASE_URL")
+		roDSN := envOr("MIMATE_RO_DATABASE_URL", dsn)
+		if roDSN == "" {
+			return fmt.Errorf("MIMATE_DATABASE_URL or MIMATE_RO_DATABASE_URL must be set (or pass --mock)")
+		}
+		roPool, err := storage.OpenPool(ctx, roDSN)
+		if err != nil {
+			return err
+		}
+		defer roPool.Close()
+		q = query.NewPGQuerier(roPool)
+		if dsn != "" {
+			if rwPool, perr := storage.OpenPool(ctx, dsn); perr == nil {
+				defer rwPool.Close()
+				repo := storage.NewPGRepo(rwPool, nil)
+				geofences, _ = repo.ListGeofences(ctx)
+				tariffs, _ = repo.ListTariffPlans(ctx)
+			}
+		}
+	}
+
+	bundle, err := storage.BuildExportBundle(ctx, q, geofences, tariffs)
+	if err != nil {
+		return err
+	}
+	if *outPath == "" {
+		return printJSON(bundle)
+	}
+	data, err := json.MarshalIndent(bundle, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	if err := writeFileAtomic0600(*outPath, data); err != nil {
+		return err
+	}
+	fmt.Printf("Exported zero-secret bundle to %s (mode 0600).\n", *outPath)
+	return nil
+}
+
 func cmdSync(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
 	once := fs.Bool("once", true, "run a single history sync + live poll pass")
@@ -447,7 +561,7 @@ func cmdSync(ctx context.Context, args []string) error {
 
 func cmdProbe(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: mimate probe <init-env|login|register-device|vehicles|snapshot|charging-iids|sleep-check|trips|charges|home-charger|ad|maintenance|configs|photos|inbox> [flags]")
+		return fmt.Errorf("usage: mimate probe <init-env|login|register-device|vehicles|snapshot|charging-iids|charging-diff|sleep-check|trips|charges|home-charger|ad|maintenance|configs|photos|inbox> [flags]")
 	}
 	sub := args[0]
 	subArgs := args[1:]
@@ -656,6 +770,41 @@ func cmdProbe(ctx context.Context, args []string) error {
 			filtered[k] = v
 		}
 		return printJSON(filtered)
+
+	case "charging-diff":
+		if len(subArgs) != 2 {
+			return fmt.Errorf("usage: mimate probe charging-diff <before.json> <after.json>")
+		}
+		beforeRaw, err := os.ReadFile(subArgs[0])
+		if err != nil {
+			return err
+		}
+		afterRaw, err := os.ReadFile(subArgs[1])
+		if err != nil {
+			return err
+		}
+		var before, after map[string]interface{}
+		if err := json.Unmarshal(beforeRaw, &before); err != nil {
+			return fmt.Errorf("parse %s: %w", subArgs[0], err)
+		}
+		if err := json.Unmarshal(afterRaw, &after); err != nil {
+			return fmt.Errorf("parse %s: %w", subArgs[1], err)
+		}
+		diff := make(map[string]map[string]interface{})
+		for k, bv := range before {
+			av, ok := after[k]
+			bJSON, _ := json.Marshal(bv)
+			aJSON, _ := json.Marshal(av)
+			if !ok || string(bJSON) != string(aJSON) {
+				diff[k] = map[string]interface{}{"before": bv, "after": av}
+			}
+		}
+		for k, av := range after {
+			if _, ok := before[k]; !ok {
+				diff[k] = map[string]interface{}{"before": nil, "after": av}
+			}
+		}
+		return printJSON(diff)
 
 	case "sleep-check":
 		fs := flag.NewFlagSet("probe sleep-check", flag.ContinueOnError)
@@ -1351,6 +1500,16 @@ func writeFileAtomic0600(path string, data []byte) error {
 		return err
 	}
 	return os.Rename(tmpName, path)
+}
+
+func splitCSV(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func firstNonEmpty(vals ...string) string {

@@ -43,6 +43,12 @@
         <div class="muted">图形与轨迹分析请使用 <a href="{{.GrafanaURL}}" target="_blank" rel="noopener">Grafana 看板</a></div>
       </div>
       <div class="actions">
+        {{if .HasNotifier}}
+        <form method="POST" action="/admin/notify-test">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <button class="btn" type="submit">测试告警推送</button>
+        </form>
+        {{end}}
         {{if .HasAdmin}}
         <form method="POST" action="/admin/recalculate">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">

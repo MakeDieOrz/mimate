@@ -765,13 +765,18 @@ func TestCollectorWebhookEventsDedupAndAuthAlert(t *testing.T) {
 	)
 	_, _ = store2.UpsertVehicle(context.Background(), acct2, provider.Vehicle{VID: "VID2", Name: "Car2"})
 	var authEvents []publisher.Event
+	var authStatuses []bool
 	r2 := NewRunner(store2, &fakeCloud{renewErr: xiaomi.ErrReauthRequired}, engine.NewSleepSafeScheduler(engine.DefaultConfig()), vault.NewAccountLocker(), Config{
-		Now:     func() time.Time { return tNow },
-		OnEvent: func(e publisher.Event) { authEvents = append(authEvents, e) },
+		Now:          func() time.Time { return tNow },
+		OnEvent:      func(e publisher.Event) { authEvents = append(authEvents, e) },
+		OnAuthStatus: func(_ storage.VehicleRecord, ok bool) { authStatuses = append(authStatuses, ok) },
 	})
 	_ = r2.PollOnce(context.Background())
 	if len(authEvents) != 1 || authEvents[0].Type != "auth_expired" {
 		t.Fatalf("expected 1 auth_expired event, got %+v", authEvents)
+	}
+	if len(authStatuses) != 1 || authStatuses[0] {
+		t.Fatalf("expected OnAuthStatus=[false], got %+v", authStatuses)
 	}
 	if _, leak := authEvents[0].Payload["pass_token"]; leak {
 		t.Fatal("secret leaked into auth_expired event payload")

@@ -190,6 +190,11 @@ func TestAdminGeofenceTariffManualCostCSRF(t *testing.T) {
 		default:
 		}
 	})
+	notifyCalls := 0
+	srv.SetTestNotifier(func(_ context.Context) error {
+		notifyCalls++
+		return nil
+	})
 	h := srv.Handler()
 
 	// 1. Unauthenticated POST must return 401.
@@ -300,6 +305,17 @@ func TestAdminGeofenceTariffManualCostCSRF(t *testing.T) {
 	}
 	if admin.recalcCount != 1 {
 		t.Fatalf("expected recalcCount=1, got %d", admin.recalcCount)
+	}
+
+	// 6. CSRF-protected one-click test notification endpoint.
+	if rw := postForm("/admin/notify-test", url.Values{"csrf_token": {"bad"}}); rw.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for bad CSRF on notify-test, got %d", rw.Code)
+	}
+	if rw := postForm("/admin/notify-test", url.Values{"csrf_token": {csrf}}); rw.Code != http.StatusSeeOther {
+		t.Fatalf("notify-test failed: %d %s", rw.Code, rw.Body.String())
+	}
+	if notifyCalls != 1 {
+		t.Fatalf("expected notifyCalls=1, got %d", notifyCalls)
 	}
 }
 

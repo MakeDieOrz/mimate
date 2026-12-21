@@ -43,6 +43,7 @@ type Config struct {
 	OnTelemetry         func(v storage.VehicleRecord, snap provider.TelemetrySnapshot, collectorState, activity string)
 	OnCloudExtras       func(v storage.VehicleRecord, extras CloudExtras)
 	OnEvent             func(evt publisher.Event)
+	OnAuthStatus        func(v storage.VehicleRecord, authOK bool)
 }
 
 // DefaultConfig returns battery-friendly default daemon intervals.
@@ -109,6 +110,19 @@ func (r *Runner) emitEvent(evtType string, vehicleID int64, payload map[string]i
 	})
 }
 
+func (r *Runner) notifyAuthStatus(ctx context.Context, accountID int64, ok bool) {
+	if r.cfg.OnAuthStatus == nil {
+		return
+	}
+	vehicles, err := r.store.ListEnabledVehicles(ctx, accountID)
+	if err != nil {
+		return
+	}
+	for _, v := range vehicles {
+		r.cfg.OnAuthStatus(v, ok)
+	}
+}
+
 func (r *Runner) getCachedSession(accountID int64) (provider.ServiceSession, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -154,6 +168,7 @@ func (r *Runner) ensureSession(ctx context.Context, accountID int64, staleToken 
 		if err != nil {
 			if errors.Is(err, xiaomi.ErrReauthRequired) || errors.Is(err, xiaomi.ErrIdentityMismatch) {
 				_ = r.store.MarkAccountStatus(ctx, accountID, "auth_expired", "reauth_required")
+				r.notifyAuthStatus(ctx, accountID, false)
 				r.emitEvent("auth_expired", 0, map[string]interface{}{
 					"account_id": accountID,
 					"reason":     "reauth_required",
@@ -165,6 +180,7 @@ func (r *Runner) ensureSession(ctx context.Context, accountID int64, staleToken 
 			return err
 		}
 		r.setCachedSession(accountID, renewed)
+		r.notifyAuthStatus(ctx, accountID, true)
 		result = renewed
 		return nil
 	})

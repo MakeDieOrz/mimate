@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -284,5 +285,123 @@ func TestBuildCloudExtrasMessagesAndPhoto(t *testing.T) {
 	}
 	if ota["installed_version"] != "1.20.5" || len([]rune(ota["release_summary"])) != 255 {
 		t.Fatalf("unexpected ota_state payload: ver=%q len=%d", ota["installed_version"], len([]rune(ota["release_summary"])))
+	}
+}
+
+func TestBarkPublisherFormattingTimeSensitiveAndAllowlist(t *testing.T) {
+	var payloads []BarkPayload
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p BarkPayload
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			t.Errorf("decode bark payload: %v", err)
+		}
+		payloads = append(payloads, p)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	// Blocked when allowlist rejects host; error must not leak device key.
+	if _, err := NewBarkPublisher(BarkConfig{
+		URL:          srv.URL + "/SECRET_DEVICE_KEY_XYZ",
+		AllowedHosts: []string{"bark.allowed.example"},
+	}); err != ErrBarkNotAllowed {
+		t.Fatalf("expected ErrBarkNotAllowed, got %v", err)
+	}
+	// Missing device key path must fail cleanly without leaking URL.
+	if _, err := NewBarkPublisher(BarkConfig{URL: srv.URL}); err == nil || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("expected invalid bark path error, got %v", err)
+	}
+
+	bp, err := NewBarkPublisher(BarkConfig{
+		URL:   srv.URL + "/SECRET_DEVICE_KEY_XYZ/",
+		Group: "MyEV",
+		Sound: "minuet",
+	})
+	if err != nil {
+		t.Fatalf("NewBarkPublisher: %v", err)
+	}
+
+	events := []Event{
+		{Type: "auth_expired", Payload: map[string]interface{}{"account_id": 1}},
+		{Type: "sentry_event", VehicleID: 2, Payload: map[string]interface{}{"day_count": 3, "total_count": 9}},
+		{Type: "ota_update", VehicleID: 2, Payload: map[string]interface{}{"version": "1.21.0", "summary": strings.Repeat("新", 200)}},
+		{Type: "maintenance_due", VehicleID: 2, Payload: map[string]interface{}{"name": "空调滤芯", "remaining_pct": 4.2}},
+	}
+	for _, e := range events {
+		if err := bp.Publish(context.Background(), e); err != nil {
+			t.Fatalf("Publish %s: %v", e.Type, err)
+		}
+	}
+	if len(payloads) != 4 {
+		t.Fatalf("expected 4 bark payloads, got %d", len(payloads))
+	}
+	if payloads[0].Level != "timeSensitive" || payloads[1].Level != "timeSensitive" {
+		t.Fatalf("expected auth_expired & sentry_event timeSensitive, got %q %q", payloads[0].Level, payloads[1].Level)
+	}
+	if payloads[2].Level != "active" || payloads[3].Level != "active" {
+		t.Fatalf("expected ota_update & maintenance_due active, got %q %q", payloads[2].Level, payloads[3].Level)
+	}
+	if payloads[0].Group != "MyEV" || payloads[0].Sound != "minuet" {
+		t.Fatalf("unexpected group/sound: %+v", payloads[0])
+	}
+	if !strings.Contains(payloads[3].Body, "4.2%") {
+		t.Fatalf("unexpected maintenance body: %q", payloads[3].Body)
+	}
+}
+
+type stubPublisher struct {
+	err    error
+	called bool
+}
+
+func (s *stubPublisher) Publish(_ context.Context, _ Event) error {
+	s.called = true
+	return s.err
+}
+
+func TestMultiPublisherFanoutIsolatesErrors(t *testing.T) {
+	p1 := &stubPublisher{err: errors.New("channel 1 failed")}
+	p2 := &stubPublisher{}
+	mp := NewMultiPublisher(nil, p1, nil, p2)
+	if mp.Len() != 2 {
+		t.Fatalf("expected 2 non-nil publishers, got %d", mp.Len())
+	}
+	err := mp.Publish(context.Background(), Event{Type: "test_notification"})
+	if err == nil || !p1.called || !p2.called {
+		t.Fatalf("expected joined error and both publishers called, err=%v p1=%v p2=%v", err, p1.called, p2.called)
+	}
+}
+
+func TestMQTTAccountAuthOKStates(t *testing.T) {
+	msgs := BuildDiscoveryConfigs(VehicleMeta{ID: 1, Name: "Car1", Model: "YU7"})
+	found := false
+	for _, m := range msgs {
+		if m.Topic == "homeassistant/binary_sensor/mimate_1_account_auth_ok/config" {
+			found = true
+			if m.Payload["device_class"] != "connectivity" {
+				t.Fatalf("expected connectivity device_class, got %+v", m.Payload)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing account_auth_ok discovery entity")
+	}
+
+	var snap provider.TelemetrySnapshot
+	idleMsgs := BuildTelemetryMessages(1, snap, "Idle", "Parked")
+	expMsgs := BuildTelemetryMessages(1, snap, "AuthExpired", "Parked")
+	find := func(ms []PublishMessage, topic string) string {
+		for _, m := range ms {
+			if m.Topic == topic {
+				return string(m.Payload)
+			}
+		}
+		return ""
+	}
+	if got := find(idleMsgs, "mimate/vehicles/1/account_auth_ok"); got != "ON" {
+		t.Fatalf("expected account_auth_ok=ON for Idle, got %q", got)
+	}
+	if got := find(expMsgs, "mimate/vehicles/1/account_auth_ok"); got != "OFF" {
+		t.Fatalf("expected account_auth_ok=OFF for AuthExpired, got %q", got)
 	}
 }

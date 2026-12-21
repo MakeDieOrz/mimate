@@ -460,6 +460,26 @@ func (b *MQTTBridge) PublishCloudExtras(v VehicleMeta, extras CloudExtrasPayload
 	return nil
 }
 
+// PublishAuthStatus updates the Home Assistant account_auth_ok binary sensor
+// and marks the collector state topic as AuthExpired when ok is false.
+func (b *MQTTBridge) PublishAuthStatus(v VehicleMeta, ok bool) error {
+	if err := b.ensureDiscovered(v); err != nil {
+		return err
+	}
+	base := BaseTopic(v.ID)
+	payload := []byte("ON")
+	if !ok {
+		payload = []byte("OFF")
+	}
+	if err := b.client.Publish(base+"/account_auth_ok", true, payload); err != nil {
+		return err
+	}
+	if !ok {
+		return b.client.Publish(base+"/state", true, []byte("AuthExpired"))
+	}
+	return nil
+}
+
 func (b *MQTTBridge) handleMessage(topic string, payload []byte) {
 	if b.onCmd == nil {
 		return

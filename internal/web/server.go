@@ -55,13 +55,14 @@ type Config struct {
 // Server serves the minimal admin UI, read-only /api/v1/* endpoints, wake-hint,
 // and optional authenticated /mcp endpoint.
 type Server struct {
-	cfg       Config
-	querier   query.Querier
-	scheduler *engine.SleepSafeScheduler
-	admin     AdminStore
-	onSync    func(context.Context)
-	templates *template.Template
-	mux       *http.ServeMux
+	cfg          Config
+	querier      query.Querier
+	scheduler    *engine.SleepSafeScheduler
+	admin        AdminStore
+	onSync       func(context.Context)
+	onTestNotify func(context.Context) error
+	templates    *template.Template
+	mux          *http.ServeMux
 
 	mu       sync.Mutex
 	sessions map[string]sessionData
@@ -71,6 +72,11 @@ type Server struct {
 func (s *Server) SetAdminStore(admin AdminStore, onSync func(context.Context)) {
 	s.admin = admin
 	s.onSync = onSync
+}
+
+// SetTestNotifier registers an optional callback for the CSRF-protected test alert button.
+func (s *Server) SetTestNotifier(fn func(context.Context) error) {
+	s.onTestNotify = fn
 }
 
 type sessionData struct {
@@ -152,6 +158,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /admin/vehicles/{id}/wake", s.handleAdminWakeVehicle)
 	s.mux.HandleFunc("POST /admin/sync", s.handleAdminSync)
 	s.mux.HandleFunc("POST /admin/recalculate", s.handleAdminRecalculate)
+	s.mux.HandleFunc("POST /admin/notify-test", s.handleAdminNotifyTest)
 
 	// Read-only Bearer-authenticated API.
 	s.mux.HandleFunc("GET /api/v1/vehicles", s.requireBearer(s.cfg.APIToken, s.handleListVehicles))
@@ -281,6 +288,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		"Geofences":   geofences,
 		"TariffPlans": tariffs,
 		"HasAdmin":    s.admin != nil,
+		"HasNotifier": s.onTestNotify != nil,
 		"Flash":       r.URL.Query().Get("msg"),
 	})
 }
@@ -495,6 +503,23 @@ func (s *Server) handleAdminRecalculate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	redirectMsg(w, r, fmt.Sprintf("重算完成：行程 %d · 停车 %d · 充电围栏 %d · 电费 %d", rep.TripsEnriched, rep.ParkingEnriched, rep.ChargesGeofenced, rep.ChargesPriced))
+}
+
+func (s *Server) handleAdminNotifyTest(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.onTestNotify == nil {
+		redirectMsg(w, r, "尚未配置 Bark 或 Webhook 告警通道")
+		return
+	}
+	nctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	if err := s.onTestNotify(nctx); err != nil {
+		redirectMsg(w, r, "测试告警发送失败："+err.Error())
+		return
+	}
+	redirectMsg(w, r, "已发送测试告警（请检查 Bark / Webhook）")
 }
 
 func parseHHMMMinute(s string) (int, error) {
