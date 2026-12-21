@@ -1,0 +1,376 @@
+{
+  "editable": false,
+  "links": [
+    {
+      "asDropdown": true,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": [
+        "mimate-en"
+      ],
+      "targetBlank": false,
+      "title": "📂 Dashboards",
+      "type": "dashboards"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🚗 Overview",
+      "type": "link",
+      "url": "/d/mimate-en-01-overview"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🛣️ Drives",
+      "type": "link",
+      "url": "/d/mimate-en-02-drives"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "⚡ Charging",
+      "type": "link",
+      "url": "/d/mimate-en-04-charging"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "📊 Efficiency",
+      "type": "link",
+      "url": "/d/mimate-en-06-efficiency"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🔋 Battery",
+      "type": "link",
+      "url": "/d/mimate-en-07-battery"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🌙 Drain",
+      "type": "link",
+      "url": "/d/mimate-en-08-parking-drain"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🗺️ Footprint",
+      "type": "link",
+      "url": "/d/mimate-en-09-footprint"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🩺 Health",
+      "type": "link",
+      "url": "/d/mimate-en-10-system-health"
+    },
+    {
+      "icon": "globe",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🌐 简体中文",
+      "type": "link",
+      "url": "/d/mimate-10-system-health"
+    }
+  ],
+  "panels": [
+    {
+      "gridPos": {
+        "h": 2,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "content": "**System Health**: Monitors MiMate collector sync success rate, errors/rate-limits/auth expirations, and latency over the last 24 hours. If `auth_expired` appears, re-login in the MiMate Admin UI.",
+        "mode": "markdown"
+      },
+      "transparent": true,
+      "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Total upstream sync executions in last 24h",
+      "fieldConfig": {
+        "defaults": {}
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 2
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT COUNT(*) AS runs FROM analytics.v_system_health WHERE started_at \u003e= now() - interval '24 hours';",
+          "refId": "A"
+        }
+      ],
+      "title": "Sync Runs (24h)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Healthy at \u003e= 98%",
+      "fieldConfig": {
+        "defaults": {
+          "max": 100,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 90
+              },
+              {
+                "color": "green",
+                "value": 98
+              }
+            ]
+          },
+          "unit": "percent"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 2
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT ROUND(COALESCE(100.0 * SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 100)::numeric, 1) AS rate FROM analytics.v_system_health WHERE started_at \u003e= now() - interval '24 hours';",
+          "refId": "A"
+        }
+      ],
+      "title": "Success Rate (24h)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Counts error, rate_limited, and auth_expired runs",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 2
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT COUNT(*) AS errors FROM analytics.v_system_health WHERE started_at \u003e= now() - interval '24 hours' AND status IN ('error', 'rate_limited', 'auth_expired');",
+          "refId": "A"
+        }
+      ],
+      "title": "Errors / Rate-Limit (24h)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Average HTTP latency for successful calls",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 2
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT ROUND(COALESCE(AVG(latency_ms), 0)::numeric, 1) AS avg_ms FROM analytics.v_system_health WHERE started_at \u003e= now() - interval '24 hours' AND status = 'ok';",
+          "refId": "A"
+        }
+      ],
+      "title": "Avg Latency (24h)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Recent collector, cloud history sync, and control audit entries",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Latency (ms)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 6
+      },
+      "id": 6,
+      "options": {
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT started_at AS \"Started At\", vehicle_id AS \"Vehicle ID\", stream AS \"Stream\", COALESCE(status, '-') AS \"Status\", http_status AS \"HTTP\", latency_ms AS \"Latency (ms)\", items_synced AS \"Items\", COALESCE(NULLIF(error_message, ''), '-') AS \"Error\" FROM analytics.v_system_health ORDER BY started_at DESC LIMIT 100;",
+          "refId": "A"
+        }
+      ],
+      "title": "Recent Sync Runs",
+      "type": "table"
+    }
+  ],
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "tags": [
+    "mimate",
+    "mimate-en",
+    "health"
+  ],
+  "templating": {
+    "list": null
+  },
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "title": "10 · System Health",
+  "uid": "mimate-en-10-system-health",
+  "version": 3
+}

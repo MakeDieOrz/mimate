@@ -1,0 +1,320 @@
+{
+  "editable": false,
+  "links": [
+    {
+      "asDropdown": true,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": [
+        "mimate-zh"
+      ],
+      "targetBlank": false,
+      "title": "📂 全部看板",
+      "type": "dashboards"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🚗 总览",
+      "type": "link",
+      "url": "/d/mimate-01-overview"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🛣️ 行程",
+      "type": "link",
+      "url": "/d/mimate-02-drives"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "⚡ 充电",
+      "type": "link",
+      "url": "/d/mimate-04-charging"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "📊 能耗智驾",
+      "type": "link",
+      "url": "/d/mimate-06-efficiency"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🔋 电池胎压",
+      "type": "link",
+      "url": "/d/mimate-07-battery"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🌙 停车掉电",
+      "type": "link",
+      "url": "/d/mimate-08-parking-drain"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🗺️ 足迹",
+      "type": "link",
+      "url": "/d/mimate-09-footprint"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🩺 健康",
+      "type": "link",
+      "url": "/d/mimate-10-system-health"
+    },
+    {
+      "icon": "globe",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🌐 English",
+      "type": "link",
+      "url": "/d/mimate-en-07-battery"
+    }
+  ],
+  "panels": [
+    {
+      "gridPos": {
+        "h": 2,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "content": "**电池与胎压**：重要提示——在没有 BMS 官方电芯容量数据时，`range_km / (SOC/100)` 推算的满电续航趋势反映的是温度、驾驶风格与标定变化，**不能直接等同于电池真实 SOH 衰减。**",
+        "mode": "markdown"
+      },
+      "transparent": true,
+      "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "对比表显动态续航、CLTC 标准续航与 SOC",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "spanNulls": true
+          },
+          "unit": "lengthkm"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "电量(%)"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 2
+      },
+      "id": 2,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT observed_at AS time, range_km AS \"动态续航(km)\", standard_range_km AS \"CLTC(km)\", soc_percent AS \"电量(%)\" FROM analytics.v_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(observed_at) ORDER BY observed_at;",
+          "refId": "A"
+        }
+      ],
+      "title": "续航里程 (左轴) 与 SOC 电量 (右轴)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "仅供参考季节与校准趋势，不代表电池真实 SOH",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "spanNulls": true
+          },
+          "unit": "lengthkm"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 2
+      },
+      "id": 3,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT observed_at AS time, (range_km / NULLIF(soc_percent / 100.0, 0)) AS \"估算满电续航(km)\" FROM analytics.v_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(observed_at) AND soc_percent \u003e= 20 AND range_km \u003e 0 ORDER BY observed_at;",
+          "refId": "A"
+        }
+      ],
+      "title": "估算满电续航趋势 (SOC ≥ 20%)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "实时追踪左前 / 右前 / 左后 / 右后胎压变化",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "spanNulls": true
+          },
+          "unit": "pressurebar"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 11
+      },
+      "id": 4,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT observed_at AS time, tire_fl_bar AS \"左前(FL)\", tire_fr_bar AS \"右前(FR)\", tire_rl_bar AS \"左后(RL)\", tire_rr_bar AS \"右后(RR)\" FROM analytics.v_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(observed_at) ORDER BY observed_at;",
+          "refId": "A"
+        }
+      ],
+      "title": "四轮胎压监测 (bar)",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "5m",
+  "schemaVersion": 39,
+  "tags": [
+    "mimate",
+    "mimate-zh",
+    "battery",
+    "tires"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {},
+        "datasource": {
+          "type": "postgres",
+          "uid": "mimate-pg-ro"
+        },
+        "definition": "",
+        "includeAll": false,
+        "label": "车辆",
+        "multi": false,
+        "name": "vehicle_id",
+        "options": [],
+        "query": "SELECT id AS __value, COALESCE(NULLIF(display_name, ''), model, 'Vehicle #' || id) AS __text FROM analytics.v_vehicles ORDER BY id;",
+        "refresh": 1,
+        "skipUrlSync": false,
+        "sort": 0,
+        "type": "query"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "title": "07 · 电池与胎压",
+  "uid": "mimate-07-battery",
+  "version": 3
+}

@@ -1,0 +1,111 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestGeneratedDashboardsIntegrity(t *testing.T) {
+	specs := allSpecs()
+	if len(specs) != 10 {
+		t.Fatalf("expected 10 dashboard specs, got %d", len(specs))
+	}
+
+	root := filepath.Join("..", "..", "grafana", "dashboards")
+	uids := make(map[string]string)
+	type rawDash struct {
+		UID    string                   `json:"uid"`
+		Title  string                   `json:"title"`
+		Links  []map[string]interface{} `json:"links"`
+		Panels []map[string]interface{} `json:"panels"`
+	}
+	loaded := make(map[string]rawDash)
+	linkTargetRe := regexp.MustCompile(`/d/([a-zA-Z0-9-]+)`)
+
+	for _, l := range []lang{langZH, langEN} {
+		for _, spec := range specs {
+			p := filepath.Join(root, string(l), spec.Slug+".json")
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatalf("missing generated dashboard %s: %v", p, err)
+			}
+			var d rawDash
+			if err := json.Unmarshal(raw, &d); err != nil {
+				t.Fatalf("invalid JSON in %s: %v", p, err)
+			}
+			if d.UID == "" || d.Title == "" {
+				t.Fatalf("empty uid/title in %s", p)
+			}
+			if prev, dup := uids[d.UID]; dup {
+				t.Fatalf("duplicate UID %q in %s and %s", d.UID, prev, p)
+			}
+			uids[d.UID] = p
+			loaded[p] = d
+
+			if len(d.Links) < 9 {
+				t.Fatalf("expected navigation links in %s, got %d", p, len(d.Links))
+			}
+
+			// Every geomap panel MUST use key-free osm-standard and auto-fit view.
+			for _, panel := range d.Panels {
+				if panel["type"] == "geomap" {
+					opts, ok := panel["options"].(map[string]interface{})
+					if !ok {
+						t.Fatalf("geomap missing options in %s", p)
+					}
+					bm, ok := opts["basemap"].(map[string]interface{})
+					if !ok || bm["type"] != "osm-standard" {
+						t.Fatalf("geomap in %s must use osm-standard basemap, got %v", p, bm)
+					}
+					vw, ok := opts["view"].(map[string]interface{})
+					if !ok || vw["id"] != "fit" {
+						t.Fatalf("geomap in %s must use view.id=fit, got %v", p, vw)
+					}
+					layers, ok := opts["layers"].([]interface{})
+					if !ok || len(layers) == 0 {
+						t.Fatalf("geomap in %s must declare explicit layers", p)
+					}
+				}
+				if tgts, ok := panel["targets"].([]interface{}); ok {
+					for _, rawT := range tgts {
+						tm, _ := rawT.(map[string]interface{})
+						sql, _ := tm["rawSql"].(string)
+						if strings.Contains(sql, "core.") || strings.Contains(sql, "vault.") {
+							t.Fatalf("dashboard %s SQL must never query core.* or vault.* directly: %s", p, sql)
+						}
+					}
+				}
+			}
+
+			// Never allow CARTO basemaps anywhere.
+			if strings.Contains(strings.ToLower(string(raw)), "carto") {
+				t.Fatalf("dashboard %s must not reference CARTO basemap", p)
+			}
+		}
+	}
+
+	// Verify every /d/<uid> link and dataLink points to an existing dashboard UID.
+	for p, d := range loaded {
+		for _, lnk := range d.Links {
+			if u, ok := lnk["url"].(string); ok && u != "" {
+				m := linkTargetRe.FindStringSubmatch(u)
+				if len(m) != 2 {
+					t.Fatalf("unexpected link URL %q in %s", u, p)
+				}
+				if _, exists := uids[m[1]]; !exists {
+					t.Fatalf("link in %s points to unknown dashboard UID %q", p, m[1])
+				}
+			}
+		}
+		raw, _ := os.ReadFile(p)
+		for _, m := range linkTargetRe.FindAllStringSubmatch(string(raw), -1) {
+			if _, exists := uids[m[1]]; !exists {
+				t.Fatalf("dataLink/url in %s references unknown dashboard UID %q", p, m[1])
+			}
+		}
+	}
+}

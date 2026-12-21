@@ -1,0 +1,320 @@
+{
+  "editable": false,
+  "links": [
+    {
+      "asDropdown": true,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": [
+        "mimate-en"
+      ],
+      "targetBlank": false,
+      "title": "📂 Dashboards",
+      "type": "dashboards"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🚗 Overview",
+      "type": "link",
+      "url": "/d/mimate-en-01-overview"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🛣️ Drives",
+      "type": "link",
+      "url": "/d/mimate-en-02-drives"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "⚡ Charging",
+      "type": "link",
+      "url": "/d/mimate-en-04-charging"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "📊 Efficiency",
+      "type": "link",
+      "url": "/d/mimate-en-06-efficiency"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🔋 Battery",
+      "type": "link",
+      "url": "/d/mimate-en-07-battery"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🌙 Drain",
+      "type": "link",
+      "url": "/d/mimate-en-08-parking-drain"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🗺️ Footprint",
+      "type": "link",
+      "url": "/d/mimate-en-09-footprint"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🩺 Health",
+      "type": "link",
+      "url": "/d/mimate-en-10-system-health"
+    },
+    {
+      "icon": "globe",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🌐 简体中文",
+      "type": "link",
+      "url": "/d/mimate-07-battery"
+    }
+  ],
+  "panels": [
+    {
+      "gridPos": {
+        "h": 2,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "content": "**Battery \u0026 Tires**: **Note** — Without official BMS cell capacity data, full-charge range estimates derived from `range_km / (SOC/100)` reflect ambient temperature, driving style, and calibration trends — **NOT** official battery SOH degradation.",
+        "mode": "markdown"
+      },
+      "transparent": true,
+      "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Compares dynamic range, CLTC range, and battery SOC",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "spanNulls": true
+          },
+          "unit": "lengthkm"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "SOC (%)"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 2
+      },
+      "id": 2,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT observed_at AS time, range_km AS \"Dynamic Range (km)\", standard_range_km AS \"CLTC(km)\", soc_percent AS \"SOC (%)\" FROM analytics.v_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(observed_at) ORDER BY observed_at;",
+          "refId": "A"
+        }
+      ],
+      "title": "Range (Left) \u0026 SOC (Right)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Trend only (affected by weather \u0026 calibration); not true BMS SOH",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "spanNulls": true
+          },
+          "unit": "lengthkm"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 2
+      },
+      "id": 3,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT observed_at AS time, (range_km / NULLIF(soc_percent / 100.0, 0)) AS \"Est. Full Range (km)\" FROM analytics.v_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(observed_at) AND soc_percent \u003e= 20 AND range_km \u003e 0 ORDER BY observed_at;",
+          "refId": "A"
+        }
+      ],
+      "title": "Est. Full-Charge Range Trend (SOC ≥ 20%)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Tracks FL / FR / RL / RR tire pressures over time",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "spanNulls": true
+          },
+          "unit": "pressurebar"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 11
+      },
+      "id": 4,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT observed_at AS time, tire_fl_bar AS \"FL\", tire_fr_bar AS \"FR\", tire_rl_bar AS \"RL\", tire_rr_bar AS \"RR\" FROM analytics.v_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(observed_at) ORDER BY observed_at;",
+          "refId": "A"
+        }
+      ],
+      "title": "Tire Pressure (bar)",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "5m",
+  "schemaVersion": 39,
+  "tags": [
+    "mimate",
+    "mimate-en",
+    "battery",
+    "tires"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {},
+        "datasource": {
+          "type": "postgres",
+          "uid": "mimate-pg-ro"
+        },
+        "definition": "",
+        "includeAll": false,
+        "label": "Vehicle",
+        "multi": false,
+        "name": "vehicle_id",
+        "options": [],
+        "query": "SELECT id AS __value, COALESCE(NULLIF(display_name, ''), model, 'Vehicle #' || id) AS __text FROM analytics.v_vehicles ORDER BY id;",
+        "refresh": 1,
+        "skipUrlSync": false,
+        "sort": 0,
+        "type": "query"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "title": "07 · Battery \u0026 Tires",
+  "uid": "mimate-en-07-battery",
+  "version": 3
+}

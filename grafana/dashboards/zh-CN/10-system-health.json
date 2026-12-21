@@ -1,0 +1,376 @@
+{
+  "editable": false,
+  "links": [
+    {
+      "asDropdown": true,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": [
+        "mimate-zh"
+      ],
+      "targetBlank": false,
+      "title": "📂 全部看板",
+      "type": "dashboards"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🚗 总览",
+      "type": "link",
+      "url": "/d/mimate-01-overview"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🛣️ 行程",
+      "type": "link",
+      "url": "/d/mimate-02-drives"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "⚡ 充电",
+      "type": "link",
+      "url": "/d/mimate-04-charging"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "📊 能耗智驾",
+      "type": "link",
+      "url": "/d/mimate-06-efficiency"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🔋 电池胎压",
+      "type": "link",
+      "url": "/d/mimate-07-battery"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🌙 停车掉电",
+      "type": "link",
+      "url": "/d/mimate-08-parking-drain"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🗺️ 足迹",
+      "type": "link",
+      "url": "/d/mimate-09-footprint"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🩺 健康",
+      "type": "link",
+      "url": "/d/mimate-10-system-health"
+    },
+    {
+      "icon": "globe",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🌐 English",
+      "type": "link",
+      "url": "/d/mimate-en-10-system-health"
+    }
+  ],
+  "panels": [
+    {
+      "gridPos": {
+        "h": 2,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "content": "**系统健康**：监控 MiMate 后台采集器近 24 小时的接口成功率、错误/限流/鉴权失效次数与响应延迟。若出现 `鉴权失效`，请回到 MiMate 管理台重新短信登录续期。",
+        "mode": "markdown"
+      },
+      "transparent": true,
+      "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "后台采集与历史同步总调用数",
+      "fieldConfig": {
+        "defaults": {}
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 2
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT COUNT(*) AS runs FROM analytics.v_system_health WHERE started_at \u003e= now() - interval '24 hours';",
+          "refId": "A"
+        }
+      ],
+      "title": "近 24h 同步次数",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "≥98% 绿色健康",
+      "fieldConfig": {
+        "defaults": {
+          "max": 100,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 90
+              },
+              {
+                "color": "green",
+                "value": 98
+              }
+            ]
+          },
+          "unit": "percent"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 2
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT ROUND(COALESCE(100.0 * SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0), 100)::numeric, 1) AS rate FROM analytics.v_system_health WHERE started_at \u003e= now() - interval '24 hours';",
+          "refId": "A"
+        }
+      ],
+      "title": "近 24h 成功率",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "包含 error、rate_limited、auth_expired",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 2
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT COUNT(*) AS errors FROM analytics.v_system_health WHERE started_at \u003e= now() - interval '24 hours' AND status IN ('error', 'rate_limited', 'auth_expired');",
+          "refId": "A"
+        }
+      ],
+      "title": "异常 / 限流 / 失效",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "成功请求的平均接口耗时（毫秒）",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 2
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT ROUND(COALESCE(AVG(latency_ms), 0)::numeric, 1) AS avg_ms FROM analytics.v_system_health WHERE started_at \u003e= now() - interval '24 hours' AND status = 'ok';",
+          "refId": "A"
+        }
+      ],
+      "title": "平均响应耗时",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "排查限流、网络超时、Token 失效或控制审计记录",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "耗时(ms)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 6
+      },
+      "id": 6,
+      "options": {
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT started_at AS \"时间\", vehicle_id AS \"车辆ID\", stream AS \"任务流\", CASE status WHEN 'ok' THEN '成功' WHEN 'error' THEN '失败' WHEN 'rate_limited' THEN '限流' WHEN 'auth_expired' THEN '鉴权失效' WHEN 'skipped' THEN '跳过(休眠保护)' ELSE COALESCE(status, '-') END AS \"状态\", http_status AS \"HTTP\", latency_ms AS \"耗时(ms)\", items_synced AS \"同步条数\", COALESCE(NULLIF(error_message, ''), '-') AS \"错误信息\" FROM analytics.v_system_health ORDER BY started_at DESC LIMIT 100;",
+          "refId": "A"
+        }
+      ],
+      "title": "最近同步日志",
+      "type": "table"
+    }
+  ],
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "tags": [
+    "mimate",
+    "mimate-zh",
+    "health"
+  ],
+  "templating": {
+    "list": null
+  },
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "title": "10 · 系统健康",
+  "uid": "mimate-10-system-health",
+  "version": 3
+}

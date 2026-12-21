@@ -1,0 +1,392 @@
+{
+  "editable": false,
+  "links": [
+    {
+      "asDropdown": true,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": [
+        "mimate-en"
+      ],
+      "targetBlank": false,
+      "title": "📂 Dashboards",
+      "type": "dashboards"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🚗 Overview",
+      "type": "link",
+      "url": "/d/mimate-en-01-overview"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🛣️ Drives",
+      "type": "link",
+      "url": "/d/mimate-en-02-drives"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "⚡ Charging",
+      "type": "link",
+      "url": "/d/mimate-en-04-charging"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "📊 Efficiency",
+      "type": "link",
+      "url": "/d/mimate-en-06-efficiency"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🔋 Battery",
+      "type": "link",
+      "url": "/d/mimate-en-07-battery"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🌙 Drain",
+      "type": "link",
+      "url": "/d/mimate-en-08-parking-drain"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🗺️ Footprint",
+      "type": "link",
+      "url": "/d/mimate-en-09-footprint"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🩺 Health",
+      "type": "link",
+      "url": "/d/mimate-en-10-system-health"
+    },
+    {
+      "icon": "globe",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🌐 简体中文",
+      "type": "link",
+      "url": "/d/mimate-03-trip-detail"
+    }
+  ],
+  "panels": [
+    {
+      "gridPos": {
+        "h": 2,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "content": "**Trip Detail**: Pick any trip from the top dropdown (or click an ID in `02 · Drives`). Renders GPS route \u0026 track points on key-free **OpenStreetMap**. **A single dot means only sparse/summary coordinates were recorded for this trip.**",
+        "mode": "markdown"
+      },
+      "transparent": true,
+      "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Key summary metrics for the selected trip",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Duration"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dtdurations"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Distance (km)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "lengthkm"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Energy (kWh)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "kwatth"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 2
+      },
+      "id": 2,
+      "options": {
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT id AS \"ID\", display_name AS \"Vehicle\", started_at AS \"Started At\", ended_at AS \"Ended At\", duration_sec AS \"Duration\", distance_km AS \"Distance (km)\", energy_used_kwh AS \"Energy (kWh)\", avg_consumption AS \"kWh/100km\", avg_speed_kmh AS \"Avg Speed\", max_speed_kmh AS \"Max Speed\", assisted_drive_km AS \"AD (km)\", start_soc AS \"Start SOC\", end_soc AS \"End SOC\", quality AS \"Quality\" FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "refId": "A"
+        }
+      ],
+      "title": "Trip Summary",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Key-free OpenStreetMap auto-fitted to trip coordinates (blue route + green track points)",
+      "gridPos": {
+        "h": 12,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
+      "id": 3,
+      "options": {
+        "basemap": {
+          "config": {},
+          "name": "OpenStreetMap",
+          "type": "osm-standard"
+        },
+        "controls": {
+          "mouseWheelZoom": true,
+          "showAttribution": true,
+          "showDebug": false,
+          "showMeasure": false,
+          "showScale": true,
+          "showZoom": true
+        },
+        "layers": [
+          {
+            "config": {
+              "color": {
+                "fixed": "blue"
+              },
+              "size": {
+                "fixed": 3
+              }
+            },
+            "location": {
+              "latitude": "latitude",
+              "longitude": "longitude",
+              "mode": "coords"
+            },
+            "name": "GPS Route",
+            "type": "route"
+          },
+          {
+            "config": {
+              "color": {
+                "fixed": "green"
+              },
+              "size": {
+                "fixed": 5
+              }
+            },
+            "location": {
+              "latitude": "latitude",
+              "longitude": "longitude",
+              "mode": "coords"
+            },
+            "name": "Track Points",
+            "type": "markers"
+          }
+        ],
+        "view": {
+          "id": "fit",
+          "maxZoom": 16,
+          "padding": 10
+        }
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT observed_at AS \"Time\", wgs84_lat AS latitude, wgs84_lon AS longitude, speed_kmh AS \"Speed (km/h)\", soc_percent AS \"SOC (%)\" FROM analytics.v_drive_positions WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN trip_id = '${trip_id:raw}'::bigint ELSE trip_id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) AND wgs84_lat IS NOT NULL AND wgs84_lon IS NOT NULL ORDER BY observed_at;",
+          "refId": "A"
+        }
+      ],
+      "title": "GPS Trajectory (OpenStreetMap · WGS-84)",
+      "type": "geomap"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Dual-axis chart of vehicle speed and battery SOC during the trip",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "spanNulls": true
+          },
+          "unit": "velocitykmh"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "SOC (%)"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 12,
+        "x": 12,
+        "y": 6
+      },
+      "id": 4,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT observed_at AS time, speed_kmh AS \"Speed (km/h)\", soc_percent AS \"SOC (%)\" FROM analytics.v_drive_positions WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN trip_id = '${trip_id:raw}'::bigint ELSE trip_id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) ORDER BY observed_at;",
+          "refId": "A"
+        }
+      ],
+      "title": "Speed (Left) \u0026 SOC (Right)",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "5m",
+  "schemaVersion": 39,
+  "tags": [
+    "mimate",
+    "mimate-en",
+    "drives",
+    "trip"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {},
+        "datasource": {
+          "type": "postgres",
+          "uid": "mimate-pg-ro"
+        },
+        "definition": "",
+        "includeAll": false,
+        "label": "Vehicle",
+        "multi": false,
+        "name": "vehicle_id",
+        "options": [],
+        "query": "SELECT id AS __value, COALESCE(NULLIF(display_name, ''), model, 'Vehicle #' || id) AS __text FROM analytics.v_vehicles ORDER BY id;",
+        "refresh": 1,
+        "skipUrlSync": false,
+        "sort": 0,
+        "type": "query"
+      },
+      {
+        "current": {},
+        "datasource": {
+          "type": "postgres",
+          "uid": "mimate-pg-ro"
+        },
+        "includeAll": false,
+        "label": "Trip",
+        "multi": false,
+        "name": "trip_id",
+        "options": [],
+        "query": "SELECT id AS __value, '#' || id || ' · ' || to_char(started_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD HH24:MI') || ' · ' || ROUND(COALESCE(distance_km, 0)::numeric, 1) || 'km' AS __text FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 100;",
+        "refresh": 2,
+        "skipUrlSync": false,
+        "sort": 0,
+        "type": "query"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-90d",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "title": "03 · Trip Detail",
+  "uid": "mimate-en-03-trip-detail",
+  "version": 3
+}

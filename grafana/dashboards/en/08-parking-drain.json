@@ -1,0 +1,447 @@
+{
+  "editable": false,
+  "links": [
+    {
+      "asDropdown": true,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": [
+        "mimate-en"
+      ],
+      "targetBlank": false,
+      "title": "📂 Dashboards",
+      "type": "dashboards"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🚗 Overview",
+      "type": "link",
+      "url": "/d/mimate-en-01-overview"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🛣️ Drives",
+      "type": "link",
+      "url": "/d/mimate-en-02-drives"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "⚡ Charging",
+      "type": "link",
+      "url": "/d/mimate-en-04-charging"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "📊 Efficiency",
+      "type": "link",
+      "url": "/d/mimate-en-06-efficiency"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🔋 Battery",
+      "type": "link",
+      "url": "/d/mimate-en-07-battery"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🌙 Drain",
+      "type": "link",
+      "url": "/d/mimate-en-08-parking-drain"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🗺️ Footprint",
+      "type": "link",
+      "url": "/d/mimate-en-09-footprint"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🩺 Health",
+      "type": "link",
+      "url": "/d/mimate-en-10-system-health"
+    },
+    {
+      "icon": "globe",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🌐 简体中文",
+      "type": "link",
+      "url": "/d/mimate-08-parking-drain"
+    }
+  ],
+  "panels": [
+    {
+      "gridPos": {
+        "h": 2,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "content": "**Parking \u0026 Drain**: Compares battery drain rates (%/h) between Sentry ON and Natural Standby parking sessions, alongside sleep ratio to verify MiMate sleep protection.",
+        "mode": "markdown"
+      },
+      "transparent": true,
+      "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Total parked hours in range",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "h"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 0,
+        "y": 2
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT ROUND((COALESCE(SUM(duration_sec), 0) / 3600.0)::numeric, 1) AS \"Hours\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at);",
+          "refId": "A"
+        }
+      ],
+      "title": "Total Parking Hours",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Higher ratio means better sleep protection (\u003e=80% ideal)",
+      "fieldConfig": {
+        "defaults": {
+          "max": 100,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 50
+              },
+              {
+                "color": "green",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "percent"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 8,
+        "y": 2
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT ROUND((COALESCE(AVG(sleep_ratio), 0) * 100.0)::numeric, 1) AS \"Sleep\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND sleep_ratio IS NOT NULL;",
+          "refId": "A"
+        }
+      ],
+      "title": "Avg Sleep Ratio",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Total active hours of Sentry Mode",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "h"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 16,
+        "y": 2
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT ROUND((COALESCE(SUM(sentry_active_sec), 0) / 3600.0)::numeric, 1) AS \"Sentry\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at);",
+          "refId": "A"
+        }
+      ],
+      "title": "Total Sentry Hours",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Average hourly SOC drop comparing Sentry ON vs Natural Standby",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Total kWh Lost"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "kwatth"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
+      "id": 5,
+      "options": {
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT CASE WHEN sentry_enabled THEN 'Sentry ON' ELSE 'Natural Standby' END AS \"Mode\", COUNT(*) AS \"Sessions\", ROUND((COALESCE(SUM(duration_sec), 0) / 3600.0)::numeric, 2) AS \"Total Hours\", ROUND(COALESCE(AVG(soc_lost_pct / NULLIF(duration_sec / 3600.0, 0)), 0)::numeric, 3) AS \"Avg Drain (%/h)\", ROUND(COALESCE(SUM(energy_lost_kwh), 0)::numeric, 2) AS \"Total kWh Lost\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY sentry_enabled ORDER BY sentry_enabled DESC;",
+          "refId": "A"
+        }
+      ],
+      "title": "Sentry ON vs Natural Standby Drain",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Percentage of SOC lost per parking session",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 12,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "spanNulls": true
+          },
+          "unit": "percent"
+        }
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 6
+      },
+      "id": 6,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT started_at AS time, soc_lost_pct AS \"SOC Lost (%)\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at;",
+          "refId": "A"
+        }
+      ],
+      "title": "Parking SOC Lost (%)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Per-session parking duration, sentry time, SOC drop, and location",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Duration"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dtdurations"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Sentry Duration"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dtdurations"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 12
+      },
+      "id": 7,
+      "options": {
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"Started At\", ended_at AS \"Ended At\", duration_sec AS \"Duration\", CASE WHEN sentry_enabled THEN 'Yes' WHEN sentry_enabled IS FALSE THEN 'No' ELSE '-' END AS \"Sentry\", sentry_active_sec AS \"Sentry Duration\", start_soc AS \"Start SOC\", end_soc AS \"End SOC\", soc_lost_pct AS \"Lost (%)\", range_lost_km AS \"Range Lost\", COALESCE(NULLIF(parking_spot, ''), '-') AS \"Spot\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"Geofence\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;",
+          "refId": "A"
+        }
+      ],
+      "title": "Parking Sessions",
+      "type": "table"
+    }
+  ],
+  "refresh": "5m",
+  "schemaVersion": 39,
+  "tags": [
+    "mimate",
+    "mimate-en",
+    "parking",
+    "drain",
+    "sentry"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {},
+        "datasource": {
+          "type": "postgres",
+          "uid": "mimate-pg-ro"
+        },
+        "definition": "",
+        "includeAll": false,
+        "label": "Vehicle",
+        "multi": false,
+        "name": "vehicle_id",
+        "options": [],
+        "query": "SELECT id AS __value, COALESCE(NULLIF(display_name, ''), model, 'Vehicle #' || id) AS __text FROM analytics.v_vehicles ORDER BY id;",
+        "refresh": 1,
+        "skipUrlSync": false,
+        "sort": 0,
+        "type": "query"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-90d",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "title": "08 · Parking \u0026 Drain",
+  "uid": "mimate-en-08-parking-drain",
+  "version": 3
+}

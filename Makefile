@@ -1,7 +1,7 @@
-.PHONY: build test vet docker-build clean
+.PHONY: build test vet dashboards docker-build clean
 
 BINARY := bin/mimate
-VERSION ?= v0.10.0
+VERSION ?= v0.11.0
 LDFLAGS := -s -w -X main.Version=$(VERSION)
 
 build:
@@ -12,6 +12,9 @@ test:
 
 vet:
 	go vet ./...
+
+dashboards:
+	go run ./cmd/gen-dashboards
 
 docker-build:
 	docker build -t mimate:$(VERSION) .

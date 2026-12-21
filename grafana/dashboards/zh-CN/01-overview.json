@@ -1,0 +1,649 @@
+{
+  "editable": false,
+  "links": [
+    {
+      "asDropdown": true,
+      "icon": "external link",
+      "includeVars": true,
+      "keepTime": true,
+      "tags": [
+        "mimate-zh"
+      ],
+      "targetBlank": false,
+      "title": "📂 全部看板",
+      "type": "dashboards"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🚗 总览",
+      "type": "link",
+      "url": "/d/mimate-01-overview"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🛣️ 行程",
+      "type": "link",
+      "url": "/d/mimate-02-drives"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "⚡ 充电",
+      "type": "link",
+      "url": "/d/mimate-04-charging"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "📊 能耗智驾",
+      "type": "link",
+      "url": "/d/mimate-06-efficiency"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🔋 电池胎压",
+      "type": "link",
+      "url": "/d/mimate-07-battery"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🌙 停车掉电",
+      "type": "link",
+      "url": "/d/mimate-08-parking-drain"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🗺️ 足迹",
+      "type": "link",
+      "url": "/d/mimate-09-footprint"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🩺 健康",
+      "type": "link",
+      "url": "/d/mimate-10-system-health"
+    },
+    {
+      "icon": "globe",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🌐 English",
+      "type": "link",
+      "url": "/d/mimate-en-01-overview"
+    }
+  ],
+  "panels": [
+    {
+      "gridPos": {
+        "h": 2,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "content": "**车辆总览**：查看当前电量、续航、车位/哨兵、实时位置（OpenStreetMap 无 Key 底图）、保养耗材与家充桩状态。使用顶部快捷栏切换页面或右上角 `English` 切换语言。",
+        "mode": "markdown"
+      },
+      "transparent": true,
+      "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "最新采集的动力电池电量百分比",
+      "fieldConfig": {
+        "defaults": {
+          "max": 100,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 20
+              },
+              {
+                "color": "yellow",
+                "value": 40
+              },
+              {
+                "color": "green",
+                "value": 60
+              }
+            ]
+          },
+          "unit": "percent"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 2
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT soc_percent AS \"SOC\" FROM analytics.v_latest_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY observed_at DESC LIMIT 1;",
+          "refId": "A"
+        }
+      ],
+      "title": "当前电量",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "车辆根据近期能耗估算的剩余续航",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "lengthkm"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 2
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT range_km AS \"Range\" FROM analytics.v_latest_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY observed_at DESC LIMIT 1;",
+          "refId": "A"
+        }
+      ],
+      "title": "动态续航",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "标准工况下的表显剩余续航",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "lengthkm"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 2
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT standard_range_km AS \"CLTC\" FROM analytics.v_latest_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY observed_at DESC LIMIT 1;",
+          "refId": "A"
+        }
+      ],
+      "title": "CLTC 标准续航",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "车辆累计行驶总里程",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "lengthkm"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 2
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT odometer_km AS \"Odo\" FROM analytics.v_latest_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY observed_at DESC LIMIT 1;",
+          "refId": "A"
+        }
+      ],
+      "title": "总里程",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "最新采集的车舱内外温度",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 2
+      },
+      "id": 6,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT inside_temp_c AS \"车内\", outside_temp_c AS \"车外\" FROM analytics.v_latest_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY observed_at DESC LIMIT 1;",
+          "refId": "A"
+        }
+      ],
+      "title": "车内 / 车外温度",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "地下车库识别车位及哨兵模式状态",
+      "fieldConfig": {
+        "defaults": {}
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 2
+      },
+      "id": 7,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT COALESCE(NULLIF(parking_spot, ''), '-') AS \"车位\", CASE WHEN sentry_mode_on THEN '开启' WHEN sentry_mode_on IS FALSE THEN '关闭' ELSE '-' END AS \"哨兵\" FROM analytics.v_latest_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY observed_at DESC LIMIT 1;",
+          "refId": "A"
+        }
+      ],
+      "title": "车位 \u0026 哨兵",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "使用免 API Key 的 OpenStreetMap 标准底图显示最新定位",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
+      "id": 8,
+      "options": {
+        "basemap": {
+          "config": {},
+          "name": "OpenStreetMap",
+          "type": "osm-standard"
+        },
+        "controls": {
+          "mouseWheelZoom": true,
+          "showAttribution": true,
+          "showDebug": false,
+          "showMeasure": false,
+          "showScale": true,
+          "showZoom": true
+        },
+        "layers": [
+          {
+            "config": {
+              "color": {
+                "fixed": "blue"
+              },
+              "size": {
+                "fixed": 9
+              }
+            },
+            "location": {
+              "latitude": "latitude",
+              "longitude": "longitude",
+              "mode": "coords"
+            },
+            "name": "车辆位置",
+            "type": "markers"
+          }
+        ],
+        "view": {
+          "id": "fit",
+          "maxZoom": 16,
+          "padding": 10
+        }
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT display_name AS \"车辆\", wgs84_lat AS latitude, wgs84_lon AS longitude, soc_percent AS \"电量(%)\", COALESCE(parking_spot, '-') AS \"车位\" FROM analytics.v_latest_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND wgs84_lat IS NOT NULL AND wgs84_lon IS NOT NULL;",
+          "refId": "A"
+        }
+      ],
+      "title": "当前车辆位置 (OpenStreetMap · WGS-84)",
+      "type": "geomap"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "展示 MiMate 休眠保护采集状态（休眠挂起 = 暂停主动查询以省电）",
+      "fieldConfig": {
+        "defaults": {}
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 12,
+        "x": 12,
+        "y": 6
+      },
+      "id": 9,
+      "options": {
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT id AS \"ID\", display_name AS \"名称\", model AS \"车型\", plate AS \"车牌\", CASE collector_state WHEN 'Driving' THEN '行驶中' WHEN 'Charging' THEN '充电中' WHEN 'Idle' THEN '静置观察' WHEN 'SleepPending' THEN '等待休眠' WHEN 'Suspended' THEN '休眠挂起' WHEN 'Offline' THEN '离线退避' WHEN 'AuthExpired' THEN '鉴权失效' WHEN 'RateLimited' THEN '限流退避' ELSE COALESCE(collector_state, '未知') END AS \"采集策略\", CASE vehicle_activity WHEN 'Driving' THEN '行驶' WHEN 'Charging' THEN '充电' WHEN 'Parked' THEN '停放' ELSE COALESCE(vehicle_activity, '未知') END AS \"推断车态\", updated_at AS \"更新时间\" FROM analytics.v_vehicles WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY id;",
+          "refId": "A"
+        }
+      ],
+      "title": "车辆与采集状态机",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "制动液、冷却液、空调滤芯等剩余寿命百分比",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "剩余(%)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 12,
+        "x": 12,
+        "y": 10
+      },
+      "id": 10,
+      "options": {
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT name AS \"耗材项目\", remaining_pct AS \"剩余(%)\", CASE WHEN need_maintenance THEN '建议保养' WHEN need_maintenance IS FALSE THEN '正常' ELSE '-' END AS \"状态\", COALESCE(NULLIF(warning_tip, ''), '-') AS \"提示\", updated_at AS \"更新时间\" FROM analytics.v_maintenance WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY remaining_pct ASC;",
+          "refId": "A"
+        }
+      ],
+      "title": "保养耗材寿命",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "包含车速、挡位、车锁、空调、哨兵与采样时间",
+      "fieldConfig": {
+        "defaults": {}
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 14,
+        "x": 0,
+        "y": 14
+      },
+      "id": 11,
+      "options": {
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT display_name AS \"车辆\", soc_percent AS \"电量(%)\", range_km AS \"续航(km)\", standard_range_km AS \"CLTC(km)\", speed_kmh AS \"车速(km/h)\", gear AS \"挡位\", CASE WHEN locked THEN '已锁' WHEN locked IS FALSE THEN '未锁' ELSE '-' END AS \"车锁\", CASE WHEN ac_on THEN '开启' WHEN ac_on IS FALSE THEN '关闭' ELSE '-' END AS \"空调\", CASE WHEN sentry_mode_on THEN '开启' WHEN sentry_mode_on IS FALSE THEN '关闭' ELSE '-' END AS \"哨兵\", inside_temp_c AS \"车内(°C)\", outside_temp_c AS \"车外(°C)\", observed_at AS \"采样时间\" FROM analytics.v_latest_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY vehicle_id;",
+          "refId": "A"
+        }
+      ],
+      "title": "最新车况快照",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "账号下绑定的家用充电桩在线状态与本月/本年电量",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "本月(kWh)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "kwatth"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "本年(kWh)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "kwatth"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 10,
+        "x": 14,
+        "y": 14
+      },
+      "id": 12,
+      "options": {
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT name AS \"名称\", model AS \"型号\", firmware_version AS \"固件\", CASE online_status WHEN 1 THEN '在线' WHEN 0 THEN '离线' ELSE '未知' END AS \"状态\", month_kwh AS \"本月(kWh)\", year_kwh AS \"本年(kWh)\", updated_at AS \"更新时间\" FROM analytics.v_home_chargers ORDER BY id;",
+          "refId": "A"
+        }
+      ],
+      "title": "家充桩状态",
+      "type": "table"
+    }
+  ],
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "tags": [
+    "mimate",
+    "mimate-zh",
+    "overview"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {},
+        "datasource": {
+          "type": "postgres",
+          "uid": "mimate-pg-ro"
+        },
+        "definition": "",
+        "includeAll": false,
+        "label": "车辆",
+        "multi": false,
+        "name": "vehicle_id",
+        "options": [],
+        "query": "SELECT id AS __value, COALESCE(NULLIF(display_name, ''), model, 'Vehicle #' || id) AS __text FROM analytics.v_vehicles ORDER BY id;",
+        "refresh": 1,
+        "skipUrlSync": false,
+        "sort": 0,
+        "type": "query"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "title": "01 · 车辆总览",
+  "uid": "mimate-01-overview",
+  "version": 3
+}
