@@ -224,13 +224,16 @@ func cmdServe(ctx context.Context, args []string) error {
 					if mqttBroker != "" {
 						enableClimate := strings.EqualFold(os.Getenv("MIMATE_ENABLE_CLIMATE_CONTROL"), "true")
 						enableSentry := strings.EqualFold(os.Getenv("MIMATE_ENABLE_SENTRY_CONTROL"), "true")
+						enableCharging := strings.EqualFold(os.Getenv("MIMATE_ENABLE_CHARGING_CONTROL"), "true")
 						guard := xiaomi.NewControlGuard(xClient, xiaomi.ControlPolicy{
-							EnableClimate: enableClimate,
-							EnableSentry:  enableSentry,
+							EnableClimate:  enableClimate,
+							EnableSentry:   enableSentry,
+							EnableCharging: enableCharging,
 						})
 						opts := publisher.DiscoveryOptions{
-							EnableClimateControl: enableClimate,
-							EnableSentryControl:  enableSentry,
+							EnableClimateControl:  enableClimate,
+							EnableSentryControl:   enableSentry,
+							EnableChargingControl: enableCharging,
 						}
 						cmdHandler := func(cctx context.Context, cmd publisher.Command) error {
 							if runner == nil {
@@ -256,6 +259,15 @@ func cmdServe(ctx context.Context, args []string) error {
 									return guard.SetMaxCool(cctx, sess, vid, onVal)
 								case "sentry":
 									return guard.SetSentryMode(cctx, sess, vid, onVal)
+								case "charge_power":
+									return guard.SetChargingPower(cctx, sess, vid, onVal)
+								case "charge_current":
+									amps, aerr := strconv.Atoi(strings.TrimSpace(cmd.Value))
+									if aerr != nil {
+										return aerr
+									}
+									_, err := guard.SetChargingCurrentA(cctx, sess, vid, amps)
+									return err
 								default:
 									return xiaomi.ErrControlForbidden
 								}
@@ -287,7 +299,7 @@ func cmdServe(ctx context.Context, args []string) error {
 							collectorCfg.OnAuthStatus = func(v storage.VehicleRecord, authOK bool) {
 								_ = bridge.PublishAuthStatus(publisher.VehicleMeta{ID: v.ID, Name: v.DisplayName, Model: v.Model}, authOK)
 							}
-							fmt.Fprintf(os.Stderr, "MQTT bridge connected (climate=%v sentry=%v)\n", enableClimate, enableSentry)
+							fmt.Fprintf(os.Stderr, "MQTT bridge connected (climate=%v sentry=%v charging=%v)\n", enableClimate, enableSentry, enableCharging)
 						}
 					}
 

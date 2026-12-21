@@ -32,8 +32,9 @@ type VehicleMeta struct {
 
 // DiscoveryOptions controls optional Tier 1 HA control entities (all disabled by default).
 type DiscoveryOptions struct {
-	EnableClimateControl bool
-	EnableSentryControl  bool
+	EnableClimateControl  bool
+	EnableSentryControl   bool
+	EnableChargingControl bool
 }
 
 // BaseTopic returns the MQTT topic prefix for a vehicle.
@@ -89,6 +90,13 @@ func BuildDiscoveryConfigsWithOptions(v VehicleMeta, opts DiscoveryOptions) []Di
 		{key: "gear", name: "Gear", icon: "mdi:car-shift-pattern"},
 		{key: "charging_state", name: "Charging State", icon: "mdi:ev-station"},
 		{key: "charging_power_kw", name: "Charging Power", deviceClass: "power", unit: "kW"},
+		{key: "charging_voltage_v", name: "Charging Voltage", deviceClass: "voltage", unit: "V"},
+		{key: "charging_current_a", name: "Charging Current", deviceClass: "current", unit: "A"},
+		{key: "charging_energy_added_kwh", name: "Charging Energy Added", deviceClass: "energy", unit: "kWh"},
+		{key: "charging_minutes_remaining", name: "Charging Time Remaining", deviceClass: "duration", unit: "min"},
+		{key: "charging_speed_kmh", name: "Charging Speed", deviceClass: "speed", unit: "km/h"},
+		{key: "charging_limit_pct", name: "Charging Limit", unit: "%", icon: "mdi:battery-charging-80"},
+		{key: "charging_current_limit_a", name: "Charging Current Limit", deviceClass: "current", unit: "A"},
 		{key: "inside_temp", name: "Inside Temperature", deviceClass: "temperature", unit: "°C"},
 		{key: "outside_temp", name: "Outside Temperature", deviceClass: "temperature", unit: "°C"},
 		{key: "tire_fl_bar", name: "Tire Pressure FL", deviceClass: "pressure", unit: "bar"},
@@ -139,6 +147,7 @@ func BuildDiscoveryConfigsWithOptions(v VehicleMeta, opts DiscoveryOptions) []Di
 		{key: "sentry_mode", name: "Sentry Status", icon: "mdi:shield-car"},
 		{key: "maintenance_due", name: "Maintenance Due", deviceClass: "problem"},
 		{key: "account_auth_ok", name: "Account Auth OK", deviceClass: "connectivity", icon: "mdi:key-check"},
+		{key: "charging_plugged", name: "Charger Plugged", deviceClass: "plug"},
 	}
 	for _, b := range binSensors {
 		uid := fmt.Sprintf("mimate_%d_%s", v.ID, b.key)
@@ -253,6 +262,38 @@ func BuildDiscoveryConfigsWithOptions(v VehicleMeta, opts DiscoveryOptions) []Di
 		})
 	}
 
+	// Opt-In Tier 1: AC Charging Start/Stop & Current Limit (6..32 A).
+	// Charge gun/port unlock (8.1.2) is permanently forbidden.
+	if opts.EnableChargingControl {
+		swUID := fmt.Sprintf("mimate_%d_charging_switch", v.ID)
+		sw := basePayload("Charging Control", swUID)
+		sw["state_topic"] = base + "/charging_active"
+		sw["command_topic"] = base + "/charging/set/power"
+		sw["payload_on"] = "ON"
+		sw["payload_off"] = "OFF"
+		sw["icon"] = "mdi:ev-plug-type2"
+		msgs = append(msgs, DiscoveryMessage{
+			Topic:   fmt.Sprintf("homeassistant/switch/%s/config", swUID),
+			Retain:  true,
+			Payload: sw,
+		})
+
+		numUID := fmt.Sprintf("mimate_%d_charging_current_limit", v.ID)
+		num := basePayload("Charging Current Limit", numUID)
+		num["state_topic"] = base + "/charging_current_limit_a"
+		num["command_topic"] = base + "/charging/set/current"
+		num["min"] = 6
+		num["max"] = 32
+		num["step"] = 1
+		num["unit_of_measurement"] = "A"
+		num["icon"] = "mdi:current-ac"
+		msgs = append(msgs, DiscoveryMessage{
+			Topic:   fmt.Sprintf("homeassistant/number/%s/config", numUID),
+			Retain:  true,
+			Payload: num,
+		})
+	}
+
 	return msgs
 }
 
@@ -293,6 +334,11 @@ func BuildTelemetryMessages(vehicleID int64, snap provider.TelemetrySnapshot, co
 	}
 	if snap.ChargingState != "" {
 		addStr(&msgs, "charging_state", snap.ChargingState)
+		if snap.ChargingState == "charging" {
+			addStr(&msgs, "charging_active", "ON")
+		} else {
+			addStr(&msgs, "charging_active", "OFF")
+		}
 	}
 	if snap.ParkingSpot != "" {
 		addStr(&msgs, "parking_spot", snap.ParkingSpot)
@@ -306,6 +352,20 @@ func BuildTelemetryMessages(vehicleID int64, snap provider.TelemetrySnapshot, co
 	addFloat(&msgs, "odometer_km", snap.OdometerKM, 1)
 	addFloat(&msgs, "speed_kmh", snap.SpeedKMH, 1)
 	addFloat(&msgs, "charging_power_kw", snap.ChargingPowerKW, 2)
+	addFloat(&msgs, "charging_voltage_v", snap.ChargingVoltageV, 1)
+	addFloat(&msgs, "charging_current_a", snap.ChargingCurrentA, 1)
+	addFloat(&msgs, "charging_energy_added_kwh", snap.ChargingEnergyAddedKWh, 3)
+	if snap.ChargingMinutesRemaining != nil {
+		addStr(&msgs, "charging_minutes_remaining", strconv.Itoa(*snap.ChargingMinutesRemaining))
+	}
+	addFloat(&msgs, "charging_speed_kmh", snap.ChargingSpeedKMH, 0)
+	if snap.ChargingLimitPct != nil {
+		addStr(&msgs, "charging_limit_pct", strconv.Itoa(*snap.ChargingLimitPct))
+	}
+	if snap.ChargingCurrentLimitA != nil {
+		addStr(&msgs, "charging_current_limit_a", strconv.Itoa(*snap.ChargingCurrentLimitA))
+	}
+	addBool(&msgs, "charging_plugged", snap.ChargingPlugged)
 	addFloat(&msgs, "inside_temp", snap.InsideTempC, 1)
 	addFloat(&msgs, "outside_temp", snap.OutsideTempC, 1)
 	addFloat(&msgs, "target_temp", snap.TargetTempC, 1)

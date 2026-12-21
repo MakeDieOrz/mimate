@@ -11,7 +11,7 @@ import (
 	"github.com/mimate/mimate/internal/provider"
 )
 
-// ReadOnlyIIDs lists the 26 MIT-verified read-only Xiaomi EV property IIDs.
+// ReadOnlyIIDs lists the verified read-only Xiaomi EV property IIDs.
 // Core intentionally contains NO write/control or camera/sentry IIDs.
 var ReadOnlyIIDs = []string{
 	"7.1.1",   // AC power
@@ -21,9 +21,22 @@ var ReadOnlyIIDs = []string{
 	"7.2.2",   // Outside ambient temp (first-party YU7 capture)
 	"7.7.13",  // AC max cool
 	"7.7.12",  // AC max heat
+	"4.2.1",   // Charging run state / switch (0=idle, 1=charging, 2=stopped)
+	"4.2.2",   // Charging detail enum (0=idle, 2=AC charging)
+	"4.2.3",   // Charging minutes remaining to target SOC
+	"4.2.4",   // Charging speed (dynamic range km/h)
+	"4.2.7",   // Live charging current (A)
+	"4.2.8",   // Live charging voltage (V)
+	"4.2.10",  // AC max current limit (A, fallback)
+	"4.2.11",  // Target charge limit SOC (%)
+	"4.2.12",  // AC max current limit (A)
+	"4.2.14",  // Live charging power (kW)
+	"4.2.15",  // Charge gun connected (0=unplugged, 1=plugged)
+	"4.2.37",  // Session energy added (kWh)
 	"4.4.1",   // SOC (%)
 	"4.4.3",   // Estimated/dynamic range (km)
 	"4.4.18",  // Standard/CLTC range (km, first-party YU7 capture)
+	"4.4.22",  // Charging speed (CLTC range km/h)
 	"2.1.3",   // Door lock status (1=unlocked, 2=locked)
 	"2.8.3",   // Electric trunk state
 	"9.1.1",   // Tire pressure FL
@@ -212,6 +225,44 @@ func (c *Client) FetchTelemetry(ctx context.Context, sess provider.ServiceSessio
 	if sm, ok := asInt(vals["10.1.1"]); ok {
 		on := sm == 1
 		snap.SentryModeOn = &on
+	}
+
+	// Live charging telemetry (first-party AC charging capture cross-verified).
+	cRun, hasCRun := asInt(vals["4.2.1"])
+	cDetail, hasCDetail := asInt(vals["4.2.2"])
+	cPlug, hasCPlug := asInt(vals["4.2.15"])
+	if hasCPlug {
+		plugged := cPlug == 1
+		snap.ChargingPlugged = &plugged
+	}
+	switch {
+	case (hasCRun && cRun == 1) || (hasCDetail && cDetail == 2):
+		snap.ChargingState = "charging"
+	case hasCRun && cRun == 2:
+		snap.ChargingState = "stopped"
+	case hasCPlug && cPlug == 1:
+		snap.ChargingState = "plugged"
+	case hasCRun || hasCPlug:
+		snap.ChargingState = "disconnected"
+	}
+	snap.ChargingPowerKW = asFloatPtr(vals["4.2.14"])
+	snap.ChargingVoltageV = asFloatPtr(vals["4.2.8"])
+	snap.ChargingCurrentA = asFloatPtr(vals["4.2.7"])
+	snap.ChargingEnergyAddedKWh = asFloatPtr(vals["4.2.37"])
+	if mins, ok := asInt(vals["4.2.3"]); ok {
+		snap.ChargingMinutesRemaining = &mins
+	}
+	snap.ChargingSpeedKMH = asFloatPtr(vals["4.2.4"])
+	snap.ChargingStandardSpeedKMH = asFloatPtr(vals["4.4.22"])
+	if lim, ok := asInt(vals["4.2.11"]); ok {
+		snap.ChargingLimitPct = &lim
+	} else if lim, ok := asInt(vals["4.2.20"]); ok {
+		snap.ChargingLimitPct = &lim
+	}
+	if amps, ok := asInt(vals["4.2.12"]); ok {
+		snap.ChargingCurrentLimitA = &amps
+	} else if amps, ok := asInt(vals["4.2.10"]); ok {
+		snap.ChargingCurrentLimitA = &amps
 	}
 
 	// Tire pressure unit normalization -> bar.

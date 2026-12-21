@@ -391,6 +391,12 @@ func (b *MQTTBridge) Start(ctx context.Context) error {
 			return err
 		}
 	}
+	if b.opts.EnableChargingControl {
+		if err := b.client.Subscribe("mimate/vehicles/+/charging/set/+"); err != nil {
+			_ = b.client.Close()
+			return err
+		}
+	}
 	return nil
 }
 
@@ -495,6 +501,10 @@ func (b *MQTTBridge) handleMessage(topic string, payload []byte) {
 	if target == "sentry" && !b.opts.EnableSentryControl {
 		return
 	}
+	isCharging := target == "charge_power" || target == "charge_current"
+	if isCharging && !b.opts.EnableChargingControl {
+		return
+	}
 	ctx := b.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -523,6 +533,14 @@ func ParseCommandTopic(topic string) (vehicleID int64, target string, ok bool) {
 		switch parts[5] {
 		case "mode", "temp", "defrost", "max_heat", "max_cool":
 			return vid, parts[5], true
+		}
+	}
+	if len(parts) == 6 && parts[3] == "charging" && parts[4] == "set" {
+		switch parts[5] {
+		case "power":
+			return vid, "charge_power", true
+		case "current":
+			return vid, "charge_current", true
 		}
 	}
 	return 0, "", false

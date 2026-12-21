@@ -72,11 +72,18 @@ type TelemetrySnapshot struct {
 	TrunkState       *int              `json:"trunk_state,omitempty"`
 	RemoteBootActive *bool             `json:"remote_boot_active,omitempty"`
 	SentryModeOn     *bool             `json:"sentry_mode_on,omitempty"`
-	ChargingState    string            `json:"charging_state,omitempty"`
-	ChargingPowerKW  *float64          `json:"charging_power_kw,omitempty"`
-	ChargingVoltageV *float64          `json:"charging_voltage_v,omitempty"`
-	ChargingCurrentA *float64          `json:"charging_current_a,omitempty"`
-	ParkingSpot      string            `json:"parking_spot,omitempty"`
+	ChargingState            string            `json:"charging_state,omitempty"`
+	ChargingPlugged          *bool             `json:"charging_plugged,omitempty"`
+	ChargingPowerKW          *float64          `json:"charging_power_kw,omitempty"`
+	ChargingVoltageV         *float64          `json:"charging_voltage_v,omitempty"`
+	ChargingCurrentA         *float64          `json:"charging_current_a,omitempty"`
+	ChargingEnergyAddedKWh   *float64          `json:"charging_energy_added_kwh,omitempty"`
+	ChargingMinutesRemaining *int              `json:"charging_minutes_remaining,omitempty"`
+	ChargingSpeedKMH         *float64          `json:"charging_speed_kmh,omitempty"`
+	ChargingStandardSpeedKMH *float64          `json:"charging_standard_speed_kmh,omitempty"`
+	ChargingLimitPct         *int              `json:"charging_limit_pct,omitempty"`
+	ChargingCurrentLimitA    *int              `json:"charging_current_limit_a,omitempty"`
+	ParkingSpot              string            `json:"parking_spot,omitempty"`
 	RawLat           *float64          `json:"raw_lat,omitempty"`
 	RawLon           *float64          `json:"raw_lon,omitempty"`
 	RawCoordType     *int              `json:"raw_coord_type,omitempty"`
@@ -443,6 +450,8 @@ type ControlProvider interface {
 	SetMaxCool(ctx context.Context, sess ServiceSession, vid string, on bool) error
 	SetDefrost(ctx context.Context, sess ServiceSession, vid string, on bool) error
 	SetSentryMode(ctx context.Context, sess ServiceSession, vid string, on bool) error
+	SetChargingPower(ctx context.Context, sess ServiceSession, vid string, on bool) error
+	SetChargingCurrentA(ctx context.Context, sess ServiceSession, vid string, amps int) (int, error)
 }
 
 // HistoryProvider defines the read-only contract for official cloud trip, charging,

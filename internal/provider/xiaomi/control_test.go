@@ -43,6 +43,12 @@ func TestControlGuardDisabledByDefault(t *testing.T) {
 	if err := g.SetSentryMode(context.Background(), sess, "V1", true); !errors.Is(err, ErrControlDisabled) {
 		t.Fatalf("expected ErrControlDisabled, got %v", err)
 	}
+	if err := g.SetChargingPower(context.Background(), sess, "V1", false); !errors.Is(err, ErrControlDisabled) {
+		t.Fatalf("expected ErrControlDisabled for SetChargingPower, got %v", err)
+	}
+	if _, err := g.SetChargingCurrentA(context.Background(), sess, "V1", 16); !errors.Is(err, ErrControlDisabled) {
+		t.Fatalf("expected ErrControlDisabled for SetChargingCurrentA, got %v", err)
+	}
 	if hits.Load() != 0 {
 		t.Fatalf("expected zero HTTP hits when disabled, got %d", hits.Load())
 	}
@@ -64,7 +70,7 @@ func TestControlGuardAllowlistClampingDefrostAndRedlines(t *testing.T) {
 
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 	c := NewClient(WithBaseURLs(srv.URL, srv.URL))
-	g := NewControlGuard(c, ControlPolicy{EnableClimate: true, EnableSentry: true, Cooldown: 3 * time.Second})
+	g := NewControlGuard(c, ControlPolicy{EnableClimate: true, EnableSentry: true, EnableCharging: true, Cooldown: 3 * time.Second})
 	g.now = func() time.Time { return now }
 	sess := provider.ServiceSession{ServiceToken: "tok", CUserID: "cu", MobileID: "mob-1"}
 
@@ -119,8 +125,41 @@ func TestControlGuardAllowlistClampingDefrostAndRedlines(t *testing.T) {
 		t.Fatalf("SetSentryMode error: %v", err)
 	}
 
+	// Charging power (1=start, 2=stop) & AC current clamping [6, 32] A.
+	if got, err := g.SetChargingCurrentA(context.Background(), sess, "V1", 2); err != nil || got != 6 {
+		t.Fatalf("expected current clamp 2->6, got %d err=%v", got, err)
+	}
+	if _, err := g.SetChargingCurrentA(context.Background(), sess, "V1", 16); !errors.Is(err, ErrControlRateLimited) {
+		t.Fatalf("expected cooldown on charging current, got %v", err)
+	}
+	now = now.Add(4 * time.Second)
+	if got, err := g.SetChargingCurrentA(context.Background(), sess, "V1", 50); err != nil || got != 32 {
+		t.Fatalf("expected current clamp 50->32, got %d err=%v", got, err)
+	}
+	now = now.Add(4 * time.Second)
+	if got, err := g.SetChargingCurrentA(context.Background(), sess, "V1", 16); err != nil || got != 16 {
+		t.Fatalf("expected current 16, got %d err=%v", got, err)
+	}
+	if err := g.SetChargingPower(context.Background(), sess, "V1", false); err != nil {
+		t.Fatalf("SetChargingPower(false) error: %v", err)
+	}
+	params := lastBody["params"].([]interface{})
+	p0 := params[0].(map[string]interface{})
+	if p0["iid"] != "4.2.1" || p0["value"].(float64) != 2 {
+		t.Fatalf("expected stop charging 4.2.1=2, got %+v", p0)
+	}
+	now = now.Add(4 * time.Second)
+	if err := g.SetChargingPower(context.Background(), sess, "V1", true); err != nil {
+		t.Fatalf("SetChargingPower(true) error: %v", err)
+	}
+	params = lastBody["params"].([]interface{})
+	p0 = params[0].(map[string]interface{})
+	if p0["iid"] != "4.2.1" || p0["value"].(float64) != 1 {
+		t.Fatalf("expected start charging 4.2.1=1, got %+v", p0)
+	}
+
 	beforeForbidden := hits.Load()
-	for _, badProp := range []string{"2.1.3", "2.8.3", "5.1.1", "13.11.3", "7.1.4"} {
+	for _, badProp := range []string{"2.1.3", "2.8.3", "5.1.1", "8.1.2", "13.11.3", "7.1.4"} {
 		if err := g.setPropertyChecked(context.Background(), sess, "V1", badProp, 1); !errors.Is(err, ErrControlForbidden) {
 			t.Fatalf("expected ErrControlForbidden for %s, got %v", badProp, err)
 		}

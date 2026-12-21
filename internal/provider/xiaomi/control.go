@@ -18,8 +18,8 @@ var (
 )
 
 // Compile-time hardcoded Tier 1 allowlists.
-// Door locks (2.1.3), trunk (2.8.3), windows (5.*), remote start (13.11.3),
-// horn/flash (13.1.1), and all other actions are permanently forbidden.
+// Door locks (2.1.3), trunk (2.8.3), windows (5.*), charge gun/port unlock (8.1.2),
+// remote start (13.11.3), horn/flash (13.1.1), and all other actions are permanently forbidden.
 var (
 	climatePropertyIIDs = map[string]bool{
 		"7.1.1":  true, // AC power (int 0/1)
@@ -30,16 +30,21 @@ var (
 	sentryPropertyIIDs = map[string]bool{
 		"10.1.1": true, // Sentry mode toggle (int 0/1)
 	}
+	chargingPropertyIIDs = map[string]bool{
+		"4.2.1":  true, // Charging start/stop (1=start, 2=stop)
+		"4.2.12": true, // AC max charging current limit (int 6..32 A)
+	}
 	climateActionIIDs = map[string]bool{
 		"13.10.1": true, // Defrost action (in: [{"name":"status","value":2|0}])
 	}
 )
 
-// ControlPolicy configures opt-in Tier 1 controls (both disabled by default).
+// ControlPolicy configures opt-in Tier 1 controls (all disabled by default).
 type ControlPolicy struct {
-	EnableClimate bool
-	EnableSentry  bool
-	Cooldown      time.Duration
+	EnableClimate  bool
+	EnableSentry   bool
+	EnableCharging bool
+	Cooldown       time.Duration
 }
 
 // ControlGuard enforces compile-time IID allowlists, opt-in feature flags,
@@ -78,6 +83,17 @@ func ClampTargetTemp(c float64) float64 {
 	return math.Round(c*2.0) / 2.0
 }
 
+// ClampChargingCurrentA clamps AC charging current limit to [6, 32] A.
+func ClampChargingCurrentA(amps int) int {
+	if amps < 6 {
+		return 6
+	}
+	if amps > 32 {
+		return 32
+	}
+	return amps
+}
+
 func boolToInt(on bool) int {
 	if on {
 		return 1
@@ -103,13 +119,17 @@ func (g *ControlGuard) setPropertyChecked(ctx context.Context, sess provider.Ser
 	}
 	isClimate := climatePropertyIIDs[iid]
 	isSentry := sentryPropertyIIDs[iid]
-	if !isClimate && !isSentry {
+	isCharging := chargingPropertyIIDs[iid]
+	if !isClimate && !isSentry && !isCharging {
 		return fmt.Errorf("%w: property %s", ErrControlForbidden, iid)
 	}
 	if isClimate && !g.policy.EnableClimate {
 		return ErrControlDisabled
 	}
 	if isSentry && !g.policy.EnableSentry {
+		return ErrControlDisabled
+	}
+	if isCharging && !g.policy.EnableCharging {
 		return ErrControlDisabled
 	}
 	if err := g.checkCooldown(vid, iid); err != nil {
@@ -198,4 +218,20 @@ func (g *ControlGuard) SetDefrost(ctx context.Context, sess provider.ServiceSess
 
 func (g *ControlGuard) SetSentryMode(ctx context.Context, sess provider.ServiceSession, vid string, on bool) error {
 	return g.setPropertyChecked(ctx, sess, vid, "10.1.1", boolToInt(on))
+}
+
+func (g *ControlGuard) SetChargingPower(ctx context.Context, sess provider.ServiceSession, vid string, on bool) error {
+	val := 2 // stop charging
+	if on {
+		val = 1 // start charging
+	}
+	return g.setPropertyChecked(ctx, sess, vid, "4.2.1", val)
+}
+
+func (g *ControlGuard) SetChargingCurrentA(ctx context.Context, sess provider.ServiceSession, vid string, amps int) (int, error) {
+	clamped := ClampChargingCurrentA(amps)
+	if err := g.setPropertyChecked(ctx, sess, vid, "4.2.12", clamped); err != nil {
+		return 0, err
+	}
+	return clamped, nil
 }

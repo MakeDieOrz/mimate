@@ -354,3 +354,51 @@ func TestRegisterDevice(t *testing.T) {
 		t.Fatalf("expected ErrInvalidResponse on code 500, got %v", err)
 	}
 }
+
+func TestFetchTelemetryLiveChargingFields(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"code": 200,
+			"data": map[string]interface{}{
+				"properties": []map[string]interface{}{
+					{"iid": "4.2.1", "value": 1, "timestamp": 1766280000000},
+					{"iid": "4.2.2", "value": 2, "timestamp": 1766280000000},
+					{"iid": "4.2.3", "value": 86, "timestamp": 1766280000000},
+					{"iid": "4.2.4", "value": 34, "timestamp": 1766280000000},
+					{"iid": "4.2.7", "value": 31.8, "timestamp": 1766280000000},
+					{"iid": "4.2.8", "value": 213, "timestamp": 1766280000000},
+					{"iid": "4.2.11", "value": 80, "timestamp": 1766280000000},
+					{"iid": "4.2.12", "value": 32, "timestamp": 1766280000000},
+					{"iid": "4.2.14", "value": 6.8, "timestamp": 1766280000000},
+					{"iid": "4.2.15", "value": 1, "timestamp": 1766280000000},
+					{"iid": "4.2.37", "value": 0.095, "timestamp": 1766280000000},
+					{"iid": "4.4.1", "value": 72.0, "timestamp": 1766280000000},
+					{"iid": "4.4.22", "value": 47, "timestamp": 1766280000000},
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	c := NewClient(WithBaseURLs(srv.URL, srv.URL))
+	snap, err := c.FetchTelemetry(context.Background(), provider.ServiceSession{ServiceToken: "tok", CUserID: "c1", MobileID: "dev1"}, "v1")
+	if err != nil {
+		t.Fatalf("FetchTelemetry: %v", err)
+	}
+	if snap.ChargingState != "charging" || snap.ChargingPlugged == nil || !*snap.ChargingPlugged {
+		t.Fatalf("unexpected charging state/plugged: state=%q plugged=%v", snap.ChargingState, snap.ChargingPlugged)
+	}
+	if snap.ChargingPowerKW == nil || *snap.ChargingPowerKW != 6.8 ||
+		snap.ChargingVoltageV == nil || *snap.ChargingVoltageV != 213 ||
+		snap.ChargingCurrentA == nil || *snap.ChargingCurrentA != 31.8 ||
+		snap.ChargingEnergyAddedKWh == nil || *snap.ChargingEnergyAddedKWh != 0.095 {
+		t.Fatalf("unexpected live charging metrics: %+v", snap)
+	}
+	if snap.ChargingMinutesRemaining == nil || *snap.ChargingMinutesRemaining != 86 ||
+		snap.ChargingSpeedKMH == nil || *snap.ChargingSpeedKMH != 34 ||
+		snap.ChargingStandardSpeedKMH == nil || *snap.ChargingStandardSpeedKMH != 47 ||
+		snap.ChargingLimitPct == nil || *snap.ChargingLimitPct != 80 ||
+		snap.ChargingCurrentLimitA == nil || *snap.ChargingCurrentLimitA != 32 {
+		t.Fatalf("unexpected charging ETA/speed/limits: %+v", snap)
+	}
+}

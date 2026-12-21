@@ -60,7 +60,7 @@ func TestMQTTBuildDiscoveryConfigsReadOnly(t *testing.T) {
 		t.Fatalf("expected expanded Tier 0 read-only entities, got %d", len(msgs))
 	}
 	for _, m := range msgs {
-		if strings.HasPrefix(m.Topic, "homeassistant/lock/") || strings.HasPrefix(m.Topic, "homeassistant/cover/") || strings.HasPrefix(m.Topic, "homeassistant/climate/") || strings.HasPrefix(m.Topic, "homeassistant/switch/") {
+		if strings.HasPrefix(m.Topic, "homeassistant/lock/") || strings.HasPrefix(m.Topic, "homeassistant/cover/") || strings.HasPrefix(m.Topic, "homeassistant/climate/") || strings.HasPrefix(m.Topic, "homeassistant/switch/") || strings.HasPrefix(m.Topic, "homeassistant/number/") {
 			t.Fatalf("Tier 0 read-only discovery must never include control entity: %s", m.Topic)
 		}
 		for _, badKey := range []string{"command_topic", "mode_command_topic", "temperature_command_topic"} {
@@ -403,5 +403,75 @@ func TestMQTTAccountAuthOKStates(t *testing.T) {
 	}
 	if got := find(expMsgs, "mimate/vehicles/1/account_auth_ok"); got != "OFF" {
 		t.Fatalf("expected account_auth_ok=OFF for AuthExpired, got %q", got)
+	}
+}
+
+func TestMQTTChargingEntitiesAndCommandParsing(t *testing.T) {
+	msgs := BuildDiscoveryConfigsWithOptions(
+		VehicleMeta{ID: 5, Name: "Car5", Model: "YU7 Max"},
+		DiscoveryOptions{EnableChargingControl: true},
+	)
+	var hasSwitch, hasLimit bool
+	for _, m := range msgs {
+		switch m.Topic {
+		case "homeassistant/switch/mimate_5_charging_switch/config":
+			hasSwitch = true
+		case "homeassistant/number/mimate_5_charging_current_limit/config":
+			hasLimit = true
+			if m.Payload["min"] != 6 || m.Payload["max"] != 32 {
+				t.Fatalf("unexpected charging current bounds: %+v", m.Payload)
+			}
+		}
+	}
+	if !hasSwitch || !hasLimit {
+		t.Fatalf("expected charging switch & current limit number, got switch=%v limit=%v", hasSwitch, hasLimit)
+	}
+
+	if vid, tgt, ok := ParseCommandTopic("mimate/vehicles/5/charging/set/power"); !ok || vid != 5 || tgt != "charge_power" {
+		t.Fatalf("unexpected parse charge_power: %d %q %v", vid, tgt, ok)
+	}
+	if vid, tgt, ok := ParseCommandTopic("mimate/vehicles/5/charging/set/current"); !ok || vid != 5 || tgt != "charge_current" {
+		t.Fatalf("unexpected parse charge_current: %d %q %v", vid, tgt, ok)
+	}
+	if _, _, ok := ParseCommandTopic("mimate/vehicles/5/charging/set/unlock"); ok {
+		t.Fatal("charging/set/unlock must be permanently rejected")
+	}
+
+	plugged := true
+	kw, v, a, added, spd := 6.8, 213.0, 31.8, 0.095, 34.0
+	mins, lim, amps := 86, 80, 32
+	pub := BuildTelemetryMessages(5, provider.TelemetrySnapshot{
+		ChargingState:            "charging",
+		ChargingPlugged:          &plugged,
+		ChargingPowerKW:          &kw,
+		ChargingVoltageV:         &v,
+		ChargingCurrentA:         &a,
+		ChargingEnergyAddedKWh:   &added,
+		ChargingMinutesRemaining: &mins,
+		ChargingSpeedKMH:         &spd,
+		ChargingLimitPct:         &lim,
+		ChargingCurrentLimitA:    &amps,
+	}, "Charging", "Charging")
+	got := map[string]string{}
+	for _, m := range pub {
+		got[m.Topic] = string(m.Payload)
+	}
+	checks := map[string]string{
+		"mimate/vehicles/5/charging_state":             "charging",
+		"mimate/vehicles/5/charging_active":            "ON",
+		"mimate/vehicles/5/charging_plugged":           "ON",
+		"mimate/vehicles/5/charging_power_kw":          "6.80",
+		"mimate/vehicles/5/charging_voltage_v":         "213.0",
+		"mimate/vehicles/5/charging_current_a":         "31.8",
+		"mimate/vehicles/5/charging_energy_added_kwh":  "0.095",
+		"mimate/vehicles/5/charging_minutes_remaining": "86",
+		"mimate/vehicles/5/charging_speed_kmh":         "34",
+		"mimate/vehicles/5/charging_limit_pct":         "80",
+		"mimate/vehicles/5/charging_current_limit_a":   "32",
+	}
+	for topic, want := range checks {
+		if got[topic] != want {
+			t.Fatalf("%s: got %q want %q", topic, got[topic], want)
+		}
 	}
 }

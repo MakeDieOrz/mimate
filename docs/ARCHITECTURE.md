@@ -1,4 +1,4 @@
-# MiMate 架构设计文档（v0.7 Clean-Room）
+# MiMate 架构设计文档（v0.8 Clean-Room）
 
 > **三大核心原则**：**默认只读（Read-Only First）** · **休眠优先（Sleep-Safe First）** · **数据自主（Data Sovereignty）**
 
@@ -82,9 +82,10 @@ MiMate 采用与 TeslaMate 同源的极简架构，不引入 Redis、InfluxDB、
    - **Tier 1（Opt-In 舒适与哨兵开关，默认全关）**：
      - `MIMATE_ENABLE_CLIMATE_CONTROL=true`：仅允许编译期硬编码的座舱空调舒适控制白名单（空调开关、目标温度钳制 `16.0–32.0°C` / `0.5` 步进、极速制热、极速制冷、除霜）；
      - `MIMATE_ENABLE_SENTRY_CONTROL=true`：仅允许哨兵模式开关；
+     - `MIMATE_ENABLE_CHARGING_CONTROL=true`：仅允许交流充电启停与充电电流限流钳制（`6–32 A`）；
      - 均附带单车冷却限流、自动 `WakeHint` 通知与 `core.sync_runs` 完整审计日志；
    - **Tier 2（规划中，独立可选模块）**：`MIMATE_ENABLE_SENTRY_CAMERA=true`（哨兵实时视频流需独立可选媒体模块与端到端加密验证，不污染核心 3 容器）；
-   - **永久红线**：门锁、车窗、前后备箱、远程启动、鸣笛闪灯、推送 Token 篡改及消息已读标记修改源码级永久禁止；MCP Server、Grafana 与默认 `readonly` API Token 永远只读。
+   - **永久红线**：门锁、车窗、前后备箱、充电枪/口解锁、远程启动、鸣笛闪灯、推送 Token 篡改及消息已读标记修改源码级永久禁止；MCP Server、Grafana 与默认 `readonly` API Token 永远只读。
 2. **免抓包虚拟设备登录（大号与共享小号通用）**：
    - 登录建会话时自动生成独立设备标识与虚拟 UUID，完成虚拟设备登记，全程免抓包且不顶掉手机端会话；
    - 长期部署仍推荐在官方 App 将车辆授权给独立注册的小号，物理隔离主力账号与家庭 IoT 设备。
@@ -199,6 +200,7 @@ MiMate 采用与 TeslaMate 同源的极简架构，不引入 Redis、InfluxDB、
 - **v0.4（已完成）**：多月历史回补（`sync --backfill`）、HA MQTT 云端扩展与零唤醒俯视停车图推送、`probe charging-iids` 实时充电属性探测、Session + CSRF 管理台围栏/电价/实付补录 CRUD。
 - **v0.5（已完成）**：离线中国省市区行政区划匹配（覆盖全部 34 个省级行政区）、行程/停车/充电自动围栏归类与跨零点峰谷电价重算（`sync --recalculate` 与管理台一键重算）、HMAC-SHA256 Webhook 告警事件接线（`auth_expired` / `ota_update` / `maintenance_due` / `sentry_event` 去重），以及扩展至 12 个只读零唤醒 MCP Tools 与对应 REST API / CLI 命令。
 - **v0.6（已完成）**：零依赖原生 Bark iOS 推送（默认对 `auth_expired` / `sentry_event` 启用 `timeSensitive`）与 `MultiPublisher` 多通道并行分发、HA MQTT `account_auth_ok` 鉴权状态二值传感器、主密钥轮换（`mimate vault rotate`）、零凭据 JSON 导出（`mimate export`）、离线 `probe charging-diff` 对比工具以及管理台一键测试告警按钮。
-- **v0.7（当前已完成）**：夜间免打扰环境变量配置（`MIMATE_QUIET_HOURS` 等，静置停车态立即挂起且不影响行车/充电）、实时充电采样落库与启停通知通道（`core.charging_samples`）、管理台账号健康视图与单车容量/启停配置、幂等配置恢复（`mimate import --in --dry-run`），以及扩充至全国完整 330+ 地级行政区的离线足迹数据库。
-- **v0.8+**：实车插枪后锁定实时充电功率/电压/电流/ETA IID 填入映射；独立可选 Tier 2 哨兵实时摄像头模块（需完成端到端加密合规验证与自动超时断开保护）。
+- **v0.7（已完成）**：夜间免打扰环境变量配置（`MIMATE_QUIET_HOURS` 等，静置停车态立即挂起且不影响行车/充电）、实时充电采样落库与启停通知通道（`core.charging_samples`）、管理台账号健康视图与单车容量/启停配置、幂等配置恢复（`mimate import --in --dry-run`），以及扩充至全国完整 341 项地级行政区的离线足迹数据库。
+- **v0.8（当前已完成）**：接入实车验证的 13 项只读实时充电遥测属性（功率、电压、电流、本次充入电量、剩余时间、补能速率、目标上限、电流上限与插枪状态）及对应 HA MQTT 传感器；新增默认关闭的 Tier 1 Opt-In 充电控制守卫（`MIMATE_ENABLE_CHARGING_CONTROL=false`，仅允许交流充电启停与 `6–32 A` 限流；充电枪/口解锁永久禁止）。
+- **v0.9+**：独立可选 Tier 2 哨兵实时摄像头模块（需完成端到端加密合规验证与自动超时断开保护）。
 - **v1.0**：冻结 `analytics` 视图 v1 契约、保姆级部署与 HA/Bark 样例文档及 GitHub Actions 多架构构建发布。
