@@ -1,0 +1,36 @@
+{
+  "uid": "mimate-06-efficiency",
+  "title": "06 · Efficiency & AD",
+  "tags": ["mimate", "efficiency", "ad"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10m",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Monthly Avg Consumption (kWh/100km)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "time_series", "rawSql": "SELECT month AS time, avg_kwh_per_100km FROM analytics.v_efficiency ORDER BY month;" }]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Monthly Distance & Assisted Driving (km)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "time_series", "rawSql": "SELECT month AS time, total_distance_km, total_assisted_km FROM analytics.v_efficiency ORDER BY month;" }],
+      "fieldConfig": { "defaults": { "unit": "lengthkm" } }
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Assisted Driving Cumulative Snapshots",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 8 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "table", "rawSql": "SELECT snapshot_date, display_name, active_days, total_mileage_km, hnoa_mileage_km, cnoa_mileage_km, noa_mileage_km, lcc_mileage_km, acc_mileage_km, parking_count FROM analytics.v_ad_progress ORDER BY snapshot_date DESC LIMIT 60;" }]
+    }
+  ]
+}

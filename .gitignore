@@ -1,0 +1,40 @@
+# Binaries & build artifacts
+/bin/
+/dist/
+/mimate
+*.exe
+*.test
+*.out
+coverage.txt
+
+# Secrets & local runtime config
+.env
+.env.*
+!.env.example
+secrets/
+*.key
+*.pem
+*.xmbak
+
+# Local container data
+pgdata/
+grafana-data/
+logs/
+tmp/
+
+# Probe output & captures
+probe-logs/
+probe-photos/
+docs/PROTOCOL_SPEC.md
+docs/*.private.md
+*.surgearchive
+*.surgearchive.zip
+*.pcap
+*.pcapng
+*.har
+
+# IDE / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

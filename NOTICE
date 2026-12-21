@@ -1,0 +1,32 @@
+MiMate — Clean-Room Open-Source Acknowledgments
+================================================
+
+MiMate is written cleanly from scratch in Go under the MIT License.
+It does NOT contain any code from closed-source projects.
+
+This project draws architectural inspiration and references publicly
+documented, MIT-licensed patterns from the following open-source projects:
+
+1. TeslaMate (MIT License)
+   https://github.com/teslamate-org/teslamate
+   Referenced for: Sleep-safe state machine design principles, geofence
+   and cost tracking workflows, PostgreSQL + Grafana dual-container
+   analytics separation, and MQTT Home Assistant discovery conventions.
+
+2. micar_homeassistant by chhc007 (MIT License)
+   https://github.com/chhc007/micar_homeassistant
+   Referenced for: Publicly documented Xiaomi EV shared-account login
+   pattern, vehicle list schema, read-only property dictionary, parking
+   spot query pattern, and coordinate normalization behavior.
+
+3. xiaomiev-skill by FanxJK (MIT License)
+   https://github.com/FanxJK/xiaomiev-skill
+   Referenced for: Hardened token renewal validation rules (exact HTTPS
+   host allowlist, redirect rejection, account identity consistency
+   checks), and sleep-drain cautions regarding active vehicle polling.
+
+Note: MiMate defaults to strictly read-only Tier 0 operation. Optional
+Tier 1 cabin climate and sentry mode switches require explicit opt-in
+environment flags and are isolated behind compile-time allowlists.
+Physical security and driving controls (door locks, trunk, windows,
+remote start, horn/flash) are permanently excluded.

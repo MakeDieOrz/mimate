@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>MiMate · 控制台</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 2rem; }
+    .wrap { max-width: 960px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; border-bottom: 1px solid #334155; padding-bottom: 1rem; }
+    h1 { font-size: 1.4rem; margin: 0; }
+    .badge { display: inline-block; font-size: .75rem; padding: .2rem .55rem; border-radius: 999px; background: #1e3a8a; color: #bfdbfe; margin-left: .4rem; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 1.25rem; margin-bottom: 1rem; }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+    th, td { text-align: left; padding: .6rem .5rem; border-bottom: 1px solid #334155; }
+    th { color: #94a3b8; font-weight: 500; }
+    .btn { background: #334155; color: #f8fafc; border: 0; border-radius: 6px; padding: .45rem .8rem; cursor: pointer; font-size: .85rem; }
+    .btn:hover { background: #475569; }
+    a { color: #60a5fa; text-decoration: none; }
+    .muted { color: #94a3b8; font-size: .85rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>MiMate <span class="badge">物理只读</span><span class="badge">休眠保护</span></h1>
+        <div class="muted">图形与轨迹分析请使用 <a href="{{.GrafanaURL}}" target="_blank" rel="noopener">Grafana 看板</a></div>
+      </div>
+      <form method="POST" action="/logout">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <button class="btn" type="submit">退出登录</button>
+      </form>
+    </header>
+
+    <div class="card">
+      <h2>已绑定车辆</h2>
+      <table>
+        <thead>
+          <tr><th>ID</th><th>名称</th><th>车型</th><th>车牌</th><th>采集态</th><th>推断车态</th><th>来源</th></tr>
+        </thead>
+        <tbody>
+          {{range .Vehicles}}
+          <tr>
+            <td>{{.ID}}</td>
+            <td>{{.DisplayName}}</td>
+            <td>{{.Model}}</td>
+            <td>{{.Plate}}</td>
+            <td><span class="badge">{{.CollectorState}}</span></td>
+            <td>{{.VehicleActivity}}</td>
+            <td>{{.OwnershipSource}}</td>
+          </tr>
+          {{else}}
+          <tr><td colspan="7" class="muted">暂无车辆数据（可使用 <code>mimate probe</code> 先完成账号与休眠验证）。</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>系统健康（近 24 小时）</h2>
+      <p class="muted">
+        同步次数：<strong>{{.Health.TotalRunsLast24h}}</strong> ·
+        错误：<strong>{{.Health.ErrorRunsLast24h}}</strong> ·
+        限流：<strong>{{.Health.RateLimited24h}}</strong> ·
+        鉴权失效：<strong>{{.Health.AuthExpired24h}}</strong> ·
+        平均耗时：<strong>{{printf "%.1f" .Health.AvgLatencyMS}} ms</strong>
+      </p>
+    </div>
+  </div>
+</body>
+</html>

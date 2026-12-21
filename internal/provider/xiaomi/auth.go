@@ -1,0 +1,655 @@
+package xiaomi
+
+import (
+	"bytes"
+	"context"
+	"crypto/md5"
+	"crypto/rand"
+	"crypto/sha1"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"strings"
+
+	"github.com/mimate/mimate/internal/provider"
+)
+
+const (
+	alnumChars  = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	tailChars   = alnumChars + "-_"
+	maxBodySize = 1 << 20 // 1 MiB safety cap on upstream responses
+)
+
+func isValidCookieValue(v string) bool {
+	if len(v) == 0 || len(v) > 4096 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		b := v[i]
+		if b < 0x21 || b > 0x7e {
+			return false
+		}
+		if b == '"' || b == ';' || b == ',' || b == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
+// GenerateSharedDeviceID generates a cryptographically random Xiaomi EV
+// app-style deviceId ("YSFTV<8 alnum>_<2 tail chars>") for shared-account mode,
+// avoiding any need to packet-capture a phone's deviceId.
+func GenerateSharedDeviceID() (string, error) {
+	body := make([]byte, 8)
+	for i := range body {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(alnumChars))))
+		if err != nil {
+			return "", fmt.Errorf("xiaomi: generate deviceId: %w", err)
+		}
+		body[i] = alnumChars[n.Int64()]
+	}
+	tail := make([]byte, 2)
+	for i := range tail {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(tailChars))))
+		if err != nil {
+			return "", fmt.Errorf("xiaomi: generate deviceId tail: %w", err)
+		}
+		tail[i] = tailChars[n.Int64()]
+	}
+	return fmt.Sprintf("YSFTV%s_%s", string(body), string(tail)), nil
+}
+
+// GenerateVirtualMobileID generates a cryptographically random uppercase RFC 4122
+// UUID v4 matching the 36-char mobileId format expected by Xiaomi's ICCC gateway.
+func GenerateVirtualMobileID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("xiaomi: generate mobileId: %w", err)
+	}
+	b[6] = (b[6] & 0x0f) | 0x40 // UUID version 4
+	b[8] = (b[8] & 0x3f) | 0x80 // RFC 4122 variant
+	return fmt.Sprintf("%08X-%04X-%04X-%04X-%012X",
+		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
+}
+
+// RegisterDevice registers the session's virtual mobileId with Xiaomi's ICCC
+// device service (IcccUserDeviceService/loginDevice) so subsequent read-only
+// vehicle API requests succeed without packet-capturing a phone's mobileId.
+// It uses a random placeholder regId and never modifies push settings on other devices.
+func (c *Client) RegisterDevice(ctx context.Context, sess provider.ServiceSession) error {
+	if sess.ServiceToken == "" || sess.MobileID == "" {
+		return ErrInvalidInput
+	}
+	var regBytes [16]byte
+	if _, err := rand.Read(regBytes[:]); err != nil {
+		return fmt.Errorf("xiaomi: generate placeholder regId: %w", err)
+	}
+	body := map[string]interface{}{
+		"deviceOsType":     "ios",
+		"bundleName":       "com.mi.car.mobile",
+		"deviceOsVersion":  "27.4.0",
+		"deviceModel":      "iPhone 16 Pro Max",
+		"deviceVendor":     "Apple",
+		"pushType":         "GE_TUI",
+		"infoBoxGroups":    []string{"interact", "notice", "car", "chosen"},
+		"supportDuration":  1,
+		"regId":            hex.EncodeToString(regBytes[:]),
+		"deviceAppVersion": "2.11.4",
+	}
+	var env struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}
+	if err := c.postMobile(ctx, EndpointLoginDevice, sess, body, &env); err != nil {
+		return err
+	}
+	if env.Code != 0 && env.Code != 200 {
+		return fmt.Errorf("%w: loginDevice code %d", ErrInvalidResponse, env.Code)
+	}
+	return nil
+}
+
+// ExchangePassToken trades a long-lived Xiaomi passToken + userId + deviceId
+// for a short-lived iccc_app_api serviceToken via Xiaomi's STS handshake.
+// It rejects untrusted hosts, redirects, and userId/cUserId mismatches.
+func (c *Client) ExchangePassToken(ctx context.Context, creds provider.AccountCredentials) (provider.ServiceSession, error) {
+	if !isValidCookieValue(creds.PassToken) || !isValidCookieValue(creds.UserID) || !isValidCookieValue(creds.DeviceID) {
+		return provider.ServiceSession{}, ErrInvalidInput
+	}
+
+	loginURL := fmt.Sprintf("%s/pass/serviceLogin?_json=true&appName=com.mi.car.mobile&sid=%s&_locale=zh_CN", c.accountBase, ServiceID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, loginURL, nil)
+	if err != nil {
+		return provider.ServiceSession{}, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", c.userAgent)
+	req.Header.Set("Cookie", fmt.Sprintf("passToken=%s; userId=%s; deviceId=%s", creds.PassToken, creds.UserID, creds.DeviceID))
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		if errors.Is(err, ErrRedirectRejected) {
+			return provider.ServiceSession{}, ErrRedirectRejected
+		}
+		return provider.ServiceSession{}, fmt.Errorf("xiaomi: account login request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusUnauthorized {
+		return provider.ServiceSession{}, ErrReauthRequired
+	}
+	if resp.StatusCode != http.StatusOK {
+		return provider.ServiceSession{}, fmt.Errorf("%w: account HTTP %d", ErrInvalidResponse, resp.StatusCode)
+	}
+
+	rawBody, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
+	if err != nil {
+		return provider.ServiceSession{}, fmt.Errorf("%w: read body", ErrInvalidResponse)
+	}
+	rawBody = bytes.TrimPrefix(rawBody, []byte("&&&START&&&"))
+
+	var payload struct {
+		Code            *int        `json:"code"`
+		UserID          interface{} `json:"userId"`
+		CUserID         interface{} `json:"cUserId"`
+		Nonce           interface{} `json:"nonce"`
+		SSecurity       string      `json:"ssecurity"`
+		Location        string      `json:"location"`
+		NotificationURL string      `json:"notificationUrl"`
+	}
+	if err := json.Unmarshal(rawBody, &payload); err != nil {
+		return provider.ServiceSession{}, fmt.Errorf("%w: invalid JSON", ErrInvalidResponse)
+	}
+
+	if payload.NotificationURL != "" {
+		return provider.ServiceSession{}, ErrReauthRequired
+	}
+	if payload.Code == nil {
+		return provider.ServiceSession{}, ErrInvalidResponse
+	}
+	switch *payload.Code {
+	case 0:
+	case 1, 401, 70016:
+		return provider.ServiceSession{}, ErrReauthRequired
+	default:
+		return provider.ServiceSession{}, fmt.Errorf("%w: account code %d", ErrInvalidResponse, *payload.Code)
+	}
+
+	if payload.UserID != nil && stringifyScalar(payload.UserID) != creds.UserID {
+		return provider.ServiceSession{}, ErrIdentityMismatch
+	}
+	accountCUserID := ""
+	if payload.CUserID != nil {
+		accountCUserID = stringifyScalar(payload.CUserID)
+		if creds.ExpectedCUserID != "" && accountCUserID != creds.ExpectedCUserID {
+			return provider.ServiceSession{}, ErrIdentityMismatch
+		}
+	}
+
+	stsBase, err := c.validateSTSLocations(payload.Location)
+	if err != nil {
+		return provider.ServiceSession{}, err
+	}
+	nonceStr := stringifyScalar(payload.Nonce)
+	if nonceStr == "" || !isValidCookieValue(payload.SSecurity) {
+		return provider.ServiceSession{}, ErrInvalidResponse
+	}
+
+	sum := sha1.Sum([]byte(fmt.Sprintf("nonce=%s&%s", nonceStr, payload.SSecurity)))
+	clientSign := base64.StdEncoding.EncodeToString(sum[:])
+
+	q := stsBase.RawQuery
+	if q != "" {
+		q += "&"
+	}
+	stsBase.RawQuery = q + "clientSign=" + url.QueryEscape(clientSign)
+
+	stsReq, err := http.NewRequestWithContext(ctx, http.MethodGet, stsBase.String(), nil)
+	if err != nil {
+		return provider.ServiceSession{}, err
+	}
+	stsReq.Header.Set("User-Agent", c.userAgent)
+
+	stsResp, err := c.httpClient.Do(stsReq)
+	if err != nil {
+		if errors.Is(err, ErrRedirectRejected) {
+			return provider.ServiceSession{}, ErrRedirectRejected
+		}
+		return provider.ServiceSession{}, fmt.Errorf("xiaomi: STS exchange failed: %w", err)
+	}
+	defer stsResp.Body.Close()
+
+	if stsResp.StatusCode != http.StatusOK {
+		return provider.ServiceSession{}, fmt.Errorf("%w: STS HTTP %d", ErrInvalidResponse, stsResp.StatusCode)
+	}
+
+	cookies := parseSetCookies(stsResp.Header.Values("Set-Cookie"))
+	cUserID := cookies["cUserId"]
+	if cUserID == "" || !isValidCookieValue(cUserID) {
+		return provider.ServiceSession{}, ErrIdentityMismatch
+	}
+	if creds.ExpectedCUserID != "" && cUserID != creds.ExpectedCUserID {
+		return provider.ServiceSession{}, ErrIdentityMismatch
+	}
+	if accountCUserID != "" && accountCUserID != cUserID {
+		return provider.ServiceSession{}, ErrIdentityMismatch
+	}
+
+	tokenSet := make(map[string]struct{})
+	for _, k := range []string{"serviceToken", ServiceID + "_serviceToken"} {
+		if v := cookies[k]; v != "" {
+			if !isValidCookieValue(v) {
+				return provider.ServiceSession{}, ErrInvalidResponse
+			}
+			tokenSet[v] = struct{}{}
+		}
+	}
+	if len(tokenSet) != 1 {
+		return provider.ServiceSession{}, ErrInvalidResponse
+	}
+	var serviceToken string
+	for v := range tokenSet {
+		serviceToken = v
+	}
+
+	mobileID := creds.MobileID
+	if mobileID == "" {
+		mobileID = creds.DeviceID
+	}
+	return provider.ServiceSession{
+		ServiceToken: serviceToken,
+		CUserID:      cUserID,
+		MobileID:     mobileID,
+		Ssecurity:    payload.SSecurity,
+		PH:           cookies[ServiceID+"_ph"],
+		SLH:          cookies[ServiceID+"_slh"],
+	}, nil
+}
+
+// PassportSession retains cookies across a two-step SMS login flow.
+type PassportSession struct {
+	Context     string
+	DirectCreds *provider.AccountCredentials
+	client      *http.Client
+}
+
+// LoginStart initiates username/password login on account.xiaomi.com and
+// triggers an SMS verification challenge if required.
+func (c *Client) LoginStart(ctx context.Context, username, password string) (*PassportSession, provider.LoginChallenge, error) {
+	if username == "" || password == "" {
+		return nil, provider.LoginChallenge{}, ErrInvalidInput
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return nil, provider.LoginChallenge{}, err
+	}
+	hc := &http.Client{
+		Timeout:       c.httpClient.Timeout,
+		Transport:     c.httpClient.Transport,
+		Jar:           jar,
+		CheckRedirect: rejectRedirect,
+	}
+
+	initURL := fmt.Sprintf("%s/pass/serviceLogin?sid=%s&_json=true", c.accountBase, ServiceID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, initURL, nil)
+	if err != nil {
+		return nil, provider.LoginChallenge{}, err
+	}
+	req.Header.Set("User-Agent", c.userAgent)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, provider.LoginChallenge{}, err
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
+	if err != nil {
+		return nil, provider.LoginChallenge{}, err
+	}
+	var step1 struct {
+		QS       string `json:"qs"`
+		Sign     string `json:"_sign"`
+		Callback string `json:"callback"`
+	}
+	if err := json.Unmarshal(bytes.TrimPrefix(raw, []byte("&&&START&&&")), &step1); err != nil {
+		return nil, provider.LoginChallenge{}, ErrInvalidResponse
+	}
+
+	pwHash := md5.Sum([]byte(password))
+	form := url.Values{
+		"_json":    {"true"},
+		"qs":       {step1.QS},
+		"sid":      {ServiceID},
+		"_sign":    {step1.Sign},
+		"callback": {step1.Callback},
+		"user":     {username},
+		"hash":     {strings.ToUpper(hex.EncodeToString(pwHash[:]))},
+	}
+	authReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.accountBase+"/pass/serviceLoginAuth2", strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, provider.LoginChallenge{}, err
+	}
+	authReq.Header.Set("User-Agent", c.userAgent)
+	authReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	authResp, err := hc.Do(authReq)
+	if err != nil {
+		return nil, provider.LoginChallenge{}, err
+	}
+	defer authResp.Body.Close()
+
+	authBody, err := io.ReadAll(io.LimitReader(authResp.Body, maxBodySize))
+	if err != nil {
+		return nil, provider.LoginChallenge{}, err
+	}
+	var step2 struct {
+		Code            int         `json:"code"`
+		Description     string      `json:"description"`
+		NotificationURL string      `json:"notificationUrl"`
+		PassToken       string      `json:"passToken"`
+		UserID          interface{} `json:"userId"`
+		CUserID         interface{} `json:"cUserId"`
+	}
+	if err := json.Unmarshal(bytes.TrimPrefix(authBody, []byte("&&&START&&&")), &step2); err != nil {
+		return nil, provider.LoginChallenge{}, ErrInvalidResponse
+	}
+	if step2.Code != 0 {
+		return nil, provider.LoginChallenge{}, fmt.Errorf("%w: %s", ErrReauthRequired, step2.Description)
+	}
+	if step2.NotificationURL == "" {
+		collected := parseSetCookies(authResp.Header.Values("Set-Cookie"))
+		acctURL, _ := url.Parse(c.accountBase)
+		passToken := step2.PassToken
+		userID := stringifyScalar(step2.UserID)
+		cUserID := stringifyScalar(step2.CUserID)
+		if passToken == "" {
+			passToken = collected["passToken"]
+		}
+		if userID == "" {
+			userID = collected["userId"]
+		}
+		if cUserID == "" {
+			cUserID = collected["cUserId"]
+		}
+		if acctURL != nil {
+			for _, ck := range jar.Cookies(acctURL) {
+				switch ck.Name {
+				case "passToken":
+					if passToken == "" {
+						passToken = ck.Value
+					}
+				case "userId":
+					if userID == "" {
+						userID = ck.Value
+					}
+				case "cUserId":
+					if cUserID == "" {
+						cUserID = ck.Value
+					}
+				}
+			}
+		}
+		ps := &PassportSession{client: hc}
+		if passToken != "" && userID != "" {
+			ps.DirectCreds = &provider.AccountCredentials{
+				PassToken:       passToken,
+				UserID:          userID,
+				ExpectedCUserID: cUserID,
+			}
+		}
+		return ps, provider.LoginChallenge{NeedCode: false}, nil
+	}
+
+	// Step 2b: Visit notificationUrl (up to 3 allowlisted hops) to obtain identity_session cookie.
+	parsed, err := c.followAllowlistedGET(ctx, hc, step2.NotificationURL, 3, nil)
+	if err != nil {
+		return nil, provider.LoginChallenge{}, err
+	}
+	verifyCtx := parsed.Query().Get("context")
+	if verifyCtx == "" {
+		if orig, perr := url.Parse(step2.NotificationURL); perr == nil {
+			verifyCtx = orig.Query().Get("context")
+		}
+	}
+	if verifyCtx == "" {
+		return nil, provider.LoginChallenge{}, fmt.Errorf("%w: missing verification context", ErrInvalidResponse)
+	}
+
+	// Step 2c: Warm up identity/list and verifyPhone(_flag=4) as expected by Xiaomi Passport.
+	listURL := fmt.Sprintf("%s/identity/list?sid=%s&supportedMask=0&_locale=zh_CN&context=%s",
+		c.accountBase, ServiceID, url.QueryEscape(verifyCtx))
+	if err := c.drainGET(ctx, hc, listURL); err != nil {
+		return nil, provider.LoginChallenge{}, err
+	}
+	vp4URL := fmt.Sprintf("%s/identity/auth/verifyPhone?_flag=4&_json=true", c.accountBase)
+	if err := c.drainGET(ctx, hc, vp4URL); err != nil {
+		return nil, provider.LoginChallenge{}, err
+	}
+
+	// Step 2d: Request SMS verification ticket.
+	sendForm := url.Values{"retry": {"0"}, "icode": {""}, "_json": {"true"}}
+	sendURL := fmt.Sprintf("%s/identity/auth/sendPhoneTicket?sid=%s&context=%s&_locale=zh_CN",
+		c.accountBase, ServiceID, url.QueryEscape(verifyCtx))
+	sendReq, err := http.NewRequestWithContext(ctx, http.MethodPost, sendURL, strings.NewReader(sendForm.Encode()))
+	if err != nil {
+		return nil, provider.LoginChallenge{}, err
+	}
+	sendReq.Header.Set("User-Agent", c.userAgent)
+	sendReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	sendResp, err := hc.Do(sendReq)
+	if err != nil {
+		return nil, provider.LoginChallenge{}, err
+	}
+	defer sendResp.Body.Close()
+
+	sendBody, err := io.ReadAll(io.LimitReader(sendResp.Body, maxBodySize))
+	if err != nil {
+		return nil, provider.LoginChallenge{}, err
+	}
+	var ticketResp struct {
+		Code        int    `json:"code"`
+		Desc        string `json:"desc"`
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(bytes.TrimPrefix(sendBody, []byte("&&&START&&&")), &ticketResp); err != nil {
+		return nil, provider.LoginChallenge{}, fmt.Errorf("%w: sendPhoneTicket invalid JSON", ErrInvalidResponse)
+	}
+	if ticketResp.Code != 0 {
+		msg := ticketResp.Desc
+		if msg == "" {
+			msg = ticketResp.Description
+		}
+		return nil, provider.LoginChallenge{}, fmt.Errorf("%w: SMS send failed (%d): %s", ErrReauthRequired, ticketResp.Code, msg)
+	}
+
+	return &PassportSession{Context: verifyCtx, client: hc}, provider.LoginChallenge{NeedCode: true, Context: verifyCtx}, nil
+}
+
+// LoginVerifySMS submits the SMS OTP code to finish login and returns account credentials.
+func (c *Client) LoginVerifySMS(ctx context.Context, ps *PassportSession, code, deviceID string) (provider.AccountCredentials, error) {
+	if ps == nil || ps.client == nil || code == "" {
+		return provider.AccountCredentials{}, ErrInvalidInput
+	}
+	if deviceID == "" {
+		gen, err := GenerateSharedDeviceID()
+		if err != nil {
+			return provider.AccountCredentials{}, err
+		}
+		deviceID = gen
+	}
+	verifyURL := fmt.Sprintf("%s/identity/auth/verifyPhone?_flag=8&_json=true&sid=%s&context=%s&mask=0&_locale=zh_CN",
+		c.accountBase, ServiceID, url.QueryEscape(ps.Context))
+	form := url.Values{
+		"_flag":  {"8"},
+		"ticket": {code},
+		"trust":  {"false"},
+		"_json":  {"true"},
+		"ick":    {""},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, verifyURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return provider.AccountCredentials{}, err
+	}
+	req.Header.Set("User-Agent", c.userAgent)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := ps.client.Do(req)
+	if err != nil {
+		return provider.AccountCredentials{}, err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
+	if err != nil {
+		return provider.AccountCredentials{}, err
+	}
+	var out struct {
+		Location string `json:"location"`
+	}
+	_ = json.Unmarshal(bytes.TrimPrefix(body, []byte("&&&START&&&")), &out)
+	loc := out.Location
+	if loc == "" {
+		loc = resp.Header.Get("Location")
+	}
+	if loc == "" {
+		return provider.AccountCredentials{}, ErrReauthRequired
+	}
+
+	collected := parseSetCookies(resp.Header.Values("Set-Cookie"))
+	if _, err := c.followAllowlistedGET(ctx, ps.client, loc, 6, collected); err != nil {
+		return provider.AccountCredentials{}, err
+	}
+
+	u, err := url.Parse(c.accountBase)
+	if err != nil {
+		return provider.AccountCredentials{}, err
+	}
+	passToken := collected["passToken"]
+	userID := collected["userId"]
+	cUserID := collected["cUserId"]
+	for _, ck := range ps.client.Jar.Cookies(u) {
+		switch ck.Name {
+		case "passToken":
+			if ck.Value != "" {
+				passToken = ck.Value
+			}
+		case "userId":
+			if ck.Value != "" {
+				userID = ck.Value
+			}
+		case "cUserId":
+			if ck.Value != "" {
+				cUserID = ck.Value
+			}
+		}
+	}
+	if passToken == "" {
+		return provider.AccountCredentials{}, ErrReauthRequired
+	}
+	return provider.AccountCredentials{
+		PassToken:       passToken,
+		UserID:          userID,
+		DeviceID:        deviceID,
+		ExpectedCUserID: cUserID,
+	}, nil
+}
+
+func (c *Client) drainGET(ctx context.Context, hc *http.Client, rawURL string) error {
+	u, err := c.validateAllowedURL(rawURL)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", c.userAgent)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBodySize))
+	return nil
+}
+
+func (c *Client) followAllowlistedGET(ctx context.Context, hc *http.Client, rawURL string, maxHops int, collected map[string]string) (*url.URL, error) {
+	cur := rawURL
+	var lastURL *url.URL
+	for hop := 0; hop <= maxHops; hop++ {
+		u, err := c.validateAllowedURL(cur)
+		if err != nil {
+			return nil, err
+		}
+		lastURL = u
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", c.userAgent)
+		resp, err := hc.Do(req)
+		if err != nil && !errors.Is(err, ErrRedirectRejected) {
+			return nil, err
+		}
+		if resp == nil {
+			return nil, ErrRedirectRejected
+		}
+		for k, v := range parseSetCookies(resp.Header.Values("Set-Cookie")) {
+			if collected != nil && v != "" {
+				collected[k] = v
+			}
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBodySize))
+		_ = resp.Body.Close()
+
+		nxt := resp.Header.Get("Location")
+		if nxt == "" || resp.StatusCode < 300 || resp.StatusCode >= 400 {
+			return lastURL, nil
+		}
+		if resolved, rerr := u.Parse(nxt); rerr == nil {
+			cur = resolved.String()
+		} else {
+			return nil, ErrUntrustedHost
+		}
+	}
+	return nil, ErrRedirectRejected
+}
+
+func parseSetCookies(values []string) map[string]string {
+	out := make(map[string]string, len(values))
+	for _, line := range values {
+		pair := strings.TrimSpace(strings.SplitN(line, ";", 2)[0])
+		k, v, ok := strings.Cut(pair, "=")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		// Do not overwrite an already-captured non-empty cookie with a later empty clearing header
+		// (Xiaomi's /mobile/sts returns a valid iccc_app_api_slh followed by an empty one).
+		if v == "" && out[k] != "" {
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+func stringifyScalar(v interface{}) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case float64:
+		return fmt.Sprintf("%.0f", t)
+	case json.Number:
+		return t.String()
+	default:
+		return ""
+	}
+}

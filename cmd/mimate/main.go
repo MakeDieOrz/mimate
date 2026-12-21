@@ -1,0 +1,1419 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/term"
+
+	"github.com/mimate/mimate/internal/collector"
+	"github.com/mimate/mimate/internal/engine"
+	"github.com/mimate/mimate/internal/mcp"
+	"github.com/mimate/mimate/internal/provider"
+	"github.com/mimate/mimate/internal/provider/xiaomi"
+	"github.com/mimate/mimate/internal/publisher"
+	"github.com/mimate/mimate/internal/query"
+	"github.com/mimate/mimate/internal/storage"
+	"github.com/mimate/mimate/internal/vault"
+	"github.com/mimate/mimate/internal/web"
+)
+
+// Version is set at build time via -ldflags "-X main.Version=...".
+var Version = "v0.1.0-dev"
+
+func main() {
+	if len(os.Args) < 2 {
+		printUsage()
+		os.Exit(0)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	cmd := os.Args[1]
+	args := os.Args[2:]
+
+	var err error
+	switch cmd {
+	case "version", "-v", "--version":
+		fmt.Printf("mimate %s\n", Version)
+	case "help", "-h", "--help":
+		printUsage()
+	case "serve":
+		err = cmdServe(ctx, args)
+	case "account":
+		err = cmdAccount(ctx, args)
+	case "sync":
+		err = cmdSync(ctx, args)
+	case "probe":
+		err = cmdProbe(ctx, args)
+	case "mcp":
+		err = cmdMCP(ctx, args)
+	case "status":
+		err = cmdStatus(ctx, args)
+	case "trips":
+		err = cmdTrips(ctx, args)
+	case "charges":
+		err = cmdCharges(ctx, args)
+	case "drain":
+		err = cmdDrain(ctx, args)
+	case "health":
+		err = cmdHealth(ctx, args)
+	default:
+		printUsage()
+		err = fmt.Errorf("unknown command: %s", cmd)
+	}
+
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func printUsage() {
+	fmt.Printf(`MiMate %s — Clean-room, read-only, sleep-safe Xiaomi EV data logger
+
+Usage:
+  mimate <command> [flags]
+
+Commands:
+  serve        Start daemon, minimal HTMX admin UI, read-only API, and optional /mcp
+  account      Manage encrypted Xiaomi accounts in PostgreSQL (import-env)
+  sync         Run one-shot cloud history sync & live poll against PostgreSQL
+  probe        Read-only protocol & sleep diagnostics (init-env | login | register-device | vehicles | snapshot | sleep-check | trips | charges | home-charger | ad | maintenance | configs | photos | inbox)
+  mcp          Start read-only zero-wake MCP server (--stdio, --mock)
+  status       Show latest cached vehicle status (--vehicle-id, --json, --mock)
+  trips        Query recorded drives (--vehicle-id, --limit, --json, --mock)
+  charges      Query charging sessions & TOU costs (--vehicle-id, --geofence, --limit, --json, --mock)
+  drain        Show parking vampire drain & sleep ratio (--vehicle-id, --days, --json, --mock)
+  health       Show 24h collector/sync health (--json, --mock)
+  version      Print version
+`, Version)
+}
+
+func cmdServe(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	addr := fs.String("addr", envOr("MIMATE_LISTEN_ADDR", ":4000"), "listen address")
+	useMock := fs.Bool("mock", false, "run with mock read-only data (no database required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	var q query.Querier
+	if *useMock {
+		q = query.NewMockQuerier()
+	} else {
+		rwDSN := os.Getenv("MIMATE_DATABASE_URL")
+		if rwDSN != "" {
+			rwPool, err := storage.OpenPool(ctx, rwDSN)
+			if err != nil {
+				return err
+			}
+			defer rwPool.Close()
+			if err := storage.RunMigrations(ctx, rwPool); err != nil {
+				return err
+			}
+		}
+		roDSN := envOr("MIMATE_RO_DATABASE_URL", rwDSN)
+		if roDSN == "" {
+			return fmt.Errorf("MIMATE_DATABASE_URL or MIMATE_RO_DATABASE_URL must be set (or pass --mock)")
+		}
+		roPool, err := storage.OpenPool(ctx, roDSN)
+		if err != nil {
+			return err
+		}
+		defer roPool.Close()
+		q = query.NewPGQuerier(roPool)
+	}
+
+	sched := engine.NewSleepSafeScheduler(engine.DefaultConfig())
+	if !*useMock {
+		rwDSN := os.Getenv("MIMATE_DATABASE_URL")
+		if rwDSN != "" {
+			if kr, kerr := vault.LoadKeyRingFromEnv("MIMATE_MASTER_KEY_FILE", "MIMATE_MASTER_KEY"); kerr == nil {
+				if rwPool, perr := storage.OpenPool(ctx, rwDSN); perr == nil {
+					defer rwPool.Close()
+					repo := storage.NewPGRepo(rwPool, kr)
+					xClient := xiaomi.NewClient()
+					collectorCfg := collector.DefaultConfig()
+					var runner *collector.Runner
+
+					mqttBroker := firstNonEmpty(os.Getenv("MQTT_BROKER"), os.Getenv("MQTT_HOST"))
+					if mqttBroker != "" {
+						enableClimate := strings.EqualFold(os.Getenv("MIMATE_ENABLE_CLIMATE_CONTROL"), "true")
+						enableSentry := strings.EqualFold(os.Getenv("MIMATE_ENABLE_SENTRY_CONTROL"), "true")
+						guard := xiaomi.NewControlGuard(xClient, xiaomi.ControlPolicy{
+							EnableClimate: enableClimate,
+							EnableSentry:  enableSentry,
+						})
+						opts := publisher.DiscoveryOptions{
+							EnableClimateControl: enableClimate,
+							EnableSentryControl:  enableSentry,
+						}
+						cmdHandler := func(cctx context.Context, cmd publisher.Command) error {
+							if runner == nil {
+								return nil
+							}
+							onVal := strings.EqualFold(cmd.Value, "ON") || strings.EqualFold(cmd.Value, "true") || cmd.Value == "1" || strings.EqualFold(cmd.Value, "auto")
+							return runner.ExecuteVehicleControl(cctx, cmd.VehicleID, "ha_ctrl_"+cmd.Target, func(sess provider.ServiceSession, vid string) error {
+								switch cmd.Target {
+								case "mode":
+									return guard.SetACPower(cctx, sess, vid, onVal)
+								case "temp":
+									temp, terr := strconv.ParseFloat(cmd.Value, 64)
+									if terr != nil {
+										return terr
+									}
+									_, err := guard.SetTargetTemp(cctx, sess, vid, temp)
+									return err
+								case "defrost":
+									return guard.SetDefrost(cctx, sess, vid, onVal)
+								case "max_heat":
+									return guard.SetMaxHeat(cctx, sess, vid, onVal)
+								case "max_cool":
+									return guard.SetMaxCool(cctx, sess, vid, onVal)
+								case "sentry":
+									return guard.SetSentryMode(cctx, sess, vid, onVal)
+								default:
+									return xiaomi.ErrControlForbidden
+								}
+							})
+						}
+						bridge := publisher.NewMQTTBridge(publisher.MQTTConfig{
+							Broker:   mqttBroker,
+							Username: os.Getenv("MQTT_USERNAME"),
+							Password: os.Getenv("MQTT_PASSWORD"),
+							UseTLS:   strings.EqualFold(os.Getenv("MQTT_TLS"), "true"),
+						}, opts, cmdHandler)
+						if berr := bridge.Start(ctx); berr != nil {
+							fmt.Fprintf(os.Stderr, "warning: MQTT bridge disabled (%v)\n", berr)
+						} else {
+							defer bridge.Close()
+							collectorCfg.OnTelemetry = func(v storage.VehicleRecord, snap provider.TelemetrySnapshot, cState, act string) {
+								_ = bridge.PublishTelemetry(publisher.VehicleMeta{ID: v.ID, Name: v.DisplayName, Model: v.Model}, snap, cState, act)
+							}
+							fmt.Fprintf(os.Stderr, "MQTT bridge connected (climate=%v sentry=%v)\n", enableClimate, enableSentry)
+						}
+					}
+
+					runner = collector.NewRunner(repo, xClient, sched, vault.NewAccountLocker(), collectorCfg)
+					go runner.Run(ctx)
+					fmt.Fprintln(os.Stderr, "mimate collector daemon started (sleep-safe)")
+				} else {
+					fmt.Fprintf(os.Stderr, "warning: collector disabled (db connect failed: %v)\n", perr)
+				}
+			} else {
+				fmt.Fprintln(os.Stderr, "note: background collector disabled (set MIMATE_MASTER_KEY_FILE or MIMATE_MASTER_KEY to enable)")
+			}
+		}
+	}
+	srv, err := web.NewServer(web.Config{
+		AdminUser:     envOr("MIMATE_ADMIN_USER", "admin"),
+		AdminPassword: os.Getenv("MIMATE_ADMIN_PASSWORD"),
+		APIToken:      os.Getenv("MIMATE_API_TOKEN"),
+		WakeToken:     os.Getenv("MIMATE_WAKE_TOKEN"),
+		EnableHTTPMCP: strings.EqualFold(os.Getenv("MIMATE_ENABLE_HTTP_MCP"), "true"),
+		GrafanaURL:    envOr("MIMATE_GRAFANA_URL", "http://127.0.0.1:3000"),
+	}, q, sched)
+	if err != nil {
+		return err
+	}
+
+	httpSrv := &http.Server{
+		Addr:              *addr,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(shutdownCtx)
+	}()
+
+	fmt.Fprintf(os.Stderr, "mimate %s listening on %s (read-only core)\n", Version, *addr)
+	if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		return err
+	}
+	return nil
+}
+
+func cmdMCP(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
+	stdio := fs.Bool("stdio", true, "serve MCP over stdio")
+	useMock := fs.Bool("mock", false, "use built-in mock dataset")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	q, cleanup, err := openReadOnlyQuerier(ctx, *useMock)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	if !*stdio {
+		return fmt.Errorf("use `mimate serve` with MIMATE_ENABLE_HTTP_MCP=true for HTTP mode")
+	}
+	return mcp.NewServer(q).ServeStdio(ctx, os.Stdin, os.Stdout)
+}
+
+func cmdAccount(ctx context.Context, args []string) error {
+	if len(args) == 0 || args[0] != "import-env" {
+		return fmt.Errorf("usage: mimate account import-env [--env-file .env.probe] [--label \"Xiaomi EV\"] [--mode master|shared]")
+	}
+	fs := flag.NewFlagSet("account import-env", flag.ContinueOnError)
+	envFile := fs.String("env-file", ".env.probe", "path to local probe env file")
+	label := fs.String("label", "Xiaomi EV", "account display label")
+	mode := fs.String("mode", "shared", "login mode: shared | master")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	dsn := os.Getenv("MIMATE_DATABASE_URL")
+	if dsn == "" {
+		return fmt.Errorf("MIMATE_DATABASE_URL is required")
+	}
+	kr, err := vault.LoadKeyRingFromEnv("MIMATE_MASTER_KEY_FILE", "MIMATE_MASTER_KEY")
+	if err != nil {
+		return fmt.Errorf("load master keyring: %w", err)
+	}
+	envMap := loadProbeEnv(*envFile)
+	creds := provider.AccountCredentials{
+		PassToken:       envMap["XIAOMI_PASS_TOKEN"],
+		UserID:          envMap["XIAOMI_USER_ID"],
+		DeviceID:        envMap["XIAOMI_DEVICE_ID"],
+		MobileID:        envMap["XIAOMI_MOBILE_ID"],
+		ExpectedCUserID: envMap["XIAOMI_C_USER_ID"],
+	}
+	if creds.PassToken == "" || creds.UserID == "" || creds.DeviceID == "" {
+		return fmt.Errorf("XIAOMI_PASS_TOKEN, XIAOMI_USER_ID, and XIAOMI_DEVICE_ID must be set in %s or env", *envFile)
+	}
+
+	client := xiaomi.NewClient()
+	sess, err := client.ExchangePassToken(ctx, creds)
+	if err != nil {
+		return fmt.Errorf("STS verification failed: %w", err)
+	}
+	cars, err := client.ListVehicles(ctx, sess)
+	if err != nil {
+		return fmt.Errorf("ListVehicles failed: %w", err)
+	}
+
+	pool, err := storage.OpenPool(ctx, dsn)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := storage.RunMigrations(ctx, pool); err != nil {
+		return err
+	}
+	repo := storage.NewPGRepo(pool, kr)
+	acctID, err := repo.UpsertAccountWithCredentials(ctx, storage.AccountRecord{
+		Label:     *label,
+		LoginMode: *mode,
+		DeviceID:  creds.DeviceID,
+	}, creds, &sess)
+	if err != nil {
+		return err
+	}
+	for _, car := range cars {
+		if _, uerr := repo.UpsertVehicle(ctx, acctID, car); uerr != nil {
+			return uerr
+		}
+	}
+	fmt.Printf("Imported encrypted account id=%d (%s, mode=%s) with %d vehicle(s).\n", acctID, *label, *mode, len(cars))
+	return nil
+}
+
+func cmdSync(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
+	once := fs.Bool("once", true, "run a single history sync + live poll pass")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	dsn := os.Getenv("MIMATE_DATABASE_URL")
+	if dsn == "" {
+		return fmt.Errorf("MIMATE_DATABASE_URL is required")
+	}
+	kr, err := vault.LoadKeyRingFromEnv("MIMATE_MASTER_KEY_FILE", "MIMATE_MASTER_KEY")
+	if err != nil {
+		return fmt.Errorf("load master keyring: %w", err)
+	}
+	pool, err := storage.OpenPool(ctx, dsn)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := storage.RunMigrations(ctx, pool); err != nil {
+		return err
+	}
+	repo := storage.NewPGRepo(pool, kr)
+	sched := engine.NewSleepSafeScheduler(engine.DefaultConfig())
+	runner := collector.NewRunner(repo, xiaomi.NewClient(), sched, vault.NewAccountLocker(), collector.DefaultConfig())
+	if !*once {
+		runner.Run(ctx)
+		return nil
+	}
+	if err := runner.SyncHistoryOnce(ctx); err != nil {
+		return err
+	}
+	if err := runner.PollOnce(ctx); err != nil {
+		return err
+	}
+	fmt.Println("Sync complete (cloud history reconciled + live telemetry polled).")
+	return nil
+}
+
+func cmdProbe(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: mimate probe <init-env|login|register-device|vehicles|snapshot|sleep-check|trips|charges|home-charger|ad|maintenance|configs|photos|inbox> [flags]")
+	}
+	sub := args[0]
+	subArgs := args[1:]
+
+	client := xiaomi.NewClient()
+	switch sub {
+	case "init-env":
+		fs := flag.NewFlagSet("probe init-env", flag.ContinueOnError)
+		envFile := fs.String("env-file", ".env.probe", "path to local probe env file")
+		force := fs.Bool("force", false, "overwrite existing file")
+		if err := fs.Parse(subArgs); err != nil {
+			return err
+		}
+		if _, err := os.Stat(*envFile); err == nil && !*force {
+			return fmt.Errorf("%s already exists (use --force to overwrite)", *envFile)
+		}
+		tpl := strings.Join([]string{
+			"# Local read-only probe credentials (gitignored, chmod 600)",
+			"# Fill in from your packet capture (main account) OR run: ./bin/mimate probe login --sms",
+			"XIAOMI_PASS_TOKEN=",
+			"XIAOMI_USER_ID=",
+			"XIAOMI_C_USER_ID=",
+			"XIAOMI_DEVICE_ID=",
+			"XIAOMI_MOBILE_ID=",
+			"XIAOMI_VID=",
+			"",
+		}, "\n")
+		if err := writeFileAtomic0600(*envFile, []byte(tpl)); err != nil {
+			return err
+		}
+		fmt.Printf("Created %s (mode 0600). Edit it locally or run: ./bin/mimate probe login --sms\n", *envFile)
+		return nil
+
+	case "login":
+		fs := flag.NewFlagSet("probe login", flag.ContinueOnError)
+		envFile := fs.String("env-file", ".env.probe", "path to local probe env file")
+		useSMS := fs.Bool("sms", false, "interactive terminal SMS login (hidden password, auto virtual device registration)")
+		noRegister := fs.Bool("no-register", false, "skip automatic virtual device registration (IcccUserDeviceService/loginDevice)")
+		if err := fs.Parse(subArgs); err != nil {
+			return err
+		}
+
+		if *useSMS {
+			return probeLoginSMS(ctx, client, *envFile, !*noRegister)
+		}
+
+		envMap := loadProbeEnv(*envFile)
+		passToken := envMap["XIAOMI_PASS_TOKEN"]
+		userID := envMap["XIAOMI_USER_ID"]
+		devID := envMap["XIAOMI_DEVICE_ID"]
+		if devID == "" {
+			gen, err := xiaomi.GenerateSharedDeviceID()
+			if err != nil {
+				return err
+			}
+			devID = gen
+			fmt.Printf("Generated shared-account deviceId: %s\n", devID)
+		}
+		if passToken == "" || userID == "" {
+			fmt.Printf("No credentials found in OS env or %s.\n", *envFile)
+			fmt.Println("Run `./bin/mimate probe login --sms` or `./bin/mimate probe init-env`.")
+			return nil
+		}
+		sess, err := client.ExchangePassToken(ctx, provider.AccountCredentials{
+			PassToken: passToken, UserID: userID, DeviceID: devID, MobileID: envMap["XIAOMI_MOBILE_ID"], ExpectedCUserID: envMap["XIAOMI_C_USER_ID"],
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("STS renewal OK (cUserId=%s, serviceToken length=%d)\n", sess.CUserID, len(sess.ServiceToken))
+		return nil
+
+	case "register-device":
+		fs := flag.NewFlagSet("probe register-device", flag.ContinueOnError)
+		envFile := fs.String("env-file", ".env.probe", "path to local probe env file")
+		newMobileID := fs.Bool("new-mobile-id", false, "generate a brand-new virtual UUID mobileId and register it")
+		if err := fs.Parse(subArgs); err != nil {
+			return err
+		}
+		envMap := loadProbeEnv(*envFile)
+		passToken := envMap["XIAOMI_PASS_TOKEN"]
+		userID := envMap["XIAOMI_USER_ID"]
+		deviceID := envMap["XIAOMI_DEVICE_ID"]
+		if passToken == "" || userID == "" {
+			return fmt.Errorf("XIAOMI_PASS_TOKEN and XIAOMI_USER_ID are required (in OS env or %s)", *envFile)
+		}
+		if deviceID == "" {
+			gen, err := xiaomi.GenerateSharedDeviceID()
+			if err != nil {
+				return err
+			}
+			deviceID = gen
+		}
+		mobileID := envMap["XIAOMI_MOBILE_ID"]
+		if *newMobileID || mobileID == "" {
+			gen, err := xiaomi.GenerateVirtualMobileID()
+			if err != nil {
+				return err
+			}
+			mobileID = gen
+			fmt.Printf("Generated virtual mobileId: %s\n", mobileID)
+		}
+
+		sess, err := client.ExchangePassToken(ctx, provider.AccountCredentials{
+			PassToken: passToken, UserID: userID, DeviceID: deviceID, MobileID: mobileID, ExpectedCUserID: envMap["XIAOMI_C_USER_ID"],
+		})
+		if err != nil {
+			return fmt.Errorf("STS exchange failed: %w", err)
+		}
+		if err := client.RegisterDevice(ctx, sess); err != nil {
+			return fmt.Errorf("RegisterDevice failed: %w", err)
+		}
+		existing := readEnvFileMap(*envFile)
+		existing["XIAOMI_PASS_TOKEN"] = passToken
+		existing["XIAOMI_USER_ID"] = userID
+		if envMap["XIAOMI_C_USER_ID"] != "" {
+			existing["XIAOMI_C_USER_ID"] = envMap["XIAOMI_C_USER_ID"]
+		} else {
+			existing["XIAOMI_C_USER_ID"] = sess.CUserID
+		}
+		existing["XIAOMI_DEVICE_ID"] = deviceID
+		existing["XIAOMI_MOBILE_ID"] = mobileID
+		if err := saveEnvFile0600(*envFile, existing); err != nil {
+			return err
+		}
+		fmt.Printf("Virtual device registered OK & saved to %s (mode 0600, gitignored).\n", *envFile)
+
+		cars, err := client.ListVehicles(ctx, sess)
+		if err != nil {
+			return fmt.Errorf("ListVehicles verification failed: %w", err)
+		}
+		fmt.Printf("Vehicles verified (%d):\n", len(cars))
+		for _, car := range cars {
+			fmt.Printf("  - vid=%s name=%q model=%q plate=%q source=%s\n", car.VID, car.Name, car.Model, car.Plate, car.OwnershipSource)
+		}
+		return nil
+
+	case "vehicles":
+		fs := flag.NewFlagSet("probe vehicles", flag.ContinueOnError)
+		envFile := fs.String("env-file", ".env.probe", "path to local probe env file")
+		if err := fs.Parse(subArgs); err != nil {
+			return err
+		}
+		sess, _, err := probeSessionFromEnv(ctx, client, *envFile)
+		if err != nil {
+			return err
+		}
+		cars, err := client.ListVehicles(ctx, sess)
+		if err != nil {
+			return err
+		}
+		return printJSON(cars)
+
+	case "snapshot":
+		fs := flag.NewFlagSet("probe snapshot", flag.ContinueOnError)
+		envFile := fs.String("env-file", ".env.probe", "path to local probe env file")
+		vid := fs.String("vid", "", "vehicle vid (auto-selects if account has 1 vehicle)")
+		if err := fs.Parse(subArgs); err != nil {
+			return err
+		}
+		sess, envMap, err := probeSessionFromEnv(ctx, client, *envFile)
+		if err != nil {
+			return err
+		}
+		targetVID, err := resolveProbeVID(ctx, client, sess, firstNonEmpty(*vid, envMap["XIAOMI_VID"]))
+		if err != nil {
+			return err
+		}
+		snap, err := client.FetchTelemetry(ctx, sess, targetVID)
+		if err != nil {
+			return err
+		}
+		if spot, serr := client.FetchParkingSpot(ctx, sess, targetVID); serr == nil {
+			snap.ParkingSpot = spot.Number
+		}
+		return printJSON(snap)
+
+	case "sleep-check":
+		fs := flag.NewFlagSet("probe sleep-check", flag.ContinueOnError)
+		envFile := fs.String("env-file", ".env.probe", "path to local probe env file")
+		vid := fs.String("vid", "", "vehicle vid (auto-selects if account has 1 vehicle)")
+		mode := fs.String("mode", "subscriptions", "endpoint mode: subscriptions | carlist | parking | all")
+		interval := fs.Duration("interval", 10*time.Minute, "interval between probes")
+		count := fs.Int("count", 6, "number of probe iterations")
+		outPath := fs.String("out", "", "output JSONL path (default probe-logs/sleep-check-<ts>.jsonl)")
+		if err := fs.Parse(subArgs); err != nil {
+			return err
+		}
+		switch *mode {
+		case "subscriptions", "carlist", "parking", "all":
+		default:
+			return fmt.Errorf("invalid --mode %q (expected subscriptions|carlist|parking|all)", *mode)
+		}
+
+		sess, envMap, err := probeSessionFromEnv(ctx, client, *envFile)
+		if err != nil {
+			return err
+		}
+		targetVID, err := resolveProbeVID(ctx, client, sess, firstNonEmpty(*vid, envMap["XIAOMI_VID"]))
+		if err != nil {
+			return err
+		}
+
+		logPath := *outPath
+		if logPath == "" {
+			logPath = filepath.Join("probe-logs", fmt.Sprintf("sleep-check-%s.jsonl", time.Now().UTC().Format("20060102-150405")))
+		}
+		if dir := filepath.Dir(logPath); dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return err
+			}
+		}
+		logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return err
+		}
+		defer logFile.Close()
+		fmt.Fprintf(os.Stderr, "Logging sleep-check (%s, vid=%s, interval=%s, count=%d) to %s\n", *mode, targetVID, *interval, *count, logPath)
+
+		for i := 1; i <= *count; i++ {
+			t0 := time.Now().UTC()
+			rec := map[string]interface{}{
+				"step": i,
+				"time": t0.Format(time.RFC3339),
+				"mode": *mode,
+			}
+			var errs []string
+
+			if *mode == "carlist" || *mode == "all" {
+				ts := time.Now()
+				cars, cerr := client.ListVehicles(ctx, sess)
+				rec["carlist_latency_ms"] = time.Since(ts).Milliseconds()
+				if cerr != nil {
+					errs = append(errs, "carlist: "+cerr.Error())
+				} else {
+					rec["carlist_count"] = len(cars)
+				}
+			}
+			if *mode == "subscriptions" || *mode == "all" {
+				ts := time.Now()
+				snap, serr := client.FetchTelemetry(ctx, sess, targetVID)
+				rec["latency_ms"] = time.Since(ts).Milliseconds()
+				if serr != nil {
+					errs = append(errs, "subscriptions: "+serr.Error())
+				} else {
+					rec["observed_at"] = snap.ObservedAt.Format(time.RFC3339)
+					rec["raw_timestamps"] = snap.RawTimestamps
+					rec["soc_percent"] = snap.SOCPercent
+					rec["range_km"] = snap.RangeKM
+					rec["gear"] = snap.Gear
+					rec["locked"] = snap.Locked
+				}
+			}
+			if *mode == "parking" || *mode == "all" {
+				ts := time.Now()
+				spot, perr := client.FetchParkingSpot(ctx, sess, targetVID)
+				rec["parking_latency_ms"] = time.Since(ts).Milliseconds()
+				if perr != nil {
+					errs = append(errs, "parking: "+perr.Error())
+				} else {
+					rec["parking_spot"] = spot.Number
+				}
+			}
+			if len(errs) > 0 {
+				rec["error"] = strings.Join(errs, "; ")
+			}
+
+			lineBytes, _ := json.Marshal(rec)
+			_, _ = fmt.Fprintln(logFile, string(lineBytes))
+			_ = logFile.Sync()
+			_ = printJSON(rec)
+
+			if i < *count {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(*interval):
+				}
+			}
+		}
+		return nil
+
+	case "trips":
+		fs := flag.NewFlagSet("probe trips", flag.ContinueOnError)
+		envFile := fs.String("env-file", ".env.probe", "path to local probe env file")
+		vid := fs.String("vid", "", "vehicle vid (auto-selects if account has 1 vehicle)")
+		begin := fs.String("begin", "", "begin date YYYYMMDD (defaults to today CST)")
+		detailID := fs.String("detail", "", "fetch detailed metrics for a specific tripId")
+		trackID := fs.String("track", "", "fetch GPS track points for a specific tripId")
+		months := fs.Bool("months", false, "list available trip year/month buckets")
+		monthStats := fs.String("month-stats", "", "fetch monthly trip summary for YYYYMM")
+		if err := fs.Parse(subArgs); err != nil {
+			return err
+		}
+		sess, envMap, err := probeSessionFromEnv(ctx, client, *envFile)
+		if err != nil {
+			return err
+		}
+		targetVID, err := resolveProbeVID(ctx, client, sess, firstNonEmpty(*vid, envMap["XIAOMI_VID"]))
+		if err != nil {
+			return err
+		}
+		if *months {
+			ms, err := client.FetchTripMonths(ctx, sess, targetVID)
+			if err != nil {
+				return err
+			}
+			return printJSON(ms)
+		}
+		if *monthStats != "" {
+			st, err := client.FetchTripMonthStats(ctx, sess, targetVID, *monthStats)
+			if err != nil {
+				return err
+			}
+			return printJSON(st)
+		}
+		if *detailID != "" {
+			detail, err := client.GetTripDetail(ctx, sess, targetVID, *detailID)
+			if err != nil {
+				return err
+			}
+			return printJSON(detail)
+		}
+		if *trackID != "" {
+			pts, err := client.GetTripTrack(ctx, sess, targetVID, *trackID)
+			if err != nil {
+				return err
+			}
+			return printJSON(pts)
+		}
+		trips, err := client.ListTrips(ctx, sess, targetVID, *begin)
+		if err != nil {
+			return err
+		}
+		return printJSON(trips)
+
+	case "charges":
+		fs := flag.NewFlagSet("probe charges", flag.ContinueOnError)
+		envFile := fs.String("env-file", ".env.probe", "path to local probe env file")
+		vid := fs.String("vid", "", "vehicle vid (auto-selects if account has 1 vehicle)")
+		month := fs.String("month", "", "begin month YYYYMM (defaults to current month CST)")
+		includePublic := fs.Bool("public", false, "also fetch public supercharging orders")
+		months := fs.Bool("months", false, "fetch earliest/latest charging months range")
+		monthStats := fs.String("month-stats", "", "fetch monthly charging summary for YYYYMM")
+		yearStats := fs.String("year-stats", "", "fetch yearly charging summary for YYYY")
+		price := fs.Bool("price", false, "fetch AC/DC unit electricity price config")
+		if err := fs.Parse(subArgs); err != nil {
+			return err
+		}
+		sess, envMap, err := probeSessionFromEnv(ctx, client, *envFile)
+		if err != nil {
+			return err
+		}
+		targetVID, err := resolveProbeVID(ctx, client, sess, firstNonEmpty(*vid, envMap["XIAOMI_VID"]))
+		if err != nil {
+			return err
+		}
+		if *months {
+			rng, err := client.FetchChargeMonthRange(ctx, sess, targetVID)
+			if err != nil {
+				return err
+			}
+			return printJSON(rng)
+		}
+		if *monthStats != "" {
+			ms, err := client.FetchChargeMonthStats(ctx, sess, targetVID, *monthStats)
+			if err != nil {
+				return err
+			}
+			return printJSON(ms)
+		}
+		if *yearStats != "" {
+			ys, err := client.FetchChargeYearStats(ctx, sess, targetVID, *yearStats)
+			if err != nil {
+				return err
+			}
+			return printJSON(ys)
+		}
+		if *price {
+			pc, err := client.FetchChargePriceConfig(ctx, sess, targetVID)
+			if err != nil {
+				return err
+			}
+			return printJSON(pc)
+		}
+		charges, err := client.ListCharges(ctx, sess, targetVID, *month)
+		if err != nil {
+			return err
+		}
+		if !*includePublic {
+			return printJSON(charges)
+		}
+		orders, oerr := client.ListPublicChargeOrders(ctx, sess, 1, 20)
+		out := map[string]interface{}{
+			"vehicle_charges": charges,
+			"public_orders":   orders,
+		}
+		if oerr != nil {
+			out["public_orders_error"] = oerr.Error()
+		}
+		return printJSON(out)
+
+	case "home-charger":
+		fs := flag.NewFlagSet("probe home-charger", flag.ContinueOnError)
+		envFile := fs.String("env-file", ".env.probe", "path to local probe env file")
+		days := fs.Int("days", 30, "history window in days")
+		if err := fs.Parse(subArgs); err != nil {
+			return err
+		}
+		sess, _, err := probeSessionFromEnv(ctx, client, *envFile)
+		if err != nil {
+			return err
+		}
+		piles, err := client.ListHomeChargers(ctx, sess)
+		if err != nil {
+			return err
+		}
+		end := time.Now()
+		start := end.AddDate(0, 0, -*days)
+		results := make([]map[string]interface{}, 0, len(piles))
+		for _, p := range piles {
+			entry := map[string]interface{}{"charger": p}
+			if st, serr := client.GetHomeChargerStats(ctx, sess, p.EquipmentID, end); serr == nil {
+				entry["stats"] = st
+			} else {
+				entry["stats_error"] = serr.Error()
+			}
+			if hist, herr := client.ListHomeChargerHistory(ctx, sess, p.EquipmentID, start, end); herr == nil {
+				entry["history"] = hist
+			} else {
+				entry["history_error"] = herr.Error()
+			}
+			if cars, cerr := client.ListHomeChargerVehicles(ctx, sess, p.EquipmentID); cerr == nil {
+				entry["bound_vehicles"] = cars
+			} else {
+				entry["bound_vehicles_error"] = cerr.Error()
+			}
+			results = append(results, entry)
+		}
+		return printJSON(results)
+
+	case "ad":
+		fs := flag.NewFlagSet("probe ad", flag.ContinueOnError)
+		envFile := fs.String("env-file", ".env.probe", "path to local probe env file")
+		vid := fs.String("vid", "", "vehicle vid (auto-selects if account has 1 vehicle)")
+		periods := fs.Bool("periods", false, "also fetch 30-day, 12-week, and 12-month AD series")
+		if err := fs.Parse(subArgs); err != nil {
+			return err
+		}
+		sess, envMap, err := probeSessionFromEnv(ctx, client, *envFile)
+		if err != nil {
+			return err
+		}
+		targetVID, err := resolveProbeVID(ctx, client, sess, firstNonEmpty(*vid, envMap["XIAOMI_VID"]))
+		if err != nil {
+			return err
+		}
+		summary, err := client.FetchADSummary(ctx, sess, targetVID)
+		if err != nil {
+			return err
+		}
+		if !*periods {
+			return printJSON(summary)
+		}
+		pd, perr := client.FetchADPeriodData(ctx, sess, targetVID)
+		out := map[string]interface{}{
+			"summary": summary,
+			"periods": pd,
+		}
+		if perr != nil {
+			out["periods_error"] = perr.Error()
+		}
+		return printJSON(out)
+
+	case "maintenance":
+		fs := flag.NewFlagSet("probe maintenance", flag.ContinueOnError)
+		envFile := fs.String("env-file", ".env.probe", "path to local probe env file")
+		vid := fs.String("vid", "", "vehicle vid (auto-selects if account has 1 vehicle)")
+		if err := fs.Parse(subArgs); err != nil {
+			return err
+		}
+		sess, envMap, err := probeSessionFromEnv(ctx, client, *envFile)
+		if err != nil {
+			return err
+		}
+		targetVID, err := resolveProbeVID(ctx, client, sess, firstNonEmpty(*vid, envMap["XIAOMI_VID"]))
+		if err != nil {
+			return err
+		}
+		out := map[string]interface{}{"vid": targetVID}
+		errs := map[string]string{}
+		if items, merr := client.FetchMaintenancePlan(ctx, sess, targetVID); merr == nil {
+			out["maintenance_plan"] = items
+		} else {
+			errs["maintenance_plan"] = merr.Error()
+		}
+		if quota, qerr := client.FetchTrafficQuota(ctx, sess, targetVID); qerr == nil {
+			out["traffic_quota"] = quota
+		} else {
+			errs["traffic_quota"] = qerr.Error()
+		}
+		if ota, oerr := client.FetchOTADetails(ctx, sess, targetVID); oerr == nil {
+			out["ota_details"] = ota
+		} else {
+			errs["ota_details"] = oerr.Error()
+		}
+		if sentry, serr := client.FetchSentryEventTotal(ctx, sess, targetVID); serr == nil {
+			out["sentry_events"] = sentry
+		} else {
+			errs["sentry_events"] = serr.Error()
+		}
+		if rems, rerr := client.ListServiceReminders(ctx, sess, targetVID); rerr == nil {
+			out["service_reminders"] = rems
+		} else {
+			errs["service_reminders"] = rerr.Error()
+		}
+		if pkgs, kerr := client.ListEquityPackages(ctx, sess, targetVID); kerr == nil {
+			out["equity_packages"] = pkgs
+		} else {
+			errs["equity_packages"] = kerr.Error()
+		}
+		if pt, perr := client.FetchParkingTime(ctx, sess, targetVID); perr == nil {
+			out["parking_time"] = pt
+		} else {
+			errs["parking_time"] = perr.Error()
+		}
+		if len(errs) > 0 {
+			out["errors"] = errs
+		}
+		return printJSON(out)
+
+	case "configs":
+		fs := flag.NewFlagSet("probe configs", flag.ContinueOnError)
+		envFile := fs.String("env-file", ".env.probe", "path to local probe env file")
+		vid := fs.String("vid", "", "vehicle vid (auto-selects if account has 1 vehicle)")
+		if err := fs.Parse(subArgs); err != nil {
+			return err
+		}
+		sess, envMap, err := probeSessionFromEnv(ctx, client, *envFile)
+		if err != nil {
+			return err
+		}
+		targetVID, err := resolveProbeVID(ctx, client, sess, firstNonEmpty(*vid, envMap["XIAOMI_VID"]))
+		if err != nil {
+			return err
+		}
+		items, err := client.FetchVehicleConfigs(ctx, sess, targetVID)
+		if err != nil {
+			return err
+		}
+		return printJSON(items)
+
+	case "photos":
+		fs := flag.NewFlagSet("probe photos", flag.ContinueOnError)
+		envFile := fs.String("env-file", ".env.probe", "path to local probe env file")
+		vid := fs.String("vid", "", "vehicle vid (auto-selects if account has 1 vehicle)")
+		outDir := fs.String("out-dir", "", "optional directory to save decrypted JPEGs (mode 0600)")
+		if err := fs.Parse(subArgs); err != nil {
+			return err
+		}
+		sess, envMap, err := probeSessionFromEnv(ctx, client, *envFile)
+		if err != nil {
+			return err
+		}
+		targetVID, err := resolveProbeVID(ctx, client, sess, firstNonEmpty(*vid, envMap["XIAOMI_VID"]))
+		if err != nil {
+			return err
+		}
+		photos, err := client.FetchParkingPhotos(ctx, sess, targetVID)
+		if err != nil {
+			return err
+		}
+		if *outDir != "" {
+			if err := os.MkdirAll(*outDir, 0o700); err != nil {
+				return err
+			}
+		}
+		type photoReport struct {
+			PictureType    string    `json:"picture_type"`
+			Timestamp      time.Time `json:"timestamp"`
+			OriginFileSize int64     `json:"origin_file_size"`
+			DecryptedBytes int       `json:"decrypted_bytes"`
+			SHA256Verified bool      `json:"sha256_verified"`
+			SavedPath      string    `json:"saved_path,omitempty"`
+			Error          string    `json:"error,omitempty"`
+		}
+		reports := make([]photoReport, 0, len(photos))
+		for _, p := range photos {
+			rep := photoReport{
+				PictureType:    p.PictureType,
+				Timestamp:      p.Timestamp,
+				OriginFileSize: p.OriginFileSize,
+			}
+			jpegBytes, derr := client.DownloadAndDecryptParkingPhoto(ctx, p)
+			if derr != nil {
+				rep.Error = derr.Error()
+			} else {
+				rep.DecryptedBytes = len(jpegBytes)
+				rep.SHA256Verified = true
+				if *outDir != "" {
+					name := strings.ToLower(p.PictureType) + ".jpg"
+					dst := filepath.Join(*outDir, name)
+					if werr := writeFileAtomic0600(dst, jpegBytes); werr != nil {
+						rep.Error = werr.Error()
+					} else {
+						rep.SavedPath = dst
+					}
+				}
+			}
+			reports = append(reports, rep)
+		}
+		return printJSON(reports)
+
+	case "inbox":
+		fs := flag.NewFlagSet("probe inbox", flag.ContinueOnError)
+		envFile := fs.String("env-file", ".env.probe", "path to local probe env file")
+		tab := fs.String("tab", "car", "inbox tabType filter (e.g. car, remind, empty for all)")
+		limit := fs.Int("limit", 10, "max messages to fetch")
+		if err := fs.Parse(subArgs); err != nil {
+			return err
+		}
+		sess, _, err := probeSessionFromEnv(ctx, client, *envFile)
+		if err != nil {
+			return err
+		}
+		msgs, err := client.ListInboxMessages(ctx, sess, *tab, *limit)
+		if err != nil {
+			return err
+		}
+		return printJSON(msgs)
+
+	default:
+		return fmt.Errorf("unknown probe subcommand: %s", sub)
+	}
+}
+
+func probeLoginSMS(ctx context.Context, client *xiaomi.Client, envFile string, autoRegister bool) error {
+	reader := bufio.NewReader(os.Stdin)
+	fmt.Print("Xiaomi account (phone/email): ")
+	username, err := reader.ReadString('\n')
+	if err != nil {
+		return err
+	}
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return fmt.Errorf("account cannot be empty")
+	}
+
+	fmt.Print("Password (hidden): ")
+	pwBytes, err := term.ReadPassword(int(os.Stdin.Fd()))
+	fmt.Println()
+	if err != nil {
+		return fmt.Errorf("read password: %w", err)
+	}
+	password := string(pwBytes)
+	defer func() {
+		for i := range pwBytes {
+			pwBytes[i] = 0
+		}
+	}()
+
+	fmt.Print("deviceId (optional, press Enter to auto-generate): ")
+	devID, err := reader.ReadString('\n')
+	if err != nil {
+		return err
+	}
+	devID = strings.TrimSpace(devID)
+	if devID == "" {
+		gen, gerr := xiaomi.GenerateSharedDeviceID()
+		if gerr != nil {
+			return gerr
+		}
+		devID = gen
+		fmt.Printf("Auto-generated deviceId: %s\n", devID)
+	}
+
+	fmt.Print("mobileId UUID (optional, press Enter to auto-generate virtual device): ")
+	mobileID, err := reader.ReadString('\n')
+	if err != nil {
+		return err
+	}
+	mobileID = strings.TrimSpace(mobileID)
+	if mobileID == "" {
+		gen, gerr := xiaomi.GenerateVirtualMobileID()
+		if gerr != nil {
+			return gerr
+		}
+		mobileID = gen
+		fmt.Printf("Auto-generated virtual mobileId: %s\n", mobileID)
+	}
+
+	ps, ch, err := client.LoginStart(ctx, username, password)
+	if err != nil {
+		return err
+	}
+
+	var creds provider.AccountCredentials
+	if !ch.NeedCode {
+		if ps.DirectCreds == nil {
+			return fmt.Errorf("login succeeded without SMS challenge, but no passToken returned")
+		}
+		creds = *ps.DirectCreds
+		creds.DeviceID = devID
+		creds.MobileID = mobileID
+	} else {
+		fmt.Print("Enter SMS verification code: ")
+		code, rerr := reader.ReadString('\n')
+		if rerr != nil {
+			return rerr
+		}
+		code = strings.TrimSpace(code)
+		creds, err = client.LoginVerifySMS(ctx, ps, code, devID)
+		if err != nil {
+			return err
+		}
+		creds.MobileID = mobileID
+	}
+
+	existing := readEnvFileMap(envFile)
+	existing["XIAOMI_PASS_TOKEN"] = creds.PassToken
+	existing["XIAOMI_USER_ID"] = creds.UserID
+	existing["XIAOMI_C_USER_ID"] = creds.ExpectedCUserID
+	existing["XIAOMI_DEVICE_ID"] = creds.DeviceID
+	existing["XIAOMI_MOBILE_ID"] = creds.MobileID
+
+	if err := saveEnvFile0600(envFile, existing); err != nil {
+		return err
+	}
+	fmt.Printf("Saved credentials to %s (mode 0600, gitignored).\n", envFile)
+
+	sess, err := client.ExchangePassToken(ctx, creds)
+	if err != nil {
+		return fmt.Errorf("STS verification failed (credentials saved for inspection): %w", err)
+	}
+	fmt.Printf("STS verification OK (cUserId=%s, serviceToken length=%d)\n", sess.CUserID, len(sess.ServiceToken))
+
+	if autoRegister {
+		if err := client.RegisterDevice(ctx, sess); err != nil {
+			return fmt.Errorf("virtual device registration failed: %w", err)
+		}
+		fmt.Println("Virtual device registered OK (IcccUserDeviceService/loginDevice).")
+	}
+
+	cars, err := client.ListVehicles(ctx, sess)
+	if err != nil {
+		return fmt.Errorf("ListVehicles failed: %w", err)
+	}
+	fmt.Printf("Vehicles found (%d):\n", len(cars))
+	for _, car := range cars {
+		fmt.Printf("  - vid=%s name=%q model=%q plate=%q source=%s\n", car.VID, car.Name, car.Model, car.Plate, car.OwnershipSource)
+	}
+	return nil
+}
+
+func resolveProbeVID(ctx context.Context, client *xiaomi.Client, sess provider.ServiceSession, requested string) (string, error) {
+	if requested != "" {
+		return requested, nil
+	}
+	cars, err := client.ListVehicles(ctx, sess)
+	if err != nil {
+		return "", err
+	}
+	if len(cars) == 0 {
+		return "", fmt.Errorf("no vehicles found on this Xiaomi account")
+	}
+	if len(cars) == 1 {
+		return cars[0].VID, nil
+	}
+	var choices []string
+	for _, c := range cars {
+		choices = append(choices, fmt.Sprintf("  --vid %s (%s / %s / %s)", c.VID, c.Name, c.Model, c.Plate))
+	}
+	return "", fmt.Errorf("multiple vehicles found; specify one:\n%s", strings.Join(choices, "\n"))
+}
+
+func probeSessionFromEnv(ctx context.Context, client *xiaomi.Client, envFile string) (provider.ServiceSession, map[string]string, error) {
+	envMap := loadProbeEnv(envFile)
+	passToken := envMap["XIAOMI_PASS_TOKEN"]
+	userID := envMap["XIAOMI_USER_ID"]
+	deviceID := envMap["XIAOMI_DEVICE_ID"]
+	if passToken == "" || userID == "" {
+		return provider.ServiceSession{}, envMap, fmt.Errorf("XIAOMI_PASS_TOKEN and XIAOMI_USER_ID are required (in OS env or %s)", envFile)
+	}
+	if deviceID == "" {
+		gen, err := xiaomi.GenerateSharedDeviceID()
+		if err != nil {
+			return provider.ServiceSession{}, envMap, err
+		}
+		deviceID = gen
+	}
+	sess, err := client.ExchangePassToken(ctx, provider.AccountCredentials{
+		PassToken: passToken, UserID: userID, DeviceID: deviceID, MobileID: envMap["XIAOMI_MOBILE_ID"], ExpectedCUserID: envMap["XIAOMI_C_USER_ID"],
+	})
+	return sess, envMap, err
+}
+
+func loadProbeEnv(envFile string) map[string]string {
+	m := readEnvFileMap(envFile)
+	// Explicitly set OS environment variables always take precedence.
+	for _, k := range []string{"XIAOMI_PASS_TOKEN", "XIAOMI_USER_ID", "XIAOMI_C_USER_ID", "XIAOMI_DEVICE_ID", "XIAOMI_MOBILE_ID", "XIAOMI_VID"} {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			m[k] = v
+		}
+	}
+	return m
+}
+
+func readEnvFileMap(path string) map[string]string {
+	m := make(map[string]string)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return m
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		v = strings.Trim(v, `"'`)
+		if k != "" {
+			m[k] = v
+		}
+	}
+	return m
+}
+
+func saveEnvFile0600(path string, vals map[string]string) error {
+	keys := []string{"XIAOMI_PASS_TOKEN", "XIAOMI_USER_ID", "XIAOMI_C_USER_ID", "XIAOMI_DEVICE_ID", "XIAOMI_MOBILE_ID", "XIAOMI_VID"}
+	var b strings.Builder
+	b.WriteString("# Local read-only probe credentials (gitignored, chmod 600)\n")
+	for _, k := range keys {
+		fmt.Fprintf(&b, "%s=%s\n", k, vals[k])
+	}
+	return writeFileAtomic0600(path, []byte(b.String()))
+}
+
+func writeFileAtomic0600(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	tmp, err := os.CreateTemp(dir, ".mimate-env-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func cmdStatus(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	vid := fs.Int64("vehicle-id", 0, "vehicle ID")
+	useJSON := fs.Bool("json", false, "output JSON")
+	useMock := fs.Bool("mock", false, "use mock dataset")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	q, cleanup, err := openReadOnlyQuerier(ctx, *useMock)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	st, err := q.GetLatestStatus(ctx, *vid)
+	if err != nil {
+		return err
+	}
+	if *useJSON {
+		return printJSON(st)
+	}
+	fmt.Printf("%s (%s) | state=%s | observed=%s\n", st.DisplayName, st.Plate, st.CollectorState, st.ObservedAt.Format(time.RFC3339))
+	if st.SOCPercent != nil {
+		fmt.Printf("SOC: %.1f%%\n", *st.SOCPercent)
+	}
+	if st.RangeKM != nil {
+		fmt.Printf("Range: %.1f km\n", *st.RangeKM)
+	}
+	return nil
+}
+
+func cmdTrips(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("trips", flag.ContinueOnError)
+	vid := fs.Int64("vehicle-id", 0, "vehicle ID")
+	limit := fs.Int("limit", 20, "limit")
+	useJSON := fs.Bool("json", true, "output JSON")
+	useMock := fs.Bool("mock", false, "use mock dataset")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	q, cleanup, err := openReadOnlyQuerier(ctx, *useMock)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	trips, err := q.QueryTrips(ctx, query.TripFilter{VehicleID: *vid, Limit: *limit})
+	if err != nil {
+		return err
+	}
+	if *useJSON {
+		return printJSON(trips)
+	}
+	fmt.Printf("Trips: %d\n", len(trips))
+	return nil
+}
+
+func cmdCharges(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("charges", flag.ContinueOnError)
+	vid := fs.Int64("vehicle-id", 0, "vehicle ID")
+	geofence := fs.String("geofence", "", "geofence filter")
+	limit := fs.Int("limit", 20, "limit")
+	useJSON := fs.Bool("json", true, "output JSON")
+	useMock := fs.Bool("mock", false, "use mock dataset")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	q, cleanup, err := openReadOnlyQuerier(ctx, *useMock)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	charges, err := q.QueryCharges(ctx, query.ChargeFilter{VehicleID: *vid, Geofence: *geofence, Limit: *limit})
+	if err != nil {
+		return err
+	}
+	if *useJSON {
+		return printJSON(charges)
+	}
+	fmt.Printf("Charges: %d\n", len(charges))
+	return nil
+}
+
+func cmdDrain(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("drain", flag.ContinueOnError)
+	vid := fs.Int64("vehicle-id", 0, "vehicle ID")
+	days := fs.Int("days", 30, "lookback days")
+	useJSON := fs.Bool("json", true, "output JSON")
+	useMock := fs.Bool("mock", false, "use mock dataset")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	q, cleanup, err := openReadOnlyQuerier(ctx, *useMock)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	drain, err := q.GetParkingDrain(ctx, *vid, *days)
+	if err != nil {
+		return err
+	}
+	if *useJSON {
+		return printJSON(drain)
+	}
+	fmt.Printf("Parking sessions: %d\n", len(drain))
+	return nil
+}
+
+func cmdHealth(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("health", flag.ContinueOnError)
+	useJSON := fs.Bool("json", true, "output JSON")
+	useMock := fs.Bool("mock", false, "use mock dataset")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	q, cleanup, err := openReadOnlyQuerier(ctx, *useMock)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	h, err := q.GetSystemHealth(ctx)
+	if err != nil {
+		return err
+	}
+	if *useJSON {
+		return printJSON(h)
+	}
+	fmt.Printf("24h runs=%d errors=%d rate_limited=%d auth_expired=%d avg_latency=%.1fms\n",
+		h.TotalRunsLast24h, h.ErrorRunsLast24h, h.RateLimited24h, h.AuthExpired24h, h.AvgLatencyMS)
+	return nil
+}
+
+func openReadOnlyQuerier(ctx context.Context, useMock bool) (query.Querier, func(), error) {
+	if useMock {
+		return query.NewMockQuerier(), func() {}, nil
+	}
+	dsn := envOr("MIMATE_RO_DATABASE_URL", os.Getenv("MIMATE_DATABASE_URL"))
+	if dsn == "" {
+		return nil, nil, fmt.Errorf("MIMATE_RO_DATABASE_URL or MIMATE_DATABASE_URL must be set (or pass --mock)")
+	}
+	pool, err := storage.OpenPool(ctx, dsn)
+	if err != nil {
+		return nil, nil, err
+	}
+	return query.NewPGQuerier(pool), pool.Close, nil
+}
+
+func printJSON(v interface{}) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func envOr(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}

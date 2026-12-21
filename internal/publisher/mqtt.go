@@ -1,0 +1,328 @@
+package publisher
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/mimate/mimate/internal/provider"
+)
+
+// DiscoveryMessage represents a Home Assistant MQTT Auto-Discovery config payload.
+type DiscoveryMessage struct {
+	Topic   string                 `json:"topic"`
+	Retain  bool                   `json:"retain"`
+	Payload map[string]interface{} `json:"payload"`
+}
+
+// PublishMessage represents a concrete MQTT publish frame.
+type PublishMessage struct {
+	Topic   string
+	Retain  bool
+	Payload []byte
+}
+
+// VehicleMeta identifies the vehicle for MQTT topic construction.
+type VehicleMeta struct {
+	ID    int64
+	Name  string
+	Model string
+}
+
+// DiscoveryOptions controls optional Tier 1 HA control entities (all disabled by default).
+type DiscoveryOptions struct {
+	EnableClimateControl bool
+	EnableSentryControl  bool
+}
+
+// BaseTopic returns the MQTT topic prefix for a vehicle.
+func BaseTopic(vehicleID int64) string {
+	return fmt.Sprintf("mimate/vehicles/%d", vehicleID)
+}
+
+// BuildDiscoveryConfigs returns strictly read-only Tier 0 Home Assistant MQTT
+// Auto-Discovery payloads under mimate/vehicles/{id}/...
+func BuildDiscoveryConfigs(v VehicleMeta) []DiscoveryMessage {
+	return BuildDiscoveryConfigsWithOptions(v, DiscoveryOptions{})
+}
+
+// BuildDiscoveryConfigsWithOptions returns Tier 0 read-only discovery configs
+// plus opt-in Tier 1 climate and sentry switch entities when explicitly enabled.
+// Physical security entities (lock, cover, remote start) are NEVER generated.
+func BuildDiscoveryConfigsWithOptions(v VehicleMeta, opts DiscoveryOptions) []DiscoveryMessage {
+	base := BaseTopic(v.ID)
+	availTopic := base + "/availability"
+	device := map[string]interface{}{
+		"identifiers":  []string{fmt.Sprintf("mimate_vehicle_%d", v.ID)},
+		"name":         v.Name,
+		"manufacturer": "Xiaomi",
+		"model":        v.Model,
+	}
+
+	basePayload := func(name, uid string) map[string]interface{} {
+		return map[string]interface{}{
+			"name":                  name,
+			"unique_id":             uid,
+			"availability_topic":    availTopic,
+			"payload_available":     "online",
+			"payload_not_available": "offline",
+			"device":                device,
+		}
+	}
+
+	type sensorSpec struct {
+		key         string
+		name        string
+		deviceClass string
+		unit        string
+		icon        string
+	}
+	sensors := []sensorSpec{
+		{key: "state", name: "Collector State", icon: "mdi:state-machine"},
+		{key: "vehicle_activity", name: "Vehicle Activity", icon: "mdi:car-info"},
+		{key: "battery_level", name: "Battery Level", deviceClass: "battery", unit: "%"},
+		{key: "range_km", name: "Range", deviceClass: "distance", unit: "km"},
+		{key: "standard_range_km", name: "Standard Range (CLTC)", deviceClass: "distance", unit: "km"},
+		{key: "odometer_km", name: "Odometer", deviceClass: "distance", unit: "km"},
+		{key: "speed_kmh", name: "Speed", deviceClass: "speed", unit: "km/h"},
+		{key: "gear", name: "Gear", icon: "mdi:car-shift-pattern"},
+		{key: "charging_state", name: "Charging State", icon: "mdi:ev-station"},
+		{key: "charging_power_kw", name: "Charging Power", deviceClass: "power", unit: "kW"},
+		{key: "inside_temp", name: "Inside Temperature", deviceClass: "temperature", unit: "°C"},
+		{key: "outside_temp", name: "Outside Temperature", deviceClass: "temperature", unit: "°C"},
+		{key: "tire_fl_bar", name: "Tire Pressure FL", deviceClass: "pressure", unit: "bar"},
+		{key: "tire_fr_bar", name: "Tire Pressure FR", deviceClass: "pressure", unit: "bar"},
+		{key: "tire_rl_bar", name: "Tire Pressure RL", deviceClass: "pressure", unit: "bar"},
+		{key: "tire_rr_bar", name: "Tire Pressure RR", deviceClass: "pressure", unit: "bar"},
+		{key: "parking_spot", name: "Parking Spot", icon: "mdi:parking"},
+		{key: "sentry_events_today", name: "Sentry Events Today", icon: "mdi:shield-alert"},
+		{key: "maint_brake_fluid", name: "Brake Fluid Life", unit: "%", icon: "mdi:car-brake-fluid-level"},
+		{key: "maint_coolant", name: "Coolant Life", unit: "%", icon: "mdi:coolant-temperature"},
+		{key: "maint_cabin_filter", name: "Cabin Air Filter Life", unit: "%", icon: "mdi:air-filter"},
+		{key: "maint_hepa_filter", name: "HEPA Filter Life", unit: "%", icon: "mdi:air-purifier"},
+		{key: "traffic_surplus_days", name: "Vehicle Network Remaining", unit: "d", icon: "mdi:signal-cellular-3"},
+		{key: "home_charger_month_kwh", name: "Home Charger Month Energy", deviceClass: "energy", unit: "kWh"},
+		{key: "last_seen", name: "Last Seen", deviceClass: "timestamp"},
+	}
+
+	msgs := make([]DiscoveryMessage, 0, len(sensors)+12)
+	for _, s := range sensors {
+		uid := fmt.Sprintf("mimate_%d_%s", v.ID, s.key)
+		p := basePayload(s.name, uid)
+		p["state_topic"] = base + "/" + s.key
+		if s.deviceClass != "" {
+			p["device_class"] = s.deviceClass
+		}
+		if s.unit != "" {
+			p["unit_of_measurement"] = s.unit
+		}
+		if s.icon != "" {
+			p["icon"] = s.icon
+		}
+		msgs = append(msgs, DiscoveryMessage{
+			Topic:   fmt.Sprintf("homeassistant/sensor/%s/config", uid),
+			Retain:  true,
+			Payload: p,
+		})
+	}
+
+	type binSpec struct {
+		key         string
+		name        string
+		deviceClass string
+		icon        string
+	}
+	binSensors := []binSpec{
+		{key: "locked", name: "Doors Locked", deviceClass: "lock"},
+		{key: "ac_on", name: "AC Status", icon: "mdi:air-conditioner"},
+		{key: "sentry_mode", name: "Sentry Status", icon: "mdi:shield-car"},
+		{key: "maintenance_due", name: "Maintenance Due", deviceClass: "problem"},
+	}
+	for _, b := range binSensors {
+		uid := fmt.Sprintf("mimate_%d_%s", v.ID, b.key)
+		p := basePayload(b.name, uid)
+		p["state_topic"] = base + "/" + b.key
+		p["payload_on"] = "ON"
+		p["payload_off"] = "OFF"
+		if b.deviceClass != "" {
+			p["device_class"] = b.deviceClass
+		}
+		if b.icon != "" {
+			p["icon"] = b.icon
+		}
+		msgs = append(msgs, DiscoveryMessage{
+			Topic:   fmt.Sprintf("homeassistant/binary_sensor/%s/config", uid),
+			Retain:  true,
+			Payload: p,
+		})
+	}
+
+	// Read-only GPS device_tracker.
+	trackerUID := fmt.Sprintf("mimate_%d_location", v.ID)
+	tracker := basePayload("Location", trackerUID)
+	tracker["json_attributes_topic"] = base + "/location_attributes"
+	tracker["source_type"] = "gps"
+	msgs = append(msgs, DiscoveryMessage{
+		Topic:   fmt.Sprintf("homeassistant/device_tracker/%s/config", trackerUID),
+		Retain:  true,
+		Payload: tracker,
+	})
+
+	// Read-only OTA update entity (no command_topic).
+	otaUID := fmt.Sprintf("mimate_%d_ota", v.ID)
+	ota := basePayload("Vehicle Software", otaUID)
+	ota["state_topic"] = base + "/ota_state"
+	msgs = append(msgs, DiscoveryMessage{
+		Topic:   fmt.Sprintf("homeassistant/update/%s/config", otaUID),
+		Retain:  true,
+		Payload: ota,
+	})
+
+	// Zero-wake surround-view overhead parking photo entity.
+	imgUID := fmt.Sprintf("mimate_%d_parking_overhead", v.ID)
+	img := basePayload("Parking Overhead Photo", imgUID)
+	img["image_topic"] = base + "/photos/overhead"
+	img["content_type"] = "image/jpeg"
+	msgs = append(msgs, DiscoveryMessage{
+		Topic:   fmt.Sprintf("homeassistant/image/%s/config", imgUID),
+		Retain:  true,
+		Payload: img,
+	})
+
+	// Opt-In Tier 1: Cabin Climate & Defrost.
+	if opts.EnableClimateControl {
+		climUID := fmt.Sprintf("mimate_%d_climate", v.ID)
+		clim := basePayload("Cabin Climate", climUID)
+		clim["mode_command_topic"] = base + "/climate/set/mode"
+		clim["mode_state_topic"] = base + "/ac_mode"
+		clim["modes"] = []string{"off", "auto"}
+		clim["temperature_command_topic"] = base + "/climate/set/temp"
+		clim["temperature_state_topic"] = base + "/target_temp"
+		clim["current_temperature_topic"] = base + "/inside_temp"
+		clim["temperature_unit"] = "C"
+		clim["min_temp"] = 16
+		clim["max_temp"] = 32
+		clim["temp_step"] = 0.5
+		msgs = append(msgs, DiscoveryMessage{
+			Topic:   fmt.Sprintf("homeassistant/climate/%s/config", climUID),
+			Retain:  true,
+			Payload: clim,
+		})
+
+		type swSpec struct {
+			key        string
+			stateKey   string
+			name       string
+			icon       string
+		}
+		for _, sw := range []swSpec{
+			{key: "defrost", stateKey: "defrost_on", name: "Climate Defrost", icon: "mdi:car-defrost-front"},
+			{key: "max_heat", stateKey: "max_heat_on", name: "Climate Max Heat", icon: "mdi:fire"},
+			{key: "max_cool", stateKey: "max_cool_on", name: "Climate Max Cool", icon: "mdi:snowflake"},
+		} {
+			uid := fmt.Sprintf("mimate_%d_%s", v.ID, sw.key)
+			p := basePayload(sw.name, uid)
+			p["state_topic"] = base + "/" + sw.stateKey
+			p["command_topic"] = base + "/climate/set/" + sw.key
+			p["payload_on"] = "ON"
+			p["payload_off"] = "OFF"
+			p["icon"] = sw.icon
+			msgs = append(msgs, DiscoveryMessage{
+				Topic:   fmt.Sprintf("homeassistant/switch/%s/config", uid),
+				Retain:  true,
+				Payload: p,
+			})
+		}
+	}
+
+	// Opt-In Tier 1: Sentry Mode switch.
+	if opts.EnableSentryControl {
+		uid := fmt.Sprintf("mimate_%d_sentry_switch", v.ID)
+		p := basePayload("Sentry Mode", uid)
+		p["state_topic"] = base + "/sentry_mode"
+		p["command_topic"] = base + "/sentry/set"
+		p["payload_on"] = "ON"
+		p["payload_off"] = "OFF"
+		p["icon"] = "mdi:shield-car"
+		msgs = append(msgs, DiscoveryMessage{
+			Topic:   fmt.Sprintf("homeassistant/switch/%s/config", uid),
+			Retain:  true,
+			Payload: p,
+		})
+	}
+
+	return msgs
+}
+
+// BuildTelemetryMessages converts a normalized snapshot into MQTT state payloads.
+func BuildTelemetryMessages(vehicleID int64, snap provider.TelemetrySnapshot, collectorState, activity string) []PublishMessage {
+	base := BaseTopic(vehicleID)
+	addStr := func(msgs *[]PublishMessage, key, val string) {
+		*msgs = append(*msgs, PublishMessage{Topic: base + "/" + key, Retain: true, Payload: []byte(val)})
+	}
+	addFloat := func(msgs *[]PublishMessage, key string, val *float64, prec int) {
+		if val == nil {
+			return
+		}
+		addStr(msgs, key, strconv.FormatFloat(*val, 'f', prec, 64))
+	}
+	addBool := func(msgs *[]PublishMessage, key string, val *bool) {
+		if val == nil {
+			return
+		}
+		if *val {
+			addStr(msgs, key, "ON")
+		} else {
+			addStr(msgs, key, "OFF")
+		}
+	}
+
+	var msgs []PublishMessage
+	addStr(&msgs, "availability", "online")
+	addStr(&msgs, "state", collectorState)
+	addStr(&msgs, "vehicle_activity", activity)
+	if snap.Gear != "" {
+		addStr(&msgs, "gear", snap.Gear)
+	}
+	if snap.ParkingSpot != "" {
+		addStr(&msgs, "parking_spot", snap.ParkingSpot)
+	}
+	if !snap.ObservedAt.IsZero() {
+		addStr(&msgs, "last_seen", snap.ObservedAt.UTC().Format(time.RFC3339))
+	}
+	addFloat(&msgs, "battery_level", snap.SOCPercent, 1)
+	addFloat(&msgs, "range_km", snap.RangeKM, 0)
+	addFloat(&msgs, "standard_range_km", snap.StandardRangeKM, 0)
+	addFloat(&msgs, "odometer_km", snap.OdometerKM, 1)
+	addFloat(&msgs, "speed_kmh", snap.SpeedKMH, 1)
+	addFloat(&msgs, "inside_temp", snap.InsideTempC, 1)
+	addFloat(&msgs, "outside_temp", snap.OutsideTempC, 1)
+	addFloat(&msgs, "target_temp", snap.TargetTempC, 1)
+	addFloat(&msgs, "tire_fl_bar", snap.TireFLBar, 2)
+	addFloat(&msgs, "tire_fr_bar", snap.TireFRBar, 2)
+	addFloat(&msgs, "tire_rl_bar", snap.TireRLBar, 2)
+	addFloat(&msgs, "tire_rr_bar", snap.TireRRBar, 2)
+	addBool(&msgs, "locked", snap.Locked)
+	addBool(&msgs, "ac_on", snap.ACOn)
+	addBool(&msgs, "sentry_mode", snap.SentryModeOn)
+	if snap.ACOn != nil {
+		if *snap.ACOn {
+			addStr(&msgs, "ac_mode", "auto")
+		} else {
+			addStr(&msgs, "ac_mode", "off")
+		}
+	}
+	if snap.WGS84Lat != nil && snap.WGS84Lon != nil {
+		b, _ := json.Marshal(map[string]float64{
+			"latitude":  *snap.WGS84Lat,
+			"longitude": *snap.WGS84Lon,
+		})
+		msgs = append(msgs, PublishMessage{
+			Topic:   base + "/location_attributes",
+			Retain:  true,
+			Payload: b,
+		})
+	}
+	return msgs
+}

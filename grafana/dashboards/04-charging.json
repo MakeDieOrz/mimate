@@ -1,0 +1,70 @@
+{
+  "uid": "mimate-04-charging",
+  "title": "04 · Charging",
+  "tags": ["mimate", "charging"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5m",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Charging Sessions",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "table", "rawSql": "SELECT COUNT(*) AS \"Sessions\" FROM analytics.v_charges;" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Effective Energy (kWh)",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "table", "rawSql": "SELECT ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 2) AS \"kWh\" FROM analytics.v_charges;" }],
+      "fieldConfig": { "defaults": { "unit": "kwatth" } }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Total Cost (CNY)",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "table", "rawSql": "SELECT ROUND(COALESCE(SUM(effective_cost), 0)::numeric, 2) AS \"CNY\" FROM analytics.v_charges;" }],
+      "fieldConfig": { "defaults": { "unit": "currencyCNY" } }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Avg Unit Cost (CNY/kWh)",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "table", "rawSql": "SELECT CASE WHEN SUM(effective_energy_kwh) > 0 THEN ROUND((SUM(effective_cost) / SUM(effective_energy_kwh))::numeric, 3) ELSE NULL END AS \"Avg\" FROM analytics.v_charges WHERE effective_cost IS NOT NULL;" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Monthly Charging Energy (kWh)",
+      "gridPos": { "h": 7, "w": 16, "x": 0, "y": 4 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "time_series", "rawSql": "SELECT date_trunc('month', started_at) AS time, COALESCE(SUM(effective_energy_kwh), 0) AS energy_kwh FROM analytics.v_charges GROUP BY 1 ORDER BY 1;" }],
+      "fieldConfig": { "defaults": { "unit": "kwatth" } }
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Energy Source Priority Breakdown",
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 4 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "table", "rawSql": "SELECT energy_source_priority, COUNT(*) AS sessions, ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 2) AS total_kwh FROM analytics.v_charges GROUP BY 1 ORDER BY 2 DESC;" }]
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Charging Sessions (3-Source Reconciled)",
+      "gridPos": { "h": 9, "w": 24, "x": 0, "y": 11 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "table", "rawSql": "SELECT id, display_name, started_at, ended_at, duration_sec, effective_energy_kwh, energy_meter_kwh, energy_added_kwh, energy_source_priority, effective_cost, location_name, geofence_name, quality FROM analytics.v_charges ORDER BY started_at DESC LIMIT 100;" }]
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "uid": "mimate-09-footprint",
+  "title": "09 · Footprint & Events",
+  "tags": ["mimate", "footprint", "events"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10m",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Provinces Visited",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "table", "rawSql": "SELECT COUNT(DISTINCT province) AS \"Provinces\" FROM analytics.v_footprint;" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Cities Visited",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "table", "rawSql": "SELECT COUNT(DISTINCT city) AS \"Cities\" FROM analytics.v_footprint;" }]
+    },
+    {
+      "id": 3,
+      "type": "geomap",
+      "title": "Latest Vehicle Positions (WGS-84)",
+      "gridPos": { "h": 10, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "table", "rawSql": "SELECT display_name, wgs84_lat AS latitude, wgs84_lon AS longitude FROM analytics.v_latest_states WHERE wgs84_lat IS NOT NULL AND wgs84_lon IS NOT NULL;" }]
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "Top Visited Cities",
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 4 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "table", "rawSql": "SELECT province, city, visit_count, first_visited_at, last_visited_at FROM analytics.v_footprint ORDER BY visit_count DESC LIMIT 50;" }]
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Recent Vehicle & OTA Events",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 10 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "table", "rawSql": "SELECT occurred_at, source, category, title, content FROM analytics.v_vehicle_events ORDER BY occurred_at DESC LIMIT 50;" }]
+    }
+  ]
+}

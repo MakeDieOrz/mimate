@@ -1,0 +1,47 @@
+{
+  "uid": "mimate-07-battery",
+  "title": "07 · Battery & Tires",
+  "tags": ["mimate", "battery", "tires"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5m",
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "Important Note on Displayed Range vs BMS SOH",
+      "gridPos": { "h": 3, "w": 24, "x": 0, "y": 0 },
+      "options": {
+        "mode": "markdown",
+        "content": "**Notice:** Without official BMS cell capacity data, full-charge range estimates derived from `range_km / (soc_percent / 100)` reflect temperature, driving style, and calibration trends — **NOT** official battery SOH degradation."
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "SOC (%) & Estimated / CLTC Range (km)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 3 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "time_series", "rawSql": "SELECT observed_at AS time, soc_percent, range_km, standard_range_km FROM analytics.v_states WHERE $__timeFilter(observed_at) ORDER BY observed_at;" }]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Estimated Full-Charge Range Trend (km, SOC >= 20%)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 3 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "time_series", "rawSql": "SELECT observed_at AS time, (range_km / NULLIF(soc_percent / 100.0, 0)) AS est_full_range_km FROM analytics.v_states WHERE $__timeFilter(observed_at) AND soc_percent >= 20 AND range_km > 0 ORDER BY observed_at;" }],
+      "fieldConfig": { "defaults": { "unit": "lengthkm" } }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Tire Pressure (bar)",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 11 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "time_series", "rawSql": "SELECT observed_at AS time, tire_fl_bar, tire_fr_bar, tire_rl_bar, tire_rr_bar FROM analytics.v_states WHERE $__timeFilter(observed_at) ORDER BY observed_at;" }],
+      "fieldConfig": { "defaults": { "unit": "pressurebar" } }
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/mimate/mimate/internal/query"
+)
+
+func TestMCPStdioAndToolsCall(t *testing.T) {
+	srv := NewServer(query.NewMockQuerier())
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_vehicle_status","arguments":{"vehicle_id":1}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nonexistent","arguments":{}}}`,
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	if err := srv.ServeStdio(context.Background(), strings.NewReader(input), &out); err != nil {
+		t.Fatalf("ServeStdio: %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("expected 4 responses (notification skipped), got %d: %s", len(lines), out.String())
+	}
+
+	var listResp struct {
+		Result struct {
+			Tools []toolDef `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &listResp); err != nil {
+		t.Fatalf("decode tools/list: %v", err)
+	}
+	if len(listResp.Result.Tools) != 8 {
+		t.Fatalf("expected 8 read-only tools, got %d", len(listResp.Result.Tools))
+	}
+
+	// Ensure no secrets appear in vehicle status tool output.
+	if strings.Contains(strings.ToLower(lines[2]), "passtoken") || strings.Contains(strings.ToLower(lines[2]), "servicetoken") {
+		t.Fatalf("credential leak detected in tool output: %s", lines[2])
+	}
+	// Ensure unknown tool returns JSON-RPC error.
+	if !strings.Contains(lines[3], `"error"`) {
+		t.Fatalf("expected error for unknown tool, got: %s", lines[3])
+	}
+}
+
+func TestMCPHTTPBearerAuth(t *testing.T) {
+	srv := NewServer(query.NewMockQuerier())
+	h := srv.HTTPHandler("secret-mcp-token")
+
+	body := `{"jsonrpc":"2.0","id":1,"method":"ping"}`
+	req1 := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	w1 := httptest.NewRecorder()
+	h.ServeHTTP(w1, req1)
+	if w1.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without bearer token, got %d", w1.Code)
+	}
+
+	req2 := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	req2.Header.Set("Authorization", "Bearer secret-mcp-token")
+	w2 := httptest.NewRecorder()
+	h.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("expected 200 with valid bearer token, got %d", w2.Code)
+	}
+}

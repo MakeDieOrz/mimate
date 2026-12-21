@@ -1,0 +1,590 @@
+package collector
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/mimate/mimate/internal/engine"
+	"github.com/mimate/mimate/internal/provider"
+	"github.com/mimate/mimate/internal/provider/xiaomi"
+	"github.com/mimate/mimate/internal/storage"
+	"github.com/mimate/mimate/internal/vault"
+)
+
+type memCharge struct {
+	id         int64
+	externalID string
+	startedAt  time.Time
+	meterKWh   *float64
+	manualCost *float64
+	priority   string
+	quality    string
+	location   string
+}
+
+type memStore struct {
+	mu            sync.Mutex
+	accounts      map[int64]storage.AccountRecord
+	creds         map[int64]provider.AccountCredentials
+	sessions      map[int64]provider.ServiceSession
+	vehicles      map[int64]storage.VehicleRecord
+	nextID        int64
+	samples       []provider.TelemetrySnapshot
+	intervals     []string
+	parkingSentry int
+	trips         map[string]int64
+	tripTracks    map[int64]int
+	charges       map[string]*memCharge
+	homeChargers  map[string]int64
+	homeSessions  map[string]provider.HomeChargerSession
+	homeMatched   map[string]bool
+	pubOrders     map[string]provider.PublicChargeOrder
+	pubMatched    map[string]bool
+	maintCount    int
+	adCount       int
+	events        map[string]storage.VehicleEventRecord
+	photos        map[string]provider.ParkingPhoto
+	cursors       map[string]string
+	syncRuns      []storage.SyncRunRecord
+	configsCount  int
+}
+
+func newMemStore() *memStore {
+	return &memStore{
+		accounts:     make(map[int64]storage.AccountRecord),
+		creds:        make(map[int64]provider.AccountCredentials),
+		sessions:     make(map[int64]provider.ServiceSession),
+		vehicles:     make(map[int64]storage.VehicleRecord),
+		nextID:       1,
+		trips:        make(map[string]int64),
+		tripTracks:   make(map[int64]int),
+		charges:      make(map[string]*memCharge),
+		homeChargers: make(map[string]int64),
+		homeSessions: make(map[string]provider.HomeChargerSession),
+		homeMatched:  make(map[string]bool),
+		pubOrders:    make(map[string]provider.PublicChargeOrder),
+		pubMatched:   make(map[string]bool),
+		events:       make(map[string]storage.VehicleEventRecord),
+		photos:       make(map[string]provider.ParkingPhoto),
+		cursors:      make(map[string]string),
+	}
+}
+
+func (m *memStore) UpsertAccountWithCredentials(_ context.Context, acct storage.AccountRecord, creds provider.AccountCredentials, sess *provider.ServiceSession) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id := m.nextID
+	m.nextID++
+	acct.ID = id
+	acct.Status = "active"
+	m.accounts[id] = acct
+	m.creds[id] = creds
+	if sess != nil {
+		m.sessions[id] = *sess
+	}
+	return id, nil
+}
+func (m *memStore) ListActiveAccounts(_ context.Context) ([]storage.AccountRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []storage.AccountRecord
+	for _, a := range m.accounts {
+		if a.Status == "active" {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+func (m *memStore) LoadAccountAuth(_ context.Context, accountID int64) (provider.AccountCredentials, provider.ServiceSession, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.creds[accountID], m.sessions[accountID], nil
+}
+func (m *memStore) SaveAccountSession(_ context.Context, accountID int64, sess provider.ServiceSession) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sessions[accountID] = sess
+	return nil
+}
+func (m *memStore) MarkAccountStatus(_ context.Context, accountID int64, status, errCode string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a := m.accounts[accountID]
+	a.Status = status
+	a.LastErrorCode = errCode
+	m.accounts[accountID] = a
+	return nil
+}
+func (m *memStore) UpsertVehicle(_ context.Context, accountID int64, v provider.Vehicle) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, existing := range m.vehicles {
+		if existing.VID == v.VID {
+			return id, nil
+		}
+	}
+	id := m.nextID
+	m.nextID++
+	m.vehicles[id] = storage.VehicleRecord{ID: id, AccountID: accountID, VID: v.VID, DisplayName: v.Name, Enabled: true}
+	return id, nil
+}
+func (m *memStore) ListEnabledVehicles(_ context.Context, accountID int64) ([]storage.VehicleRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []storage.VehicleRecord
+	for _, v := range m.vehicles {
+		if v.AccountID == accountID && v.Enabled {
+			out = append(out, v)
+		}
+	}
+	return out, nil
+}
+func (m *memStore) UpdateVehicleState(_ context.Context, vehicleID int64, collectorState, vehicleActivity string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v := m.vehicles[vehicleID]
+	v.CollectorState = collectorState
+	v.VehicleActivity = vehicleActivity
+	m.vehicles[vehicleID] = v
+	return nil
+}
+func (m *memStore) InsertTelemetrySample(_ context.Context, _ int64, snap provider.TelemetrySnapshot) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.samples = append(m.samples, snap)
+	return nil
+}
+func (m *memStore) TransitionStateInterval(_ context.Context, _ int64, newState, newActivity string, _ time.Time, _ *provider.TelemetrySnapshot, _ string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	label := newState + ":" + newActivity
+	if len(m.intervals) == 0 || m.intervals[len(m.intervals)-1] != label {
+		m.intervals = append(m.intervals, label)
+	}
+	return nil
+}
+func (m *memStore) RecordParkingObservation(_ context.Context, _ int64, parked bool, snap provider.TelemetrySnapshot, dtSec int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if parked && snap.SentryModeOn != nil && *snap.SentryModeOn {
+		m.parkingSentry += dtSec
+	}
+	return nil
+}
+func (m *memStore) UpsertVehicleConfigs(_ context.Context, _ int64, items []provider.VehicleConfigItem) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.configsCount = len(items)
+	return nil
+}
+func (m *memStore) UpsertTrip(_ context.Context, _ int64, trip provider.TripRecord, detail *provider.TripDetail) (int64, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if id, ok := m.trips[trip.ExternalID]; ok {
+		return id, detail != nil, nil
+	}
+	id := m.nextID
+	m.nextID++
+	m.trips[trip.ExternalID] = id
+	return id, true, nil
+}
+func (m *memStore) ReplaceTripPositions(_ context.Context, tripID, _ int64, pts []provider.TripTrackPoint) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.tripTracks[tripID] == 0 {
+		m.tripTracks[tripID] = len(pts)
+	}
+	return nil
+}
+func (m *memStore) UpsertChargeSession(_ context.Context, _ int64, ch provider.ChargeRecord) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if existing, ok := m.charges[ch.ExternalID]; ok {
+		return existing.id, nil
+	}
+	id := m.nextID
+	m.nextID++
+	m.charges[ch.ExternalID] = &memCharge{
+		id: id, externalID: ch.ExternalID, startedAt: ch.StartedAt, priority: "vehicle_counter", quality: "official",
+	}
+	return id, nil
+}
+func (m *memStore) UpsertHomeCharger(_ context.Context, _ int64, hc provider.HomeCharger, _ *provider.HomeChargerStats, _ string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if id, ok := m.homeChargers[hc.EquipmentID]; ok {
+		return id, nil
+	}
+	id := m.nextID
+	m.nextID++
+	m.homeChargers[hc.EquipmentID] = id
+	return id, nil
+}
+func (m *memStore) UpsertHomeChargerSession(_ context.Context, _ int64, s provider.HomeChargerSession) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.homeSessions[s.TradeID] = s
+	return nil
+}
+func (m *memStore) UpsertPublicChargeOrder(_ context.Context, _ int64, o provider.PublicChargeOrder) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pubOrders[o.OrderID] = o
+	return nil
+}
+func (m *memStore) ReconcileChargingLedger(_ context.Context, _, _ int64) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cnt := 0
+	for tid, h := range m.homeSessions {
+		if m.homeMatched[tid] {
+			continue
+		}
+		for _, c := range m.charges {
+			if c.priority == "vehicle_counter" && !c.startedAt.Before(h.PlugStartAt.Add(-5*time.Minute)) && !c.startedAt.After(h.PlugEndAt.Add(5*time.Minute)) {
+				mk := h.MeterEnergyKWh
+				c.meterKWh = &mk
+				c.priority = "meter"
+				c.quality = "reconciled"
+				m.homeMatched[tid] = true
+				cnt++
+				break
+			}
+		}
+	}
+	for oid, o := range m.pubOrders {
+		if !o.Completed || m.pubMatched[oid] {
+			continue
+		}
+		for _, c := range m.charges {
+			diff := c.startedAt.Sub(o.CreatedAt)
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff <= 30*time.Minute {
+				fee := o.FeeRMB
+				c.manualCost = &fee
+				c.priority = "cloud_bill"
+				c.quality = "reconciled"
+				c.location = o.StationName
+				m.pubMatched[oid] = true
+				cnt++
+				break
+			}
+		}
+	}
+	return cnt, nil
+}
+func (m *memStore) UpsertMaintenanceItems(_ context.Context, _ int64, items []provider.MaintenanceItem) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.maintCount = len(items)
+	return nil
+}
+func (m *memStore) UpsertADSummary(_ context.Context, _ int64, ad provider.ADSummary) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.adCount = 1
+	_ = ad
+	return nil
+}
+func (m *memStore) UpsertVehicleEvents(_ context.Context, _ *int64, source string, events []storage.VehicleEventRecord) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, ev := range events {
+		k := source + ":" + ev.ExternalID
+		if _, dup := m.events[k]; !dup {
+			m.events[k] = ev
+			n++
+		}
+	}
+	return n, nil
+}
+func (m *memStore) UpsertParkingPhotoMeta(_ context.Context, _ int64, photos []provider.ParkingPhoto) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, p := range photos {
+		if _, dup := m.photos[p.ObjectName]; !dup {
+			m.photos[p.ObjectName] = p
+			n++
+		}
+	}
+	return n, nil
+}
+func (m *memStore) GetSyncCursor(_ context.Context, vehicleID int64, stream string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cursors[fmt.Sprintf("%d:%s", vehicleID, stream)], nil
+}
+func (m *memStore) SetSyncCursor(_ context.Context, vehicleID int64, stream, val string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cursors[fmt.Sprintf("%d:%s", vehicleID, stream)] = val
+	return nil
+}
+func (m *memStore) RecordSyncRun(_ context.Context, run storage.SyncRunRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.syncRuns = append(m.syncRuns, run)
+	return nil
+}
+
+type fakeCloud struct {
+	provider.HistoryProvider
+	renewCount atomic.Int32
+	pollCount  atomic.Int32
+	renewErr   error
+	nextSnap   provider.TelemetrySnapshot
+	vehicles   []provider.Vehicle
+	trips      []provider.TripRecord
+	charges    []provider.ChargeRecord
+	piles      []provider.HomeCharger
+	pileHist   []provider.HomeChargerSession
+	pubOrders  []provider.PublicChargeOrder
+	inbox      []provider.InboxMessage
+	photos     []provider.ParkingPhoto
+	maint      []provider.MaintenanceItem
+	configs    []provider.VehicleConfigItem
+}
+
+func (f *fakeCloud) ExchangePassToken(_ context.Context, _ provider.AccountCredentials) (provider.ServiceSession, error) {
+	n := f.renewCount.Add(1)
+	if f.renewErr != nil {
+		return provider.ServiceSession{}, f.renewErr
+	}
+	time.Sleep(15 * time.Millisecond)
+	return provider.ServiceSession{ServiceToken: fmt.Sprintf("fresh-token-%d", n), CUserID: "cu"}, nil
+}
+func (f *fakeCloud) ListVehicles(_ context.Context, _ provider.ServiceSession) ([]provider.Vehicle, error) {
+	return f.vehicles, nil
+}
+func (f *fakeCloud) FetchTelemetry(_ context.Context, _ provider.ServiceSession, _ string) (provider.TelemetrySnapshot, error) {
+	f.pollCount.Add(1)
+	return f.nextSnap, nil
+}
+func (f *fakeCloud) FetchParkingSpot(_ context.Context, _ provider.ServiceSession, _ string) (provider.ParkingSpot, error) {
+	return provider.ParkingSpot{Number: "B2-001"}, nil
+}
+func (f *fakeCloud) ListTrips(_ context.Context, _ provider.ServiceSession, _, _ string) ([]provider.TripRecord, error) {
+	return f.trips, nil
+}
+func (f *fakeCloud) GetTripDetail(_ context.Context, _ provider.ServiceSession, _, id string) (provider.TripDetail, error) {
+	avg := 40.0
+	return provider.TripDetail{TripRecord: provider.TripRecord{ExternalID: id}, AvgSpeedKMH: &avg}, nil
+}
+func (f *fakeCloud) GetTripTrack(_ context.Context, _ provider.ServiceSession, _, _ string) ([]provider.TripTrackPoint, error) {
+	return []provider.TripTrackPoint{{Timestamp: time.Now(), WGS84Lat: 39.9, WGS84Lon: 116.3}}, nil
+}
+func (f *fakeCloud) ListCharges(_ context.Context, _ provider.ServiceSession, _, _ string) ([]provider.ChargeRecord, error) {
+	return f.charges, nil
+}
+func (f *fakeCloud) ListHomeChargers(_ context.Context, _ provider.ServiceSession) ([]provider.HomeCharger, error) {
+	return f.piles, nil
+}
+func (f *fakeCloud) GetHomeChargerStats(_ context.Context, _ provider.ServiceSession, id string, _ time.Time) (provider.HomeChargerStats, error) {
+	return provider.HomeChargerStats{EquipmentID: id, MonthKWh: 100, YearKWh: 500}, nil
+}
+func (f *fakeCloud) ListHomeChargerVehicles(_ context.Context, _ provider.ServiceSession, _ string) ([]provider.HomeChargerVehicle, error) {
+	return []provider.HomeChargerVehicle{{VID: "VID1"}}, nil
+}
+func (f *fakeCloud) ListHomeChargerHistory(_ context.Context, _ provider.ServiceSession, _ string, _, _ time.Time) ([]provider.HomeChargerSession, error) {
+	return f.pileHist, nil
+}
+func (f *fakeCloud) ListPublicChargeOrders(_ context.Context, _ provider.ServiceSession, _, _ int) ([]provider.PublicChargeOrder, error) {
+	return f.pubOrders, nil
+}
+func (f *fakeCloud) ListInboxMessages(_ context.Context, _ provider.ServiceSession, _ string, _ int) ([]provider.InboxMessage, error) {
+	return f.inbox, nil
+}
+func (f *fakeCloud) FetchVehicleConfigs(_ context.Context, _ provider.ServiceSession, _ string) ([]provider.VehicleConfigItem, error) {
+	return f.configs, nil
+}
+func (f *fakeCloud) FetchMaintenancePlan(_ context.Context, _ provider.ServiceSession, _ string) ([]provider.MaintenanceItem, error) {
+	return f.maint, nil
+}
+func (f *fakeCloud) FetchADSummary(_ context.Context, _ provider.ServiceSession, vid string) (provider.ADSummary, error) {
+	return provider.ADSummary{VID: vid, Date: "2026-12-21", ActiveDays: 10, TotalMileageKM: 100}, nil
+}
+func (f *fakeCloud) FetchOTADetails(_ context.Context, _ provider.ServiceSession, _ string) (provider.OTADetails, error) {
+	return provider.OTADetails{DisplayVersion: "1.20.5", ShortDescription: "notes"}, nil
+}
+func (f *fakeCloud) FetchParkingPhotos(_ context.Context, _ provider.ServiceSession, _ string) ([]provider.ParkingPhoto, error) {
+	return f.photos, nil
+}
+
+func TestCollectorSingleFlightTokenRenewal(t *testing.T) {
+	store := newMemStore()
+	acctID, _ := store.UpsertAccountWithCredentials(context.Background(),
+		storage.AccountRecord{Label: "test", LoginMode: "shared", DeviceID: "dev1"},
+		provider.AccountCredentials{PassToken: "pt", UserID: "u1", DeviceID: "dev1"},
+		&provider.ServiceSession{ServiceToken: "stale-tok", CUserID: "cu"},
+	)
+	cloud := &fakeCloud{}
+	r := NewRunner(store, cloud, engine.NewSleepSafeScheduler(engine.DefaultConfig()), vault.NewAccountLocker(), DefaultConfig())
+
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := r.ensureSession(context.Background(), acctID, "stale-tok", true); err != nil {
+				t.Errorf("ensureSession error: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if got := cloud.renewCount.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 single-flight token renewal, got %d", got)
+	}
+}
+
+func TestCollectorSleepSafeFSMAndParkingSentryDrain(t *testing.T) {
+	store := newMemStore()
+	acctID, _ := store.UpsertAccountWithCredentials(context.Background(),
+		storage.AccountRecord{Label: "test", LoginMode: "shared", DeviceID: "dev1"},
+		provider.AccountCredentials{PassToken: "pt", UserID: "u1", DeviceID: "dev1"},
+		&provider.ServiceSession{ServiceToken: "tok", CUserID: "cu"},
+	)
+	vehID, _ := store.UpsertVehicle(context.Background(), acctID, provider.Vehicle{VID: "VID1", Name: "Car1"})
+
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	cfg := engine.DefaultConfig()
+	cfg.DrivingInterval = 10 * time.Second
+	cfg.IdleInterval = 10 * time.Second
+	cfg.IdleToSleepPending = 60 * time.Second
+	cfg.SleepPendingWindow = 60 * time.Second
+
+	sentryOn := true
+	cloud := &fakeCloud{
+		nextSnap: provider.TelemetrySnapshot{VID: "VID1", Gear: "D", ObservedAt: now},
+	}
+	sched := engine.NewSleepSafeScheduler(cfg)
+	r := NewRunner(store, cloud, sched, vault.NewAccountLocker(), Config{
+		Now: func() time.Time { return now },
+	})
+
+	// 1. Driving
+	_ = r.PollOnce(context.Background())
+	// 2. Parked with Sentry ON
+	now = now.Add(30 * time.Second)
+	cloud.nextSnap = provider.TelemetrySnapshot{VID: "VID1", Gear: "P", SentryModeOn: &sentryOn, ObservedAt: now}
+	_ = r.PollOnce(context.Background())
+	// 3. Still parked 45s later -> accumulates sentry_active_sec
+	now = now.Add(45 * time.Second)
+	cloud.nextSnap.ObservedAt = now
+	_ = r.PollOnce(context.Background())
+	// 4. Cross IdleToSleepPending -> SleepPending
+	now = now.Add(30 * time.Second)
+	cloud.nextSnap.ObservedAt = now
+	_ = r.PollOnce(context.Background())
+	// 5. Cross SleepPendingWindow -> Suspended (must stop polling!)
+	now = now.Add(90 * time.Second)
+	beforeSuspended := cloud.pollCount.Load()
+	_ = r.PollOnce(context.Background())
+	_ = r.PollOnce(context.Background())
+	if cloud.pollCount.Load() != beforeSuspended {
+		t.Fatalf("expected Suspended to stop upstream calls, got %d vs %d", cloud.pollCount.Load(), beforeSuspended)
+	}
+	// 6. WakeHint resumes Idle polling
+	if !sched.WakeHint(vehID, now) {
+		t.Fatal("expected WakeHint to wake Suspended vehicle")
+	}
+	_ = r.PollOnce(context.Background())
+	if cloud.pollCount.Load() != beforeSuspended+1 {
+		t.Fatal("expected poll immediately after WakeHint")
+	}
+	if store.parkingSentry <= 0 {
+		t.Fatalf("expected sentry_active_sec > 0, got %d", store.parkingSentry)
+	}
+}
+
+func TestDualReconcilerIdempotentAndThreeSourceCharging(t *testing.T) {
+	store := newMemStore()
+	_, _ = store.UpsertAccountWithCredentials(context.Background(),
+		storage.AccountRecord{Label: "test", LoginMode: "shared", DeviceID: "dev1"},
+		provider.AccountCredentials{PassToken: "pt", UserID: "u1", DeviceID: "dev1"},
+		&provider.ServiceSession{ServiceToken: "tok", CUserID: "cu"},
+	)
+
+	tAC := time.Date(2026, 12, 20, 22, 30, 0, 0, time.UTC)
+	tDC := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+
+	cloud := &fakeCloud{
+		vehicles: []provider.Vehicle{{VID: "VID1", Name: "Car1"}},
+		trips:    []provider.TripRecord{{ExternalID: "T1", StartedAt: tDC, EndedAt: tDC.Add(20 * time.Minute), DistanceKM: 15, DurationSec: 1200}},
+		charges: []provider.ChargeRecord{
+			{ExternalID: "CHG_AC", StartedAt: tAC, DurationSec: 14400, ChargeType: "AC", EnergyInputKWh: 48.0, BatteryEnergyKWh: 45.0},
+			{ExternalID: "CHG_DC", StartedAt: tDC, DurationSec: 1800, ChargeType: "DC", EnergyInputKWh: 35.0, BatteryEnergyKWh: 33.5},
+		},
+		piles: []provider.HomeCharger{{EquipmentID: "EQ1", Name: "HomeBox"}},
+		pileHist: []provider.HomeChargerSession{
+			{TradeID: "TR1", PlugStartAt: tAC.Add(-15 * time.Minute), PlugEndAt: tAC.Add(6 * time.Hour), ActiveMinutes: 240, MeterEnergyKWh: 49.035},
+		},
+		pubOrders: []provider.PublicChargeOrder{
+			{OrderID: "PUB_OK", StationName: "SuperStation", CreatedAt: tDC.Add(2 * time.Minute), FeeRMB: 64.46, OrderStatus: 50, Completed: true},
+			{OrderID: "PUB_CANCEL", StationName: "IgnoredStation", CreatedAt: tDC.Add(3 * time.Minute), FeeRMB: 0, OrderStatus: 60, Completed: false},
+		},
+		inbox:   []provider.InboxMessage{{MsgID: "M1", GroupType: "charge_status", Title: "Car", Content: "Done", Timestamp: tDC}},
+		photos:  []provider.ParkingPhoto{{PictureType: "OVERHEAD", ObjectName: "pic_0.jpg", Timestamp: tDC, OriginFileSize: 1000}},
+		maint:   []provider.MaintenanceItem{{Code: "BRAKE_FLUID", Name: "Brake", RemainingPct: 50}},
+		configs: []provider.VehicleConfigItem{{Number: 1, Value: "0x02", Desc: "AWD"}},
+	}
+
+	r := NewRunner(store, cloud, engine.NewSleepSafeScheduler(engine.DefaultConfig()), vault.NewAccountLocker(), DefaultConfig())
+	// Run twice to prove full idempotency.
+	_ = r.SyncHistoryOnce(context.Background())
+	_ = r.SyncHistoryOnce(context.Background())
+
+	if len(store.trips) != 1 {
+		t.Fatalf("expected 1 trip after 2 syncs, got %d", len(store.trips))
+	}
+	if len(store.charges) != 2 {
+		t.Fatalf("expected 2 charges, got %d", len(store.charges))
+	}
+	if ac := store.charges["CHG_AC"]; ac.priority != "meter" || ac.meterKWh == nil || *ac.meterKWh != 49.035 {
+		t.Fatalf("expected AC charge reconciled to wallbox meter, got %+v", ac)
+	}
+	if dc := store.charges["CHG_DC"]; dc.priority != "cloud_bill" || dc.manualCost == nil || *dc.manualCost != 64.46 || dc.location != "SuperStation" {
+		t.Fatalf("expected DC charge reconciled to completed public order, got %+v", dc)
+	}
+	if len(store.photos) != 1 || store.maintCount != 1 || store.adCount != 1 || store.configsCount != 1 {
+		t.Fatalf("expected photos/maint/ad/configs saved once")
+	}
+	// 1 inbox event + 1 OTA event, never duplicated on second sync.
+	if len(store.events) != 2 {
+		t.Fatalf("expected 2 deduplicated events (inbox+ota), got %d", len(store.events))
+	}
+}
+
+func TestCollectorAuthExpiredCircuitBreaker(t *testing.T) {
+	store := newMemStore()
+	acctID, _ := store.UpsertAccountWithCredentials(context.Background(),
+		storage.AccountRecord{Label: "test", LoginMode: "shared", DeviceID: "dev1"},
+		provider.AccountCredentials{PassToken: "pt", UserID: "u1", DeviceID: "dev1"},
+		nil,
+	)
+	_, _ = store.UpsertVehicle(context.Background(), acctID, provider.Vehicle{VID: "VID1", Name: "Car1"})
+
+	cloud := &fakeCloud{renewErr: xiaomi.ErrReauthRequired}
+	r := NewRunner(store, cloud, engine.NewSleepSafeScheduler(engine.DefaultConfig()), vault.NewAccountLocker(), DefaultConfig())
+
+	_ = r.PollOnce(context.Background())
+	if store.accounts[acctID].Status != "auth_expired" {
+		t.Fatalf("expected account status auth_expired, got %q", store.accounts[acctID].Status)
+	}
+	if cloud.pollCount.Load() != 0 {
+		t.Fatalf("expected zero telemetry polls on auth expiration, got %d", cloud.pollCount.Load())
+	}
+	// Subsequent PollOnce must make zero additional renewal attempts.
+	_ = r.PollOnce(context.Background())
+	if cloud.renewCount.Load() != 1 {
+		t.Fatalf("expected circuit breaker to halt renewals after 1 attempt, got %d", cloud.renewCount.Load())
+	}
+}

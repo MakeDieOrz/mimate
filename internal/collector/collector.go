@@ -1,0 +1,371 @@
+package collector
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/mimate/mimate/internal/engine"
+	"github.com/mimate/mimate/internal/provider"
+	"github.com/mimate/mimate/internal/provider/xiaomi"
+	"github.com/mimate/mimate/internal/storage"
+	"github.com/mimate/mimate/internal/vault"
+)
+
+// CloudClient combines the strictly read-only Xiaomi provider interfaces.
+type CloudClient interface {
+	provider.AuthProvider
+	provider.TelemetryProvider
+	provider.HistoryProvider
+}
+
+var _ CloudClient = (*xiaomi.Client)(nil)
+
+// Config controls background polling and cloud-history reconciliation cadences.
+type Config struct {
+	TickInterval        time.Duration
+	HistorySyncInterval time.Duration
+	Now                 func() time.Time
+	OnTelemetry         func(v storage.VehicleRecord, snap provider.TelemetrySnapshot, collectorState, activity string)
+}
+
+// DefaultConfig returns battery-friendly default daemon intervals.
+func DefaultConfig() Config {
+	return Config{
+		TickInterval:        15 * time.Second,
+		HistorySyncInterval: 30 * time.Minute,
+		Now:                 time.Now,
+	}
+}
+
+// Runner orchestrates sleep-safe live telemetry polling, single-flight token
+// renewal, and dual cloud-history reconciliation.
+type Runner struct {
+	store     storage.Store
+	client    CloudClient
+	scheduler *engine.SleepSafeScheduler
+	locker    *vault.AccountLocker
+	cfg       Config
+
+	mu       sync.Mutex
+	sessions map[int64]provider.ServiceSession
+	lastPoll map[int64]time.Time
+}
+
+// NewRunner builds a collector daemon runner.
+func NewRunner(store storage.Store, client CloudClient, scheduler *engine.SleepSafeScheduler, locker *vault.AccountLocker, cfg Config) *Runner {
+	if cfg.TickInterval <= 0 {
+		cfg.TickInterval = 15 * time.Second
+	}
+	if cfg.HistorySyncInterval <= 0 {
+		cfg.HistorySyncInterval = 30 * time.Minute
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if locker == nil {
+		locker = vault.NewAccountLocker()
+	}
+	return &Runner{
+		store:     store,
+		client:    client,
+		scheduler: scheduler,
+		locker:    locker,
+		cfg:       cfg,
+		sessions:  make(map[int64]provider.ServiceSession),
+		lastPoll:  make(map[int64]time.Time),
+	}
+}
+
+func (r *Runner) now() time.Time {
+	return r.cfg.Now().UTC()
+}
+
+func (r *Runner) getCachedSession(accountID int64) (provider.ServiceSession, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.sessions[accountID]
+	return s, ok && s.ServiceToken != ""
+}
+
+func (r *Runner) setCachedSession(accountID int64, sess provider.ServiceSession) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sessions[accountID] = sess
+}
+
+func (r *Runner) ensureSession(ctx context.Context, accountID int64, staleToken string, forceRenew bool) (provider.ServiceSession, error) {
+	if !forceRenew {
+		if s, ok := r.getCachedSession(accountID); ok {
+			return s, nil
+		}
+	}
+
+	var result provider.ServiceSession
+	err := r.locker.WithLock(accountID, func() error {
+		// Single-flight re-check inside per-account mutex: if another goroutine
+		// already renewed a stale token, reuse it instead of renewing again.
+		if s, ok := r.getCachedSession(accountID); ok {
+			if !forceRenew || (staleToken != "" && s.ServiceToken != staleToken) {
+				result = s
+				return nil
+			}
+		}
+
+		creds, dbSess, err := r.store.LoadAccountAuth(ctx, accountID)
+		if err != nil {
+			return err
+		}
+		if !forceRenew && dbSess.ServiceToken != "" {
+			r.setCachedSession(accountID, dbSess)
+			result = dbSess
+			return nil
+		}
+
+		renewed, err := r.client.ExchangePassToken(ctx, creds)
+		if err != nil {
+			if errors.Is(err, xiaomi.ErrReauthRequired) || errors.Is(err, xiaomi.ErrIdentityMismatch) {
+				_ = r.store.MarkAccountStatus(ctx, accountID, "auth_expired", "reauth_required")
+			}
+			return err
+		}
+		if err := r.store.SaveAccountSession(ctx, accountID, renewed); err != nil {
+			return err
+		}
+		r.setCachedSession(accountID, renewed)
+		result = renewed
+		return nil
+	})
+	return result, err
+}
+
+func (r *Runner) withSessionRetry(ctx context.Context, accountID int64, fn func(provider.ServiceSession) error) error {
+	sess, err := r.ensureSession(ctx, accountID, "", false)
+	if err != nil {
+		return err
+	}
+	err = fn(sess)
+	if !errors.Is(err, xiaomi.ErrUnauthorized) {
+		return err
+	}
+	renewed, rerr := r.ensureSession(ctx, accountID, sess.ServiceToken, true)
+	if rerr != nil {
+		return rerr
+	}
+	return fn(renewed)
+}
+
+// Run performs an initial history sync + live poll, then ticks until ctx is cancelled.
+func (r *Runner) Run(ctx context.Context) {
+	_ = r.SyncHistoryOnce(ctx)
+	_ = r.PollOnce(ctx)
+
+	pollTicker := time.NewTicker(r.cfg.TickInterval)
+	histTicker := time.NewTicker(r.cfg.HistorySyncInterval)
+	defer pollTicker.Stop()
+	defer histTicker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-pollTicker.C:
+			_ = r.PollOnce(ctx)
+		case <-histTicker.C:
+			_ = r.SyncHistoryOnce(ctx)
+		}
+	}
+}
+
+// PollOnce executes one sleep-safe telemetry pass across all active accounts and vehicles.
+func (r *Runner) PollOnce(ctx context.Context) error {
+	accounts, err := r.store.ListActiveAccounts(ctx)
+	if err != nil {
+		return err
+	}
+	for _, acct := range accounts {
+		vehicles, err := r.store.ListEnabledVehicles(ctx, acct.ID)
+		if err != nil {
+			continue
+		}
+		for _, v := range vehicles {
+			now := r.now()
+			if !r.scheduler.ShouldAllow(v.ID, engine.JobTelemetryLive, now) {
+				continue
+			}
+			r.pollVehicle(ctx, acct.ID, v, now)
+		}
+	}
+	return nil
+}
+
+func (r *Runner) pollVehicle(ctx context.Context, accountID int64, v storage.VehicleRecord, now time.Time) {
+	started := r.now()
+	vidPtr := &v.ID
+
+	var snap provider.TelemetrySnapshot
+	err := r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
+		var ferr error
+		snap, ferr = r.client.FetchTelemetry(ctx, sess, v.VID)
+		if ferr != nil {
+			return ferr
+		}
+		if snap.Gear == "P" || (snap.SpeedKMH != nil && *snap.SpeedKMH == 0) {
+			if spot, serr := r.client.FetchParkingSpot(ctx, sess, v.VID); serr == nil && spot.Number != "" {
+				snap.ParkingSpot = spot.Number
+			}
+		}
+		return nil
+	})
+
+	finished := r.now()
+	latency := int(finished.Sub(started).Milliseconds())
+	if err != nil {
+		obs := classifyPollError(err)
+		newState := r.scheduler.RecordObservation(v.ID, now, obs)
+		_, activity := r.scheduler.Snapshot(v.ID, now)
+		_ = r.store.UpdateVehicleState(ctx, v.ID, string(newState), string(activity))
+		_ = r.store.TransitionStateInterval(ctx, v.ID, string(newState), string(activity), now, nil, "poll_error")
+		status := "error"
+		if obs.AuthExpired {
+			status = "auth_expired"
+		} else if obs.RateLimited {
+			status = "rate_limited"
+		}
+		_ = r.store.RecordSyncRun(ctx, storage.SyncRunRecord{
+			VehicleID:    vidPtr,
+			Stream:       "telemetry_live",
+			Status:       status,
+			LatencyMS:    latency,
+			ErrorMessage: truncateErr(err.Error()),
+			StartedAt:    started,
+			FinishedAt:   finished,
+		})
+		return
+	}
+
+	if snap.ObservedAt.IsZero() {
+		snap.ObservedAt = now
+	}
+	if snap.ReceivedAt.IsZero() {
+		snap.ReceivedAt = now
+	}
+
+	obs := engine.Observation{
+		Gear:   snap.Gear,
+		Locked: snap.Locked,
+	}
+	newState := r.scheduler.RecordObservation(v.ID, now, obs)
+	_, activity := r.scheduler.Snapshot(v.ID, now)
+
+	dtSec := r.computeDeltaSec(v.ID, now)
+	_ = r.store.InsertTelemetrySample(ctx, v.ID, snap)
+	_ = r.store.TransitionStateInterval(ctx, v.ID, string(newState), string(activity), now, &snap, "telemetry")
+	_ = r.store.RecordParkingObservation(ctx, v.ID, activity == engine.ActivityParked, snap, dtSec)
+	_ = r.store.UpdateVehicleState(ctx, v.ID, string(newState), string(activity))
+	_ = r.store.RecordSyncRun(ctx, storage.SyncRunRecord{
+		VehicleID:   vidPtr,
+		Stream:      "telemetry_live",
+		Status:      "ok",
+		LatencyMS:   latency,
+		ItemsSynced: 1,
+		StartedAt:   started,
+		FinishedAt:  finished,
+	})
+	if r.cfg.OnTelemetry != nil {
+		r.cfg.OnTelemetry(v, snap, string(newState), string(activity))
+	}
+}
+
+// ExecuteVehicleControl executes an opt-in Tier 1 control callback with single-flight
+// session renewal, marks a WakeHint on the Sleep-Safe FSM, and writes an audit row.
+func (r *Runner) ExecuteVehicleControl(ctx context.Context, vehicleID int64, stream string, fn func(sess provider.ServiceSession, vid string) error) error {
+	accounts, err := r.store.ListActiveAccounts(ctx)
+	if err != nil {
+		return err
+	}
+	var targetAcctID int64
+	var targetVID string
+	for _, acct := range accounts {
+		vehicles, verr := r.store.ListEnabledVehicles(ctx, acct.ID)
+		if verr != nil {
+			continue
+		}
+		for _, v := range vehicles {
+			if v.ID == vehicleID {
+				targetAcctID = acct.ID
+				targetVID = v.VID
+				break
+			}
+		}
+		if targetVID != "" {
+			break
+		}
+	}
+	if targetVID == "" {
+		return errors.New("collector: vehicle not found or disabled")
+	}
+
+	started := r.now()
+	err = r.withSessionRetry(ctx, targetAcctID, func(sess provider.ServiceSession) error {
+		return fn(sess, targetVID)
+	})
+	finished := r.now()
+	status := "ok"
+	errMsg := ""
+	if err != nil {
+		status = "error"
+		errMsg = truncateErr(err.Error())
+	} else {
+		r.scheduler.WakeHint(vehicleID, finished)
+	}
+	vidCopy := vehicleID
+	_ = r.store.RecordSyncRun(ctx, storage.SyncRunRecord{
+		VehicleID:    &vidCopy,
+		Stream:       stream,
+		Status:       status,
+		LatencyMS:    int(finished.Sub(started).Milliseconds()),
+		ErrorMessage: errMsg,
+		StartedAt:    started,
+		FinishedAt:   finished,
+	})
+	return err
+}
+
+func (r *Runner) computeDeltaSec(vehicleID int64, now time.Time) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	prev, ok := r.lastPoll[vehicleID]
+	r.lastPoll[vehicleID] = now
+	if !ok {
+		return 0
+	}
+	d := int(now.Sub(prev).Seconds())
+	if d < 0 {
+		return 0
+	}
+	if d > 300 {
+		return 300
+	}
+	return d
+}
+
+func classifyPollError(err error) engine.Observation {
+	if errors.Is(err, xiaomi.ErrReauthRequired) || errors.Is(err, xiaomi.ErrIdentityMismatch) {
+		return engine.Observation{AuthExpired: true}
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "HTTP 429") || strings.Contains(strings.ToLower(msg), "rate limit") {
+		return engine.Observation{RateLimited: true}
+	}
+	return engine.Observation{Offline: true}
+}
+
+func truncateErr(s string) string {
+	if len(s) > 240 {
+		return s[:240]
+	}
+	return s
+}

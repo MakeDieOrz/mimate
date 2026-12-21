@@ -1,0 +1,976 @@
+package storage
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/mimate/mimate/internal/provider"
+	"github.com/mimate/mimate/internal/vault"
+)
+
+// AccountRecord represents non-secret metadata for a Xiaomi account.
+type AccountRecord struct {
+	ID            int64
+	Label         string
+	LoginMode     string // "shared" or "master"
+	DeviceID      string
+	Status        string
+	LastErrorCode string
+}
+
+// VehicleRecord represents operational metadata for a tracked vehicle.
+type VehicleRecord struct {
+	ID              int64
+	AccountID       int64
+	VID             string
+	DisplayName     string
+	Model           string
+	Plate           string
+	OTAVersion      string
+	CollectorState  string
+	VehicleActivity string
+	Enabled         bool
+}
+
+// VehicleEventRecord represents a deduplicated notification or OTA event.
+type VehicleEventRecord struct {
+	ExternalID string
+	Category   string
+	Title      string
+	Content    string
+	OccurredAt time.Time
+}
+
+// SyncRunRecord logs a collector or reconciler execution outcome.
+type SyncRunRecord struct {
+	VehicleID    *int64
+	Stream       string
+	Status       string
+	HTTPStatus   int
+	LatencyMS    int
+	ItemsSynced  int
+	ErrorMessage string
+	StartedAt    time.Time
+	FinishedAt   time.Time
+}
+
+// Store defines the persistence contract required by the collector daemon and CLI.
+type Store interface {
+	UpsertAccountWithCredentials(ctx context.Context, acct AccountRecord, creds provider.AccountCredentials, sess *provider.ServiceSession) (int64, error)
+	ListActiveAccounts(ctx context.Context) ([]AccountRecord, error)
+	LoadAccountAuth(ctx context.Context, accountID int64) (provider.AccountCredentials, provider.ServiceSession, error)
+	SaveAccountSession(ctx context.Context, accountID int64, sess provider.ServiceSession) error
+	MarkAccountStatus(ctx context.Context, accountID int64, status, errCode string) error
+
+	UpsertVehicle(ctx context.Context, accountID int64, v provider.Vehicle) (int64, error)
+	ListEnabledVehicles(ctx context.Context, accountID int64) ([]VehicleRecord, error)
+	UpdateVehicleState(ctx context.Context, vehicleID int64, collectorState, vehicleActivity string) error
+
+	InsertTelemetrySample(ctx context.Context, vehicleID int64, snap provider.TelemetrySnapshot) error
+	TransitionStateInterval(ctx context.Context, vehicleID int64, newState, newActivity string, at time.Time, snap *provider.TelemetrySnapshot, reason string) error
+	RecordParkingObservation(ctx context.Context, vehicleID int64, parked bool, snap provider.TelemetrySnapshot, dtSec int) error
+
+	UpsertVehicleConfigs(ctx context.Context, vehicleID int64, items []provider.VehicleConfigItem) error
+	UpsertTrip(ctx context.Context, vehicleID int64, trip provider.TripRecord, detail *provider.TripDetail) (int64, bool, error)
+	ReplaceTripPositions(ctx context.Context, tripID, vehicleID int64, pts []provider.TripTrackPoint) error
+	UpsertChargeSession(ctx context.Context, vehicleID int64, ch provider.ChargeRecord) (int64, error)
+	UpsertHomeCharger(ctx context.Context, accountID int64, hc provider.HomeCharger, stats *provider.HomeChargerStats, boundVID string) (int64, error)
+	UpsertHomeChargerSession(ctx context.Context, chargerID int64, s provider.HomeChargerSession) error
+	UpsertPublicChargeOrder(ctx context.Context, accountID int64, o provider.PublicChargeOrder) error
+	ReconcileChargingLedger(ctx context.Context, vehicleID, accountID int64) (int, error)
+	UpsertMaintenanceItems(ctx context.Context, vehicleID int64, items []provider.MaintenanceItem) error
+	UpsertADSummary(ctx context.Context, vehicleID int64, ad provider.ADSummary) error
+	UpsertVehicleEvents(ctx context.Context, vehicleID *int64, source string, events []VehicleEventRecord) (int, error)
+	UpsertParkingPhotoMeta(ctx context.Context, vehicleID int64, photos []provider.ParkingPhoto) (int, error)
+
+	GetSyncCursor(ctx context.Context, vehicleID int64, stream string) (string, error)
+	SetSyncCursor(ctx context.Context, vehicleID int64, stream, val string) error
+	RecordSyncRun(ctx context.Context, run SyncRunRecord) error
+}
+
+// PGRepo implements Store against PostgreSQL with AES-256-GCM encrypted vault fields.
+type PGRepo struct {
+	pool *pgxpool.Pool
+	kr   *vault.KeyRing
+}
+
+var _ Store = (*PGRepo)(nil)
+
+// NewPGRepo constructs a PostgreSQL repository using kr for vault credential encryption.
+func NewPGRepo(pool *pgxpool.Pool, kr *vault.KeyRing) *PGRepo {
+	return &PGRepo{pool: pool, kr: kr}
+}
+
+func credAAD(accountID int64, field string) []byte {
+	return []byte(fmt.Sprintf("account:%d:%s", accountID, field))
+}
+
+func sha256HexString(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func maskVIN(vin string) string {
+	if len(vin) <= 6 {
+		return ""
+	}
+	return vin[:3] + "********" + vin[len(vin)-4:]
+}
+
+func (r *PGRepo) upsertCredTx(ctx context.Context, tx pgx.Tx, accountID int64, field, value string) error {
+	if value == "" {
+		return nil
+	}
+	if r.kr == nil {
+		return vault.ErrNoKeys
+	}
+	env, err := r.kr.Encrypt([]byte(value), credAAD(accountID, field))
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO vault.account_credentials (account_id, field_name, key_id, alg, nonce, ciphertext, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, now())
+		ON CONFLICT (account_id, field_name) DO UPDATE SET
+			key_id = EXCLUDED.key_id,
+			alg = EXCLUDED.alg,
+			nonce = EXCLUDED.nonce,
+			ciphertext = EXCLUDED.ciphertext,
+			updated_at = now()`,
+		accountID, field, env.KeyID, env.Alg, env.Nonce, env.Ciphertext,
+	)
+	return err
+}
+
+// UpsertAccountWithCredentials creates or updates an account (matched by xiaomi_user_ref)
+// and atomically stores its encrypted credentials and optional session.
+func (r *PGRepo) UpsertAccountWithCredentials(ctx context.Context, acct AccountRecord, creds provider.AccountCredentials, sess *provider.ServiceSession) (int64, error) {
+	if creds.UserID == "" || creds.PassToken == "" || creds.DeviceID == "" {
+		return 0, fmt.Errorf("storage: userId, passToken, and deviceId are required")
+	}
+	if acct.LoginMode != "shared" && acct.LoginMode != "master" {
+		acct.LoginMode = "shared"
+	}
+	if acct.Label == "" {
+		acct.Label = "Xiaomi EV"
+	}
+	userRef := sha256HexString(creds.UserID)
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var accountID int64
+	err = tx.QueryRow(ctx, `SELECT id FROM vault.accounts WHERE xiaomi_user_ref = $1 LIMIT 1`, userRef).Scan(&accountID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, `
+			INSERT INTO vault.accounts (label, login_mode, device_id, xiaomi_user_ref, status, last_renewed_at, updated_at)
+			VALUES ($1, $2, $3, $4, 'active', now(), now())
+			RETURNING id`,
+			acct.Label, acct.LoginMode, creds.DeviceID, userRef,
+		).Scan(&accountID)
+	} else if err == nil {
+		_, err = tx.Exec(ctx, `
+			UPDATE vault.accounts
+			SET label = $2, login_mode = $3, device_id = $4, status = 'active', last_error_code = NULL, last_renewed_at = now(), updated_at = now()
+			WHERE id = $1`,
+			accountID, acct.Label, acct.LoginMode, creds.DeviceID,
+		)
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	fields := map[string]string{
+		"pass_token":     creds.PassToken,
+		"xiaomi_user_id": creds.UserID,
+		"c_user_id":      creds.ExpectedCUserID,
+		"mobile_id":      creds.MobileID,
+	}
+	if sess != nil {
+		if sess.ServiceToken != "" {
+			fields["service_token"] = sess.ServiceToken
+		}
+		if sess.CUserID != "" {
+			fields["c_user_id"] = sess.CUserID
+		}
+		if sess.MobileID != "" {
+			fields["mobile_id"] = sess.MobileID
+		}
+		if sess.Ssecurity != "" {
+			fields["ssecurity"] = sess.Ssecurity
+		}
+		if sess.PH != "" {
+			fields["ph"] = sess.PH
+		}
+		if sess.SLH != "" {
+			fields["slh"] = sess.SLH
+		}
+	}
+	for k, v := range fields {
+		if err := r.upsertCredTx(ctx, tx, accountID, k, v); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return accountID, nil
+}
+
+// ListActiveAccounts returns all accounts with status='active'.
+func (r *PGRepo) ListActiveAccounts(ctx context.Context) ([]AccountRecord, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, label, login_mode, device_id, status, COALESCE(last_error_code, '')
+		FROM vault.accounts
+		WHERE status = 'active'
+		ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AccountRecord
+	for rows.Next() {
+		var a AccountRecord
+		if err := rows.Scan(&a.ID, &a.Label, &a.LoginMode, &a.DeviceID, &a.Status, &a.LastErrorCode); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// LoadAccountAuth decrypts stored credentials and cached session for accountID.
+func (r *PGRepo) LoadAccountAuth(ctx context.Context, accountID int64) (provider.AccountCredentials, provider.ServiceSession, error) {
+	if r.kr == nil {
+		return provider.AccountCredentials{}, provider.ServiceSession{}, vault.ErrNoKeys
+	}
+	var deviceID string
+	if err := r.pool.QueryRow(ctx, `SELECT device_id FROM vault.accounts WHERE id = $1`, accountID).Scan(&deviceID); err != nil {
+		return provider.AccountCredentials{}, provider.ServiceSession{}, err
+	}
+
+	rows, err := r.pool.Query(ctx, `
+		SELECT field_name, key_id, alg, nonce, ciphertext
+		FROM vault.account_credentials
+		WHERE account_id = $1`, accountID)
+	if err != nil {
+		return provider.AccountCredentials{}, provider.ServiceSession{}, err
+	}
+	defer rows.Close()
+
+	vals := make(map[string]string)
+	for rows.Next() {
+		var field string
+		var env vault.Envelope
+		if err := rows.Scan(&field, &env.KeyID, &env.Alg, &env.Nonce, &env.Ciphertext); err != nil {
+			return provider.AccountCredentials{}, provider.ServiceSession{}, err
+		}
+		plain, err := r.kr.Decrypt(env, credAAD(accountID, field))
+		if err != nil {
+			return provider.AccountCredentials{}, provider.ServiceSession{}, fmt.Errorf("storage: decrypt %s: %w", field, err)
+		}
+		vals[field] = string(plain)
+		for i := range plain {
+			plain[i] = 0
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return provider.AccountCredentials{}, provider.ServiceSession{}, err
+	}
+
+	creds := provider.AccountCredentials{
+		PassToken:       vals["pass_token"],
+		UserID:          vals["xiaomi_user_id"],
+		DeviceID:        deviceID,
+		MobileID:        vals["mobile_id"],
+		ExpectedCUserID: vals["c_user_id"],
+	}
+	sess := provider.ServiceSession{
+		ServiceToken: vals["service_token"],
+		CUserID:      vals["c_user_id"],
+		MobileID:     vals["mobile_id"],
+		Ssecurity:    vals["ssecurity"],
+		PH:           vals["ph"],
+		SLH:          vals["slh"],
+	}
+	return creds, sess, nil
+}
+
+// SaveAccountSession atomically persists renewed encrypted session tokens.
+func (r *PGRepo) SaveAccountSession(ctx context.Context, accountID int64, sess provider.ServiceSession) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	for field, val := range map[string]string{
+		"service_token": sess.ServiceToken,
+		"c_user_id":     sess.CUserID,
+		"mobile_id":     sess.MobileID,
+		"ssecurity":     sess.Ssecurity,
+		"ph":            sess.PH,
+		"slh":           sess.SLH,
+	} {
+		if err := r.upsertCredTx(ctx, tx, accountID, field, val); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE vault.accounts
+		SET status = 'active', last_error_code = NULL, last_renewed_at = now(), updated_at = now()
+		WHERE id = $1`, accountID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// MarkAccountStatus updates account status and non-secret error code.
+func (r *PGRepo) MarkAccountStatus(ctx context.Context, accountID int64, status, errCode string) error {
+	_, err := r.pool.Exec(ctx, `
+		UPDATE vault.accounts
+		SET status = $2, last_error_code = NULLIF($3, ''), updated_at = now()
+		WHERE id = $1`, accountID, status, errCode)
+	return err
+}
+
+// UpsertVehicle registers or updates a vehicle discovered from getUserCarListV3.
+func (r *PGRepo) UpsertVehicle(ctx context.Context, accountID int64, v provider.Vehicle) (int64, error) {
+	src := v.OwnershipSource
+	if src != "own" && src != "authorized" {
+		src = "unknown"
+	}
+	var id int64
+	err := r.pool.QueryRow(ctx, `
+		INSERT INTO core.vehicles (account_id, vid, display_name, model, plate, vin_masked, ota_version, ownership_source, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
+		ON CONFLICT (vid) DO UPDATE SET
+			account_id = EXCLUDED.account_id,
+			display_name = EXCLUDED.display_name,
+			model = EXCLUDED.model,
+			plate = EXCLUDED.plate,
+			vin_masked = CASE WHEN EXCLUDED.vin_masked <> '' THEN EXCLUDED.vin_masked ELSE core.vehicles.vin_masked END,
+			ota_version = CASE WHEN EXCLUDED.ota_version <> '' THEN EXCLUDED.ota_version ELSE core.vehicles.ota_version END,
+			ownership_source = EXCLUDED.ownership_source,
+			updated_at = now()
+		RETURNING id`,
+		accountID, v.VID, v.Name, v.Model, v.Plate, maskVIN(v.VIN), v.OTAVersion, src,
+	).Scan(&id)
+	return id, err
+}
+
+// ListEnabledVehicles returns all enabled vehicles belonging to accountID.
+func (r *PGRepo) ListEnabledVehicles(ctx context.Context, accountID int64) ([]VehicleRecord, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, COALESCE(account_id, 0), vid, display_name, model, plate, ota_version, collector_state, vehicle_activity, enabled
+		FROM core.vehicles
+		WHERE account_id = $1 AND enabled = TRUE
+		ORDER BY id`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []VehicleRecord
+	for rows.Next() {
+		var v VehicleRecord
+		if err := rows.Scan(&v.ID, &v.AccountID, &v.VID, &v.DisplayName, &v.Model, &v.Plate, &v.OTAVersion, &v.CollectorState, &v.VehicleActivity, &v.Enabled); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// UpdateVehicleState persists the current FSM collector_state and vehicle_activity.
+func (r *PGRepo) UpdateVehicleState(ctx context.Context, vehicleID int64, collectorState, vehicleActivity string) error {
+	_, err := r.pool.Exec(ctx, `
+		UPDATE core.vehicles
+		SET collector_state = $2, vehicle_activity = $3, updated_at = now()
+		WHERE id = $1`, vehicleID, collectorState, vehicleActivity)
+	return err
+}
+
+// InsertTelemetrySample writes one normalized telemetry snapshot.
+func (r *PGRepo) InsertTelemetrySample(ctx context.Context, vehicleID int64, snap provider.TelemetrySnapshot) error {
+	source := snap.Source
+	if source == "" {
+		source = "telemetry"
+	}
+	quality := snap.Quality
+	if quality == "" {
+		quality = "live"
+	}
+	extra := map[string]interface{}{}
+	if len(snap.RawTimestamps) > 0 {
+		extra["raw_timestamps"] = snap.RawTimestamps
+	}
+	extraJSON, _ := json.Marshal(extra)
+
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO core.telemetry_samples (
+			vehicle_id, source, quality, observed_at, received_at,
+			soc_percent, range_km, standard_range_km, odometer_km, speed_kmh, gear,
+			locked, ac_on, inside_temp_c, outside_temp_c, target_temp_c,
+			tire_fl_bar, tire_fr_bar, tire_rl_bar, tire_rr_bar,
+			window_fl_pct, window_fr_pct, window_rl_pct, window_rr_pct,
+			trunk_state, remote_boot_active, sentry_mode_on, parking_spot,
+			raw_lat, raw_lon, raw_coord_type, wgs84_lat, wgs84_lon, raw_extra
+		) VALUES (
+			$1, $2, $3, $4, $5,
+			$6, $7, $8, $9, $10, NULLIF($11, ''),
+			$12, $13, $14, $15, $16,
+			$17, $18, $19, $20,
+			$21, $22, $23, $24,
+			$25, $26, $27, NULLIF($28, ''),
+			$29, $30, $31, $32, $33, $34
+		)`,
+		vehicleID, source, quality, snap.ObservedAt, snap.ReceivedAt,
+		snap.SOCPercent, snap.RangeKM, snap.StandardRangeKM, snap.OdometerKM, snap.SpeedKMH, snap.Gear,
+		snap.Locked, snap.ACOn, snap.InsideTempC, snap.OutsideTempC, snap.TargetTempC,
+		snap.TireFLBar, snap.TireFRBar, snap.TireRLBar, snap.TireRRBar,
+		snap.WindowFLPct, snap.WindowFRPct, snap.WindowRLPct, snap.WindowRRPct,
+		snap.TrunkState, snap.RemoteBootActive, snap.SentryModeOn, snap.ParkingSpot,
+		snap.RawLat, snap.RawLon, snap.RawCoordType, snap.WGS84Lat, snap.WGS84Lon, extraJSON,
+	)
+	return err
+}
+
+// TransitionStateInterval closes the open state interval if the state/activity changed and opens a new one.
+func (r *PGRepo) TransitionStateInterval(ctx context.Context, vehicleID int64, newState, newActivity string, at time.Time, snap *provider.TelemetrySnapshot, reason string) error {
+	var curID int64
+	var curState, curActivity string
+	err := r.pool.QueryRow(ctx, `
+		SELECT id, collector_state, vehicle_activity
+		FROM core.vehicle_state_intervals
+		WHERE vehicle_id = $1 AND ended_at IS NULL
+		ORDER BY started_at DESC
+		LIMIT 1`, vehicleID).Scan(&curID, &curState, &curActivity)
+
+	var soc, rng, odo *float64
+	if snap != nil {
+		soc, rng, odo = snap.SOCPercent, snap.RangeKM, snap.OdometerKM
+	}
+
+	if err == nil && curState == newState && curActivity == newActivity {
+		_, err = r.pool.Exec(ctx, `
+			UPDATE core.vehicle_state_intervals
+			SET end_soc = COALESCE($2, end_soc), end_range_km = COALESCE($3, end_range_km), end_odometer = COALESCE($4, end_odometer)
+			WHERE id = $1`, curID, soc, rng, odo)
+		return err
+	}
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if curID > 0 {
+		if _, err := tx.Exec(ctx, `
+			UPDATE core.vehicle_state_intervals
+			SET ended_at = $2, end_soc = COALESCE($3, end_soc), end_range_km = COALESCE($4, end_range_km), end_odometer = COALESCE($5, end_odometer)
+			WHERE id = $1`, curID, at, soc, rng, odo); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO core.vehicle_state_intervals (vehicle_id, collector_state, vehicle_activity, started_at, start_soc, start_range_km, start_odometer, reason)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		vehicleID, newState, newActivity, at, soc, rng, odo, reason); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// RecordParkingObservation maintains an open parking session while parked and accumulates sentry_active_sec.
+func (r *PGRepo) RecordParkingObservation(ctx context.Context, vehicleID int64, parked bool, snap provider.TelemetrySnapshot, dtSec int) error {
+	if dtSec < 0 {
+		dtSec = 0
+	}
+	var openID int64
+	var startedAt time.Time
+	err := r.pool.QueryRow(ctx, `
+		SELECT id, started_at
+		FROM core.parking_sessions
+		WHERE vehicle_id = $1 AND ended_at IS NULL
+		ORDER BY started_at DESC
+		LIMIT 1`, vehicleID).Scan(&openID, &startedAt)
+
+	if !parked {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		dur := int(snap.ObservedAt.Sub(startedAt).Seconds())
+		if dur < 0 {
+			dur = 0
+		}
+		_, err = r.pool.Exec(ctx, `
+			UPDATE core.parking_sessions
+			SET ended_at = $2, duration_sec = $3, end_soc = COALESCE($4, end_soc), end_range_km = COALESCE($5, end_range_km)
+			WHERE id = $1`, openID, snap.ObservedAt, dur, snap.SOCPercent, snap.RangeKM)
+		return err
+	}
+
+	sentryAdd := 0
+	if snap.SentryModeOn != nil && *snap.SentryModeOn {
+		sentryAdd = dtSec
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		_, err = r.pool.Exec(ctx, `
+			INSERT INTO core.parking_sessions (
+				vehicle_id, started_at, start_soc, end_soc, start_range_km, end_range_km,
+				parking_spot, wgs84_lat, wgs84_lon, sentry_active_sec, source
+			) VALUES ($1, $2, $3, $3, $4, $4, NULLIF($5, ''), $6, $7, $8, 'telemetry')`,
+			vehicleID, snap.ObservedAt, snap.SOCPercent, snap.RangeKM, snap.ParkingSpot, snap.WGS84Lat, snap.WGS84Lon, sentryAdd)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	dur := int(snap.ObservedAt.Sub(startedAt).Seconds())
+	if dur < 0 {
+		dur = 0
+	}
+	_, err = r.pool.Exec(ctx, `
+		UPDATE core.parking_sessions
+		SET duration_sec = $2,
+			end_soc = COALESCE($3, end_soc),
+			end_range_km = COALESCE($4, end_range_km),
+			parking_spot = COALESCE(NULLIF($5, ''), parking_spot),
+			sentry_active_sec = sentry_active_sec + $6
+		WHERE id = $1`, openID, dur, snap.SOCPercent, snap.RangeKM, snap.ParkingSpot, sentryAdd)
+	return err
+}
+
+// UpsertVehicleConfigs persists hardware configuration dictionary entries into core.vehicle_capabilities.
+func (r *PGRepo) UpsertVehicleConfigs(ctx context.Context, vehicleID int64, items []provider.VehicleConfigItem) error {
+	for _, it := range items {
+		capKey := fmt.Sprintf("cfg_%03d", it.Number)
+		meta, _ := json.Marshal(map[string]interface{}{
+			"number":       it.Number,
+			"value":        it.Value,
+			"desc":         it.Desc,
+			"chinese_desc": it.ChineseDesc,
+		})
+		if _, err := r.pool.Exec(ctx, `
+			INSERT INTO core.vehicle_capabilities (vehicle_id, capability, supported, metadata, verified_at)
+			VALUES ($1, $2, TRUE, $3, now())
+			ON CONFLICT (vehicle_id, capability) DO UPDATE SET
+				metadata = EXCLUDED.metadata,
+				verified_at = now()`, vehicleID, capKey, meta); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// UpsertTrip idempotently saves an official cloud trip record and optional detail.
+func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.TripRecord, detail *provider.TripDetail) (int64, bool, error) {
+	var existingID int64
+	var hasDetail bool
+	err := r.pool.QueryRow(ctx, `SELECT id, (avg_speed_kmh IS NOT NULL) FROM core.trips WHERE vehicle_id = $1 AND external_id = $2`, vehicleID, trip.ExternalID).Scan(&existingID, &hasDetail)
+	isNew := errors.Is(err, pgx.ErrNoRows)
+
+	var avgSpd, maxSpd, energyUsed, avgCons, adKM *float64
+	quality := "official"
+	if detail != nil {
+		avgSpd = detail.AvgSpeedKMH
+		maxSpd = detail.MaxSpeedKMH
+		energyUsed = detail.TotalPowerKWh
+		avgCons = detail.EnergyConsumptionKWhPer100KM
+		if detail.NOAMileageKM != nil || detail.LCCMileageKM != nil {
+			var sum float64
+			if detail.NOAMileageKM != nil {
+				sum += *detail.NOAMileageKM
+			}
+			if detail.LCCMileageKM != nil {
+				sum += *detail.LCCMileageKM
+			}
+			adKM = &sum
+		}
+		quality = "reconciled"
+	}
+
+	var id int64
+	err = r.pool.QueryRow(ctx, `
+		INSERT INTO core.trips (
+			vehicle_id, source, external_id, quality, started_at, ended_at,
+			duration_sec, distance_km, energy_used_kwh, avg_consumption, avg_speed_kmh, max_speed_kmh, assisted_drive_km,
+			observed_at, received_at, reconciled_at
+		) VALUES ($1, 'cloud_history', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $4, now(), now())
+		ON CONFLICT (vehicle_id, external_id) WHERE external_id IS NOT NULL DO UPDATE SET
+			quality = CASE WHEN EXCLUDED.avg_speed_kmh IS NOT NULL THEN 'reconciled' ELSE core.trips.quality END,
+			ended_at = COALESCE(EXCLUDED.ended_at, core.trips.ended_at),
+			duration_sec = COALESCE(NULLIF(EXCLUDED.duration_sec, 0), core.trips.duration_sec),
+			distance_km = COALESCE(NULLIF(EXCLUDED.distance_km, 0), core.trips.distance_km),
+			energy_used_kwh = COALESCE(EXCLUDED.energy_used_kwh, core.trips.energy_used_kwh),
+			avg_consumption = COALESCE(EXCLUDED.avg_consumption, core.trips.avg_consumption),
+			avg_speed_kmh = COALESCE(EXCLUDED.avg_speed_kmh, core.trips.avg_speed_kmh),
+			max_speed_kmh = COALESCE(EXCLUDED.max_speed_kmh, core.trips.max_speed_kmh),
+			assisted_drive_km = COALESCE(EXCLUDED.assisted_drive_km, core.trips.assisted_drive_km),
+			reconciled_at = now()
+		RETURNING id`,
+		vehicleID, trip.ExternalID, quality, trip.StartedAt, trip.EndedAt,
+		int(trip.DurationSec), trip.DistanceKM, energyUsed, avgCons, avgSpd, maxSpd, adKM,
+	).Scan(&id)
+	return id, isNew || (!hasDetail && detail != nil), err
+}
+
+// ReplaceTripPositions inserts cloud GPS track points idempotently when none exist for tripID.
+func (r *PGRepo) ReplaceTripPositions(ctx context.Context, tripID, vehicleID int64, pts []provider.TripTrackPoint) error {
+	if len(pts) == 0 {
+		return nil
+	}
+	var count int
+	if err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM core.trip_positions WHERE trip_id = $1`, tripID).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for _, p := range pts {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO core.trip_positions (trip_id, vehicle_id, observed_at, wgs84_lat, wgs84_lon, source)
+			VALUES ($1, $2, $3, $4, $5, 'cloud_history')`,
+			tripID, vehicleID, p.Timestamp, p.WGS84Lat, p.WGS84Lon); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// UpsertChargeSession idempotently saves an official vehicle charge record.
+func (r *PGRepo) UpsertChargeSession(ctx context.Context, vehicleID int64, ch provider.ChargeRecord) (int64, error) {
+	endedAt := ch.StartedAt.Add(time.Duration(ch.DurationSec) * time.Second)
+	added := ch.BatteryEnergyKWh
+	if added <= 0 {
+		added = ch.EnergyInputKWh
+	}
+	var id int64
+	err := r.pool.QueryRow(ctx, `
+		INSERT INTO core.charging_sessions (
+			vehicle_id, source, external_id, quality, started_at, ended_at,
+			duration_sec, energy_added_kwh, energy_source_priority, observed_at, received_at
+		) VALUES ($1, 'cloud_history', $2, 'official', $3, $4, $5, $6, 'vehicle_counter', $3, now())
+		ON CONFLICT (vehicle_id, external_id) WHERE external_id IS NOT NULL DO UPDATE SET
+			ended_at = EXCLUDED.ended_at,
+			duration_sec = EXCLUDED.duration_sec,
+			energy_added_kwh = EXCLUDED.energy_added_kwh
+		RETURNING id`,
+		vehicleID, ch.ExternalID, ch.StartedAt, endedAt, int(ch.DurationSec), added,
+	).Scan(&id)
+	return id, err
+}
+
+// UpsertHomeCharger persists Xiaomi wallbox metadata and latest monthly/yearly totals.
+func (r *PGRepo) UpsertHomeCharger(ctx context.Context, accountID int64, hc provider.HomeCharger, stats *provider.HomeChargerStats, boundVID string) (int64, error) {
+	var monthKWh, yearKWh *float64
+	if stats != nil {
+		monthKWh, yearKWh = &stats.MonthKWh, &stats.YearKWh
+	}
+	var id int64
+	err := r.pool.QueryRow(ctx, `
+		INSERT INTO core.home_chargers (
+			account_id, equipment_id, name, model, firmware_version,
+			online_status, signal_level, clock_charge_status, month_kwh, year_kwh, bound_vid, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())
+		ON CONFLICT (equipment_id) DO UPDATE SET
+			account_id = EXCLUDED.account_id,
+			name = EXCLUDED.name,
+			model = CASE WHEN EXCLUDED.model <> '' THEN EXCLUDED.model ELSE core.home_chargers.model END,
+			firmware_version = CASE WHEN EXCLUDED.firmware_version <> '' THEN EXCLUDED.firmware_version ELSE core.home_chargers.firmware_version END,
+			online_status = EXCLUDED.online_status,
+			signal_level = EXCLUDED.signal_level,
+			clock_charge_status = COALESCE(EXCLUDED.clock_charge_status, core.home_chargers.clock_charge_status),
+			month_kwh = COALESCE(EXCLUDED.month_kwh, core.home_chargers.month_kwh),
+			year_kwh = COALESCE(EXCLUDED.year_kwh, core.home_chargers.year_kwh),
+			bound_vid = CASE WHEN EXCLUDED.bound_vid <> '' THEN EXCLUDED.bound_vid ELSE core.home_chargers.bound_vid END,
+			updated_at = now()
+		RETURNING id`,
+		accountID, hc.EquipmentID, hc.Name, hc.Model, hc.FirmwareVersion,
+		hc.OnlineStatus, hc.SignalLevel, hc.ClockChargeStatus, monthKWh, yearKWh, boundVID,
+	).Scan(&id)
+	return id, err
+}
+
+// UpsertHomeChargerSession idempotently records one wallbox metered charging session.
+func (r *PGRepo) UpsertHomeChargerSession(ctx context.Context, chargerID int64, s provider.HomeChargerSession) error {
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO core.home_charger_sessions (charger_id, trade_id, plug_start_at, plug_end_at, active_minutes, meter_energy_kwh, error_code)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (trade_id) DO UPDATE SET
+			plug_end_at = EXCLUDED.plug_end_at,
+			active_minutes = EXCLUDED.active_minutes,
+			meter_energy_kwh = EXCLUDED.meter_energy_kwh,
+			error_code = EXCLUDED.error_code`,
+		chargerID, s.TradeID, s.PlugStartAt, s.PlugEndAt, s.ActiveMinutes, s.MeterEnergyKWh, s.ErrorCode)
+	return err
+}
+
+// UpsertPublicChargeOrder idempotently records a public supercharging order.
+func (r *PGRepo) UpsertPublicChargeOrder(ctx context.Context, accountID int64, o provider.PublicChargeOrder) error {
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO core.public_charge_orders (account_id, order_id, station_name, created_at, energy_kwh, fee_rmb, order_status, completed, points_count, card_deduct_rmb)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		ON CONFLICT (order_id) DO UPDATE SET
+			energy_kwh = COALESCE(EXCLUDED.energy_kwh, core.public_charge_orders.energy_kwh),
+			fee_rmb = EXCLUDED.fee_rmb,
+			order_status = EXCLUDED.order_status,
+			completed = EXCLUDED.completed,
+			points_count = EXCLUDED.points_count,
+			card_deduct_rmb = EXCLUDED.card_deduct_rmb`,
+		accountID, o.OrderID, o.StationName, o.CreatedAt, o.EnergyKWh, o.FeeRMB, o.OrderStatus, o.Completed, o.PointsCount, o.CardDeductRMB)
+	return err
+}
+
+// ReconcileChargingLedger promotes charging_sessions energy/cost priority using
+// authoritative wallbox meter readings and completed public charge orders.
+func (r *PGRepo) ReconcileChargingLedger(ctx context.Context, vehicleID, accountID int64) (int, error) {
+	reconciled := 0
+
+	// 1. Reconcile home wallbox meter sessions (within plug-in window ± 5 minutes).
+	rows, err := r.pool.Query(ctx, `
+		SELECT h.id, h.meter_energy_kwh, h.plug_start_at, h.plug_end_at
+		FROM core.home_charger_sessions h
+		JOIN core.home_chargers c ON c.id = h.charger_id
+		JOIN core.vehicles v ON v.id = $1
+		WHERE c.account_id = $2
+		  AND (c.bound_vid = '' OR c.bound_vid = v.vid)
+		  AND h.reconciled_charge_id IS NULL
+		ORDER BY h.plug_start_at`, vehicleID, accountID)
+	if err != nil {
+		return 0, err
+	}
+	type hsMatch struct {
+		id         int64
+		meterKWh   float64
+		plugStart  time.Time
+		plugEnd    time.Time
+	}
+	var wallbox []hsMatch
+	for rows.Next() {
+		var m hsMatch
+		if err := rows.Scan(&m.id, &m.meterKWh, &m.plugStart, &m.plugEnd); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		wallbox = append(wallbox, m)
+	}
+	rows.Close()
+
+	for _, m := range wallbox {
+		var chargeID int64
+		err := r.pool.QueryRow(ctx, `
+			SELECT id FROM core.charging_sessions
+			WHERE vehicle_id = $1
+			  AND energy_source_priority IN ('soc_delta', 'power_integral', 'vehicle_counter')
+			  AND started_at BETWEEN $2 - INTERVAL '5 minutes' AND $3 + INTERVAL '5 minutes'
+			ORDER BY ABS(EXTRACT(EPOCH FROM (started_at - $2)))
+			LIMIT 1`, vehicleID, m.plugStart, m.plugEnd).Scan(&chargeID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return reconciled, err
+		}
+		if _, err := r.pool.Exec(ctx, `
+			UPDATE core.charging_sessions
+			SET energy_meter_kwh = $2, energy_source_priority = 'meter', quality = 'reconciled', reconciled_at = now()
+			WHERE id = $1`, chargeID, m.meterKWh); err != nil {
+			return reconciled, err
+		}
+		_, _ = r.pool.Exec(ctx, `UPDATE core.home_charger_sessions SET reconciled_charge_id = $2 WHERE id = $1`, m.id, chargeID)
+		reconciled++
+	}
+
+	// 2. Reconcile completed public supercharging orders (within ± 30 minutes).
+	prows, err := r.pool.Query(ctx, `
+		SELECT id, station_name, created_at, energy_kwh, fee_rmb, points_count
+		FROM core.public_charge_orders
+		WHERE account_id = $1 AND completed = TRUE AND reconciled_charge_id IS NULL
+		ORDER BY created_at`, accountID)
+	if err != nil {
+		return reconciled, err
+	}
+	type pubMatch struct {
+		id          int64
+		stationName string
+		createdAt   time.Time
+		energyKWh   *float64
+		feeRMB      float64
+		pointsCount int
+	}
+	var orders []pubMatch
+	for prows.Next() {
+		var p pubMatch
+		if err := prows.Scan(&p.id, &p.stationName, &p.createdAt, &p.energyKWh, &p.feeRMB, &p.pointsCount); err != nil {
+			prows.Close()
+			return reconciled, err
+		}
+		orders = append(orders, p)
+	}
+	prows.Close()
+
+	for _, o := range orders {
+		var chargeID int64
+		err := r.pool.QueryRow(ctx, `
+			SELECT id FROM core.charging_sessions
+			WHERE vehicle_id = $1
+			  AND ABS(EXTRACT(EPOCH FROM (started_at - $2))) <= 1800
+			ORDER BY ABS(EXTRACT(EPOCH FROM (started_at - $2)))
+			LIMIT 1`, vehicleID, o.createdAt).Scan(&chargeID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return reconciled, err
+		}
+		if _, err := r.pool.Exec(ctx, `
+			UPDATE core.charging_sessions
+			SET manual_cost = $2,
+				energy_meter_kwh = COALESCE($3, energy_meter_kwh),
+				energy_source_priority = 'cloud_bill',
+				location_name = CASE WHEN $4 <> '' THEN $4 ELSE location_name END,
+				points_used = $5,
+				quality = 'reconciled',
+				reconciled_at = now()
+			WHERE id = $1`, chargeID, o.feeRMB, o.energyKWh, o.stationName, o.pointsCount > 0); err != nil {
+			return reconciled, err
+		}
+		_, _ = r.pool.Exec(ctx, `UPDATE core.public_charge_orders SET reconciled_charge_id = $2 WHERE id = $1`, o.id, chargeID)
+		reconciled++
+	}
+	return reconciled, nil
+}
+
+// UpsertMaintenanceItems stores latest consumable life percentages.
+func (r *PGRepo) UpsertMaintenanceItems(ctx context.Context, vehicleID int64, items []provider.MaintenanceItem) error {
+	for _, m := range items {
+		if _, err := r.pool.Exec(ctx, `
+			INSERT INTO core.maintenance_items (vehicle_id, code, name, remaining_pct, need_maintenance, warning_tip, reset_mode, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+			ON CONFLICT (vehicle_id, code) DO UPDATE SET
+				name = EXCLUDED.name,
+				remaining_pct = EXCLUDED.remaining_pct,
+				need_maintenance = EXCLUDED.need_maintenance,
+				warning_tip = EXCLUDED.warning_tip,
+				reset_mode = EXCLUDED.reset_mode,
+				updated_at = now()`,
+			vehicleID, m.Code, m.Name, m.RemainingPct, m.NeedMaintenance, m.WarningTip, m.ResetMode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// UpsertADSummary persists a daily snapshot of cumulative assisted-driving stats.
+func (r *PGRepo) UpsertADSummary(ctx context.Context, vehicleID int64, ad provider.ADSummary) error {
+	snapDate := time.Now().UTC().Format("2006-01-02")
+	if len(ad.Date) >= 10 {
+		snapDate = ad.Date[:10]
+	}
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO core.ad_snapshots (
+			vehicle_id, snapshot_date, active_days, total_mileage_km,
+			hnoa_mileage_km, cnoa_mileage_km, noa_mileage_km, lcc_mileage_km, acc_mileage_km, parking_count, updated_at
+		) VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, $9, $10, now())
+		ON CONFLICT (vehicle_id, snapshot_date) DO UPDATE SET
+			active_days = EXCLUDED.active_days,
+			total_mileage_km = EXCLUDED.total_mileage_km,
+			hnoa_mileage_km = EXCLUDED.hnoa_mileage_km,
+			cnoa_mileage_km = EXCLUDED.cnoa_mileage_km,
+			noa_mileage_km = EXCLUDED.noa_mileage_km,
+			lcc_mileage_km = EXCLUDED.lcc_mileage_km,
+			acc_mileage_km = EXCLUDED.acc_mileage_km,
+			parking_count = EXCLUDED.parking_count,
+			updated_at = now()`,
+		vehicleID, snapDate, ad.ActiveDays, ad.TotalMileageKM,
+		ad.HNOAMileageKM, ad.CNOAMileageKM, ad.NOAMileageKM, ad.LCCMileageKM, ad.ACCMileageKM, ad.ParkingCount)
+	return err
+}
+
+// UpsertVehicleEvents inserts new deduplicated events and returns the count inserted.
+func (r *PGRepo) UpsertVehicleEvents(ctx context.Context, vehicleID *int64, source string, events []VehicleEventRecord) (int, error) {
+	inserted := 0
+	for _, ev := range events {
+		tag, err := r.pool.Exec(ctx, `
+			INSERT INTO core.vehicle_events (vehicle_id, source, external_id, category, title, content, occurred_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			ON CONFLICT (source, external_id) DO NOTHING`,
+			vehicleID, source, ev.ExternalID, ev.Category, ev.Title, ev.Content, ev.OccurredAt)
+		if err != nil {
+			return inserted, err
+		}
+		inserted += int(tag.RowsAffected())
+	}
+	return inserted, nil
+}
+
+// UpsertParkingPhotoMeta stores non-secret metadata for cloud-cached parking photos.
+// Secret keys and expiring pre-signed URLs are intentionally NEVER persisted.
+func (r *PGRepo) UpsertParkingPhotoMeta(ctx context.Context, vehicleID int64, photos []provider.ParkingPhoto) (int, error) {
+	inserted := 0
+	for _, p := range photos {
+		tag, err := r.pool.Exec(ctx, `
+			INSERT INTO core.parking_photos (
+				vehicle_id, picture_type, object_name, captured_at,
+				origin_file_size, origin_hash, encrypted_file_size, encrypted_hash
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			ON CONFLICT (vehicle_id, object_name) DO NOTHING`,
+			vehicleID, p.PictureType, p.ObjectName, p.Timestamp,
+			p.OriginFileSize, p.OriginHash, p.EncryptedFileSize, p.EncryptedHash)
+		if err != nil {
+			return inserted, err
+		}
+		inserted += int(tag.RowsAffected())
+	}
+	return inserted, nil
+}
+
+// GetSyncCursor fetches a vehicle sync cursor value, returning "" if unset.
+func (r *PGRepo) GetSyncCursor(ctx context.Context, vehicleID int64, stream string) (string, error) {
+	var val string
+	err := r.pool.QueryRow(ctx, `SELECT cursor_val FROM core.sync_cursors WHERE vehicle_id = $1 AND stream = $2`, vehicleID, stream).Scan(&val)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return val, err
+}
+
+// SetSyncCursor persists a vehicle sync cursor value.
+func (r *PGRepo) SetSyncCursor(ctx context.Context, vehicleID int64, stream, val string) error {
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO core.sync_cursors (vehicle_id, stream, cursor_val, updated_at)
+		VALUES ($1, $2, $3, now())
+		ON CONFLICT (vehicle_id, stream) DO UPDATE SET cursor_val = EXCLUDED.cursor_val, updated_at = now()`,
+		vehicleID, stream, val)
+	return err
+}
+
+// RecordSyncRun inserts an audit row into core.sync_runs.
+func (r *PGRepo) RecordSyncRun(ctx context.Context, run SyncRunRecord) error {
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO core.sync_runs (vehicle_id, stream, status, http_status, latency_ms, items_synced, error_message, started_at, finished_at)
+		VALUES ($1, $2, $3, NULLIF($4, 0), $5, $6, NULLIF($7, ''), $8, $9)`,
+		run.VehicleID, run.Stream, run.Status, run.HTTPStatus, run.LatencyMS, run.ItemsSynced, run.ErrorMessage, run.StartedAt, run.FinishedAt)
+	return err
+}

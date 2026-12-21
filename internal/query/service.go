@@ -1,0 +1,534 @@
+package query
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var ErrNotFound = errors.New("query: record not found")
+
+// VehicleSummary is a credential-free vehicle view from analytics.v_vehicles.
+type VehicleSummary struct {
+	ID                 int64     `json:"id"`
+	DisplayName        string    `json:"display_name"`
+	Model              string    `json:"model"`
+	Plate              string    `json:"plate"`
+	BatteryCapacityKWh *float64  `json:"battery_capacity_kwh,omitempty"`
+	RangeMode          string    `json:"range_mode"`
+	OwnershipSource    string    `json:"ownership_source"`
+	CollectorState     string    `json:"collector_state"`
+	VehicleActivity    string    `json:"vehicle_activity"`
+	Enabled            bool      `json:"enabled"`
+	UpdatedAt          time.Time `json:"updated_at"`
+}
+
+// VehicleStatus is the latest cached vehicle state from analytics.v_latest_states.
+// Querying it NEVER wakes or contacts the upstream vehicle.
+type VehicleStatus struct {
+	VehicleID       int64     `json:"vehicle_id"`
+	DisplayName     string    `json:"display_name"`
+	Model           string    `json:"model"`
+	Plate           string    `json:"plate"`
+	CollectorState  string    `json:"collector_state"`
+	VehicleActivity string    `json:"vehicle_activity"`
+	ObservedAt      time.Time `json:"observed_at"`
+	ReceivedAt      time.Time `json:"received_at"`
+	Source          string    `json:"source"`
+	Quality         string    `json:"quality"`
+	SOCPercent      *float64  `json:"soc_percent,omitempty"`
+	RangeKM         *float64  `json:"range_km,omitempty"`
+	OdometerKM      *float64  `json:"odometer_km,omitempty"`
+	Gear            *string   `json:"gear,omitempty"`
+	Locked          *bool     `json:"locked,omitempty"`
+	ACOn            *bool     `json:"ac_on,omitempty"`
+	InsideTempC     *float64  `json:"inside_temp_c,omitempty"`
+	TargetTempC     *float64  `json:"target_temp_c,omitempty"`
+	TireFLBar       *float64  `json:"tire_fl_bar,omitempty"`
+	TireFRBar       *float64  `json:"tire_fr_bar,omitempty"`
+	TireRLBar       *float64  `json:"tire_rl_bar,omitempty"`
+	TireRRBar       *float64  `json:"tire_rr_bar,omitempty"`
+	ParkingSpot     *string   `json:"parking_spot,omitempty"`
+	WGS84Lat        *float64  `json:"wgs84_lat,omitempty"`
+	WGS84Lon        *float64  `json:"wgs84_lon,omitempty"`
+}
+
+// TripFilter bounds trip queries.
+type TripFilter struct {
+	VehicleID int64
+	From      *time.Time
+	To        *time.Time
+	Limit     int
+}
+
+// TripSummary describes a completed or reconciled drive from analytics.v_drives.
+type TripSummary struct {
+	ID              int64      `json:"id"`
+	VehicleID       int64      `json:"vehicle_id"`
+	DisplayName     string     `json:"display_name"`
+	Source          string     `json:"source"`
+	Quality         string     `json:"quality"`
+	StartedAt       time.Time  `json:"started_at"`
+	EndedAt         *time.Time `json:"ended_at,omitempty"`
+	DurationSec     *int       `json:"duration_sec,omitempty"`
+	DistanceKM      *float64   `json:"distance_km,omitempty"`
+	EnergyUsedKWh   *float64   `json:"energy_used_kwh,omitempty"`
+	AvgConsumption  *float64   `json:"avg_consumption_kwh_per_100km,omitempty"`
+	AssistedDriveKM *float64   `json:"assisted_drive_km,omitempty"`
+	StartGeofence   *string    `json:"start_geofence,omitempty"`
+	EndGeofence     *string    `json:"end_geofence,omitempty"`
+	StartCity       *string    `json:"start_city,omitempty"`
+	EndCity         *string    `json:"end_city,omitempty"`
+}
+
+// ChargeFilter bounds charging session queries.
+type ChargeFilter struct {
+	VehicleID int64
+	Geofence  string
+	From      *time.Time
+	To        *time.Time
+	Limit     int
+}
+
+// ChargeSummary describes a charging session from analytics.v_charges.
+type ChargeSummary struct {
+	ID                   int64      `json:"id"`
+	VehicleID            int64      `json:"vehicle_id"`
+	DisplayName          string     `json:"display_name"`
+	Source               string     `json:"source"`
+	Quality              string     `json:"quality"`
+	StartedAt            time.Time  `json:"started_at"`
+	EndedAt              *time.Time `json:"ended_at,omitempty"`
+	DurationSec          *int       `json:"duration_sec,omitempty"`
+	StartSOC             *float64   `json:"start_soc,omitempty"`
+	EndSOC               *float64   `json:"end_soc,omitempty"`
+	EffectiveEnergyKWh   *float64   `json:"effective_energy_kwh,omitempty"`
+	EnergySourcePriority string     `json:"energy_source_priority"`
+	GeofenceName         *string    `json:"geofence_name,omitempty"`
+	LocationName         *string    `json:"location_name,omitempty"`
+	EffectiveCost        *float64   `json:"effective_cost,omitempty"`
+	PointsUsed           bool       `json:"points_used"`
+	CostCurrency         string     `json:"cost_currency"`
+}
+
+// EfficiencyStat aggregates monthly consumption from analytics.v_efficiency.
+type EfficiencyStat struct {
+	VehicleID          int64     `json:"vehicle_id"`
+	DisplayName        string    `json:"display_name"`
+	Month              time.Time `json:"month"`
+	TripCount          int       `json:"trip_count"`
+	TotalDistanceKM    float64   `json:"total_distance_km"`
+	TotalEnergyUsedKWh float64   `json:"total_energy_used_kwh"`
+	TotalAssistedKM    float64   `json:"total_assisted_km"`
+	AvgKWhPer100KM     *float64  `json:"avg_kwh_per_100km,omitempty"`
+}
+
+// DrainSummary reports parking drain from analytics.v_vampire_drain.
+type DrainSummary struct {
+	ID            int64      `json:"id"`
+	VehicleID     int64      `json:"vehicle_id"`
+	DisplayName   string     `json:"display_name"`
+	StartedAt     time.Time  `json:"started_at"`
+	EndedAt       *time.Time `json:"ended_at,omitempty"`
+	DurationSec   *int       `json:"duration_sec,omitempty"`
+	SOCLostPct    *float64   `json:"soc_lost_pct,omitempty"`
+	RangeLostKM   *float64   `json:"range_lost_km,omitempty"`
+	EnergyLostKWh *float64   `json:"energy_lost_kwh,omitempty"`
+	SleepRatio    *float64   `json:"sleep_ratio,omitempty"`
+	GeofenceName  *string    `json:"geofence_name,omitempty"`
+}
+
+// FootprintEntry aggregates city visits from analytics.v_footprint.
+type FootprintEntry struct {
+	VehicleID     int64     `json:"vehicle_id"`
+	Province      *string   `json:"province,omitempty"`
+	City          string    `json:"city"`
+	Adcode        *string   `json:"adcode,omitempty"`
+	VisitCount    int       `json:"visit_count"`
+	FirstVisited  time.Time `json:"first_visited_at"`
+	LastVisitedAt time.Time `json:"last_visited_at"`
+}
+
+// SystemHealth summarizes recent collector/sync health from analytics.v_system_health.
+type SystemHealth struct {
+	TotalRunsLast24h int        `json:"total_runs_24h"`
+	ErrorRunsLast24h int        `json:"error_runs_24h"`
+	RateLimited24h   int        `json:"rate_limited_24h"`
+	AuthExpired24h   int        `json:"auth_expired_24h"`
+	AvgLatencyMS     float64    `json:"avg_latency_ms"`
+	LastSyncAt       *time.Time `json:"last_sync_at,omitempty"`
+	LastErrorMessage *string    `json:"last_error_message,omitempty"`
+}
+
+// Querier is the unified read-only query layer shared by Web API, CLI, and MCP.
+type Querier interface {
+	ListVehicles(ctx context.Context) ([]VehicleSummary, error)
+	GetLatestStatus(ctx context.Context, vehicleID int64) (VehicleStatus, error)
+	QueryTrips(ctx context.Context, filter TripFilter) ([]TripSummary, error)
+	QueryCharges(ctx context.Context, filter ChargeFilter) ([]ChargeSummary, error)
+	GetEfficiencyStats(ctx context.Context, vehicleID int64, limit int) ([]EfficiencyStat, error)
+	GetParkingDrain(ctx context.Context, vehicleID int64, days int) ([]DrainSummary, error)
+	GetFootprintSummary(ctx context.Context, vehicleID int64) ([]FootprintEntry, error)
+	GetSystemHealth(ctx context.Context) (SystemHealth, error)
+}
+
+// PGQuerier executes strictly read-only SELECT queries against analytics.v_* views.
+type PGQuerier struct {
+	pool *pgxpool.Pool
+}
+
+// NewPGQuerier wraps a pgxpool (should connect as mimate_grafana_ro).
+func NewPGQuerier(pool *pgxpool.Pool) *PGQuerier {
+	return &PGQuerier{pool: pool}
+}
+
+func (q *PGQuerier) ListVehicles(ctx context.Context) ([]VehicleSummary, error) {
+	rows, err := q.pool.Query(ctx, `
+		SELECT id, display_name, model, plate, battery_capacity_kwh, range_mode,
+		       ownership_source, collector_state, vehicle_activity, enabled, updated_at
+		FROM analytics.v_vehicles
+		ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []VehicleSummary
+	for rows.Next() {
+		var v VehicleSummary
+		if err := rows.Scan(&v.ID, &v.DisplayName, &v.Model, &v.Plate, &v.BatteryCapacityKWh,
+			&v.RangeMode, &v.OwnershipSource, &v.CollectorState, &v.VehicleActivity, &v.Enabled, &v.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+func (q *PGQuerier) GetLatestStatus(ctx context.Context, vehicleID int64) (VehicleStatus, error) {
+	var s VehicleStatus
+	var err error
+	if vehicleID > 0 {
+		err = q.pool.QueryRow(ctx, `
+			SELECT vehicle_id, display_name, model, plate, collector_state, vehicle_activity,
+			       observed_at, received_at, source, quality, soc_percent, range_km, odometer_km,
+			       gear, locked, ac_on, inside_temp_c, target_temp_c,
+			       tire_fl_bar, tire_fr_bar, tire_rl_bar, tire_rr_bar,
+			       parking_spot, wgs84_lat, wgs84_lon
+			FROM analytics.v_latest_states
+			WHERE vehicle_id = $1`, vehicleID).Scan(
+			&s.VehicleID, &s.DisplayName, &s.Model, &s.Plate, &s.CollectorState, &s.VehicleActivity,
+			&s.ObservedAt, &s.ReceivedAt, &s.Source, &s.Quality, &s.SOCPercent, &s.RangeKM, &s.OdometerKM,
+			&s.Gear, &s.Locked, &s.ACOn, &s.InsideTempC, &s.TargetTempC,
+			&s.TireFLBar, &s.TireFRBar, &s.TireRLBar, &s.TireRRBar,
+			&s.ParkingSpot, &s.WGS84Lat, &s.WGS84Lon)
+	} else {
+		err = q.pool.QueryRow(ctx, `
+			SELECT vehicle_id, display_name, model, plate, collector_state, vehicle_activity,
+			       observed_at, received_at, source, quality, soc_percent, range_km, odometer_km,
+			       gear, locked, ac_on, inside_temp_c, target_temp_c,
+			       tire_fl_bar, tire_fr_bar, tire_rl_bar, tire_rr_bar,
+			       parking_spot, wgs84_lat, wgs84_lon
+			FROM analytics.v_latest_states
+			ORDER BY vehicle_id LIMIT 1`).Scan(
+			&s.VehicleID, &s.DisplayName, &s.Model, &s.Plate, &s.CollectorState, &s.VehicleActivity,
+			&s.ObservedAt, &s.ReceivedAt, &s.Source, &s.Quality, &s.SOCPercent, &s.RangeKM, &s.OdometerKM,
+			&s.Gear, &s.Locked, &s.ACOn, &s.InsideTempC, &s.TargetTempC,
+			&s.TireFLBar, &s.TireFRBar, &s.TireRLBar, &s.TireRRBar,
+			&s.ParkingSpot, &s.WGS84Lat, &s.WGS84Lon)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return VehicleStatus{}, ErrNotFound
+	}
+	return s, err
+}
+
+func (q *PGQuerier) QueryTrips(ctx context.Context, filter TripFilter) ([]TripSummary, error) {
+	limit := filter.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 20
+	}
+	rows, err := q.pool.Query(ctx, `
+		SELECT id, vehicle_id, display_name, source, quality, started_at, ended_at,
+		       duration_sec, distance_km, energy_used_kwh, avg_consumption, assisted_drive_km,
+		       start_geofence, end_geofence, start_city, end_city
+		FROM analytics.v_drives
+		WHERE ($1::bigint = 0 OR vehicle_id = $1)
+		  AND ($2::timestamptz IS NULL OR started_at >= $2)
+		  AND ($3::timestamptz IS NULL OR started_at <= $3)
+		ORDER BY started_at DESC
+		LIMIT $4`, filter.VehicleID, filter.From, filter.To, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []TripSummary
+	for rows.Next() {
+		var t TripSummary
+		if err := rows.Scan(&t.ID, &t.VehicleID, &t.DisplayName, &t.Source, &t.Quality,
+			&t.StartedAt, &t.EndedAt, &t.DurationSec, &t.DistanceKM, &t.EnergyUsedKWh,
+			&t.AvgConsumption, &t.AssistedDriveKM, &t.StartGeofence, &t.EndGeofence,
+			&t.StartCity, &t.EndCity); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (q *PGQuerier) QueryCharges(ctx context.Context, filter ChargeFilter) ([]ChargeSummary, error) {
+	limit := filter.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 20
+	}
+	rows, err := q.pool.Query(ctx, `
+		SELECT id, vehicle_id, display_name, source, quality, started_at, ended_at,
+		       duration_sec, start_soc, end_soc, effective_energy_kwh, energy_source_priority,
+		       geofence_name, location_name, effective_cost, points_used, cost_currency
+		FROM analytics.v_charges
+		WHERE ($1::bigint = 0 OR vehicle_id = $1)
+		  AND ($2::text = '' OR geofence_name = $2)
+		  AND ($3::timestamptz IS NULL OR started_at >= $3)
+		  AND ($4::timestamptz IS NULL OR started_at <= $4)
+		ORDER BY started_at DESC
+		LIMIT $5`, filter.VehicleID, filter.Geofence, filter.From, filter.To, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []ChargeSummary
+	for rows.Next() {
+		var c ChargeSummary
+		if err := rows.Scan(&c.ID, &c.VehicleID, &c.DisplayName, &c.Source, &c.Quality,
+			&c.StartedAt, &c.EndedAt, &c.DurationSec, &c.StartSOC, &c.EndSOC,
+			&c.EffectiveEnergyKWh, &c.EnergySourcePriority, &c.GeofenceName,
+			&c.LocationName, &c.EffectiveCost, &c.PointsUsed, &c.CostCurrency); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (q *PGQuerier) GetEfficiencyStats(ctx context.Context, vehicleID int64, limit int) ([]EfficiencyStat, error) {
+	if limit <= 0 || limit > 36 {
+		limit = 12
+	}
+	rows, err := q.pool.Query(ctx, `
+		SELECT vehicle_id, display_name, month, trip_count, total_distance_km,
+		       total_energy_used_kwh, total_assisted_km, avg_kwh_per_100km
+		FROM analytics.v_efficiency
+		WHERE ($1::bigint = 0 OR vehicle_id = $1)
+		ORDER BY month DESC
+		LIMIT $2`, vehicleID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []EfficiencyStat
+	for rows.Next() {
+		var e EfficiencyStat
+		if err := rows.Scan(&e.VehicleID, &e.DisplayName, &e.Month, &e.TripCount,
+			&e.TotalDistanceKM, &e.TotalEnergyUsedKWh, &e.TotalAssistedKM, &e.AvgKWhPer100KM); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (q *PGQuerier) GetParkingDrain(ctx context.Context, vehicleID int64, days int) ([]DrainSummary, error) {
+	if days <= 0 || days > 365 {
+		days = 30
+	}
+	since := time.Now().UTC().AddDate(0, 0, -days)
+	rows, err := q.pool.Query(ctx, `
+		SELECT id, vehicle_id, display_name, started_at, ended_at, duration_sec,
+		       soc_lost_pct, range_lost_km, energy_lost_kwh, sleep_ratio, geofence_name
+		FROM analytics.v_vampire_drain
+		WHERE ($1::bigint = 0 OR vehicle_id = $1)
+		  AND started_at >= $2
+		ORDER BY started_at DESC
+		LIMIT 100`, vehicleID, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []DrainSummary
+	for rows.Next() {
+		var d DrainSummary
+		if err := rows.Scan(&d.ID, &d.VehicleID, &d.DisplayName, &d.StartedAt, &d.EndedAt,
+			&d.DurationSec, &d.SOCLostPct, &d.RangeLostKM, &d.EnergyLostKWh,
+			&d.SleepRatio, &d.GeofenceName); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (q *PGQuerier) GetFootprintSummary(ctx context.Context, vehicleID int64) ([]FootprintEntry, error) {
+	rows, err := q.pool.Query(ctx, `
+		SELECT vehicle_id, province, city, adcode, visit_count, first_visited_at, last_visited_at
+		FROM analytics.v_footprint
+		WHERE ($1::bigint = 0 OR vehicle_id = $1)
+		ORDER BY visit_count DESC, last_visited_at DESC
+		LIMIT 200`, vehicleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []FootprintEntry
+	for rows.Next() {
+		var f FootprintEntry
+		if err := rows.Scan(&f.VehicleID, &f.Province, &f.City, &f.Adcode,
+			&f.VisitCount, &f.FirstVisited, &f.LastVisitedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+func (q *PGQuerier) GetSystemHealth(ctx context.Context) (SystemHealth, error) {
+	var h SystemHealth
+	err := q.pool.QueryRow(ctx, `
+		SELECT
+			COUNT(*) FILTER (WHERE started_at >= now() - interval '24 hours'),
+			COUNT(*) FILTER (WHERE started_at >= now() - interval '24 hours' AND status = 'error'),
+			COUNT(*) FILTER (WHERE started_at >= now() - interval '24 hours' AND status = 'rate_limited'),
+			COUNT(*) FILTER (WHERE started_at >= now() - interval '24 hours' AND status = 'auth_expired'),
+			COALESCE(AVG(latency_ms) FILTER (WHERE started_at >= now() - interval '24 hours' AND status = 'ok'), 0),
+			MAX(started_at),
+			(SELECT error_message FROM analytics.v_system_health WHERE error_message IS NOT NULL ORDER BY started_at DESC LIMIT 1)
+		FROM analytics.v_system_health`).Scan(
+		&h.TotalRunsLast24h, &h.ErrorRunsLast24h, &h.RateLimited24h,
+		&h.AuthExpired24h, &h.AvgLatencyMS, &h.LastSyncAt, &h.LastErrorMessage)
+	if err != nil {
+		return SystemHealth{}, fmt.Errorf("query system health: %w", err)
+	}
+	return h, nil
+}
+
+// MemoryQuerier provides deterministic mock data for unit tests and `--mock` CLI/MCP smoke tests.
+type MemoryQuerier struct {
+	Vehicles   []VehicleSummary
+	Statuses   []VehicleStatus
+	Trips      []TripSummary
+	Charges    []ChargeSummary
+	Efficiency []EfficiencyStat
+	Drain      []DrainSummary
+	Footprint  []FootprintEntry
+	Health     SystemHealth
+}
+
+// NewMockQuerier builds a realistic read-only sample dataset (zero real user data).
+func NewMockQuerier() *MemoryQuerier {
+	now := time.Now().UTC().Truncate(time.Minute)
+	f64 := func(v float64) *float64 { return &v }
+	str := func(v string) *string { return &v }
+	bl := func(v bool) *bool { return &v }
+	iv := func(v int) *int { return &v }
+	ended := now.Add(-45 * time.Minute)
+	started := ended.Add(-28 * time.Minute)
+
+	return &MemoryQuerier{
+		Vehicles: []VehicleSummary{
+			{
+				ID: 1, DisplayName: "Demo SU7 Max", Model: "SU7 Max", Plate: "DEMO-001",
+				BatteryCapacityKWh: f64(101.0), RangeMode: "estimated", OwnershipSource: "authorized",
+				CollectorState: "Suspended", VehicleActivity: "Parked", Enabled: true, UpdatedAt: now,
+			},
+		},
+		Statuses: []VehicleStatus{
+			{
+				VehicleID: 1, DisplayName: "Demo SU7 Max", Model: "SU7 Max", Plate: "DEMO-001",
+				CollectorState: "Suspended", VehicleActivity: "Parked",
+				ObservedAt: now.Add(-15 * time.Minute), ReceivedAt: now.Add(-15 * time.Minute),
+				Source: "telemetry", Quality: "cached",
+				SOCPercent: f64(76), RangeKM: f64(488), OdometerKM: f64(8421.3),
+				Gear: str("P"), Locked: bl(true), ACOn: bl(false), InsideTempC: f64(19.5),
+				TireFLBar: f64(2.9), TireFRBar: f64(2.9), TireRLBar: f64(2.9), TireRRBar: f64(2.9),
+				ParkingSpot: str("B2-108"),
+			},
+		},
+		Trips: []TripSummary{
+			{
+				ID: 1, VehicleID: 1, DisplayName: "Demo SU7 Max", Source: "cloud_history", Quality: "reconciled",
+				StartedAt: started, EndedAt: &ended, DurationSec: iv(1680),
+				DistanceKM: f64(18.6), EnergyUsedKWh: f64(2.74), AvgConsumption: f64(14.7),
+				AssistedDriveKM: f64(11.2), StartGeofence: str("Office"), EndGeofence: str("Home"),
+				StartCity: str("Shanghai"), EndCity: str("Shanghai"),
+			},
+		},
+		Charges: []ChargeSummary{
+			{
+				ID: 1, VehicleID: 1, DisplayName: "Demo SU7 Max", Source: "telemetry", Quality: "live",
+				StartedAt: now.Add(-36 * time.Hour), EndedAt: &started, DurationSec: iv(14400),
+				StartSOC: f64(32), EndSOC: f64(80), EffectiveEnergyKWh: f64(28.0),
+				EnergySourcePriority: "power_integral", GeofenceName: str("Home"),
+				EffectiveCost: f64(12.60), CostCurrency: "CNY",
+			},
+		},
+		Efficiency: []EfficiencyStat{
+			{
+				VehicleID: 1, DisplayName: "Demo SU7 Max", Month: time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC),
+				TripCount: 42, TotalDistanceKM: 912.4, TotalEnergyUsedKWh: 135.2, TotalAssistedKM: 410.0, AvgKWhPer100KM: f64(14.8),
+			},
+		},
+		Drain: []DrainSummary{
+			{
+				ID: 1, VehicleID: 1, DisplayName: "Demo SU7 Max",
+				StartedAt: now.Add(-12 * time.Hour), EndedAt: &now, DurationSec: iv(43200),
+				SOCLostPct: f64(0.5), RangeLostKM: f64(3.0), EnergyLostKWh: f64(0.5),
+				SleepRatio: f64(0.96), GeofenceName: str("Home"),
+			},
+		},
+		Footprint: []FootprintEntry{
+			{VehicleID: 1, Province: str("Shanghai"), City: "Shanghai", Adcode: str("310000"), VisitCount: 42, FirstVisited: now.AddDate(0, -3, 0), LastVisitedAt: now},
+		},
+		Health: SystemHealth{
+			TotalRunsLast24h: 48, ErrorRunsLast24h: 0, RateLimited24h: 0, AuthExpired24h: 0,
+			AvgLatencyMS: 185.5, LastSyncAt: &now,
+		},
+	}
+}
+
+func (m *MemoryQuerier) ListVehicles(context.Context) ([]VehicleSummary, error) {
+	return m.Vehicles, nil
+}
+func (m *MemoryQuerier) GetLatestStatus(_ context.Context, vehicleID int64) (VehicleStatus, error) {
+	for _, s := range m.Statuses {
+		if vehicleID == 0 || s.VehicleID == vehicleID {
+			return s, nil
+		}
+	}
+	return VehicleStatus{}, ErrNotFound
+}
+func (m *MemoryQuerier) QueryTrips(context.Context, TripFilter) ([]TripSummary, error) {
+	return m.Trips, nil
+}
+func (m *MemoryQuerier) QueryCharges(context.Context, ChargeFilter) ([]ChargeSummary, error) {
+	return m.Charges, nil
+}
+func (m *MemoryQuerier) GetEfficiencyStats(context.Context, int64, int) ([]EfficiencyStat, error) {
+	return m.Efficiency, nil
+}
+func (m *MemoryQuerier) GetParkingDrain(context.Context, int64, int) ([]DrainSummary, error) {
+	return m.Drain, nil
+}
+func (m *MemoryQuerier) GetFootprintSummary(context.Context, int64) ([]FootprintEntry, error) {
+	return m.Footprint, nil
+}
+func (m *MemoryQuerier) GetSystemHealth(context.Context) (SystemHealth, error) {
+	return m.Health, nil
+}

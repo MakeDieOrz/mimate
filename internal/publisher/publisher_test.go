@@ -1,0 +1,230 @@
+package publisher
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestWebhookHMACAndAllowlist(t *testing.T) {
+	var gotSig string
+	var gotBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotSig = r.Header.Get("X-MiMate-Signature-256")
+		gotBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	// Blocked when allowlist does not include server host.
+	if _, err := NewWebhookPublisher(WebhookConfig{
+		URL:          srv.URL,
+		AllowedHosts: []string{"allowed.example.com"},
+	}); err != ErrWebhookNotAllowed {
+		t.Fatalf("expected ErrWebhookNotAllowed, got %v", err)
+	}
+
+	p, err := NewWebhookPublisher(WebhookConfig{URL: srv.URL, Secret: "whsec_test"})
+	if err != nil {
+		t.Fatalf("NewWebhookPublisher: %v", err)
+	}
+	if err := p.Publish(context.Background(), Event{
+		Type:      "auth_expired",
+		VehicleID: 1,
+		Payload:   map[string]interface{}{"reason": "token expired"},
+	}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	wantSig := "sha256=" + SignPayload("whsec_test", gotBody)
+	if gotSig != wantSig {
+		t.Fatalf("signature mismatch: got %q want %q", gotSig, wantSig)
+	}
+}
+
+func TestMQTTBuildDiscoveryConfigsReadOnly(t *testing.T) {
+	msgs := BuildDiscoveryConfigs(VehicleMeta{ID: 1, Name: "YU7 Max", Model: "Xiaomi YU7 Max"})
+	if len(msgs) < 25 {
+		t.Fatalf("expected expanded Tier 0 read-only entities, got %d", len(msgs))
+	}
+	for _, m := range msgs {
+		if strings.HasPrefix(m.Topic, "homeassistant/lock/") || strings.HasPrefix(m.Topic, "homeassistant/cover/") || strings.HasPrefix(m.Topic, "homeassistant/climate/") || strings.HasPrefix(m.Topic, "homeassistant/switch/") {
+			t.Fatalf("Tier 0 read-only discovery must never include control entity: %s", m.Topic)
+		}
+		for _, badKey := range []string{"command_topic", "mode_command_topic", "temperature_command_topic"} {
+			if _, ok := m.Payload[badKey]; ok {
+				t.Fatalf("Tier 0 discovery must never include %s: %+v", badKey, m.Payload)
+			}
+		}
+	}
+}
+
+func TestMQTTBuildDiscoveryConfigsTier1OptIn(t *testing.T) {
+	msgs := BuildDiscoveryConfigsWithOptions(
+		VehicleMeta{ID: 2, Name: "YU7 Max", Model: "Xiaomi YU7 Max"},
+		DiscoveryOptions{EnableClimateControl: true, EnableSentryControl: true},
+	)
+	var hasClimate, hasDefrost, hasSentry bool
+	for _, m := range msgs {
+		if strings.HasPrefix(m.Topic, "homeassistant/lock/") || strings.HasPrefix(m.Topic, "homeassistant/cover/") {
+			t.Fatalf("physical security entity must never exist: %s", m.Topic)
+		}
+		switch m.Topic {
+		case "homeassistant/climate/mimate_2_climate/config":
+			hasClimate = true
+			if m.Payload["min_temp"] != 16 || m.Payload["max_temp"] != 32 {
+				t.Fatalf("unexpected climate temp bounds: %+v", m.Payload)
+			}
+		case "homeassistant/switch/mimate_2_defrost/config":
+			hasDefrost = true
+		case "homeassistant/switch/mimate_2_sentry_switch/config":
+			hasSentry = true
+		}
+	}
+	if !hasClimate || !hasDefrost || !hasSentry {
+		t.Fatalf("expected climate/defrost/sentry entities, got climate=%v defrost=%v sentry=%v", hasClimate, hasDefrost, hasSentry)
+	}
+}
+
+func TestMQTTClient311LoopbackPublishAndCommandDispatch(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+
+	var mu sync.Mutex
+	var subscribed []string
+	var published []string
+	serverDone := make(chan struct{})
+
+	go func() {
+		defer close(serverDone)
+		conn, aerr := ln.Accept()
+		if aerr != nil {
+			return
+		}
+		defer conn.Close()
+		br := bufio.NewReader(conn)
+
+		// Expect CONNECT
+		hdr, _, rerr := readMQTTPacket(br)
+		if rerr != nil || hdr>>4 != 1 {
+			return
+		}
+		// Reply CONNACK OK
+		_, _ = conn.Write([]byte{0x20, 0x02, 0x00, 0x00})
+
+		pushedCmds := false
+		for {
+			h, body, rerr := readMQTTPacket(br)
+			if rerr != nil {
+				return
+			}
+			switch h >> 4 {
+			case 8: // SUBSCRIBE
+				if len(body) >= 4 {
+					tlen := int(binary.BigEndian.Uint16(body[2:4]))
+					if 4+tlen <= len(body) {
+						mu.Lock()
+						subscribed = append(subscribed, string(body[4:4+tlen]))
+						nSub := len(subscribed)
+						mu.Unlock()
+						// SUBACK
+						_, _ = conn.Write([]byte{0x90, 0x03, body[0], body[1], 0x00})
+						if nSub == 2 && !pushedCmds {
+							pushedCmds = true
+							for _, tc := range [][2]string{
+								{"mimate/vehicles/7/climate/set/temp", "21.5"},
+								{"mimate/vehicles/7/sentry/set", "ON"},
+								{"mimate/vehicles/7/lock/set", "UNLOCK"}, // must be ignored!
+							} {
+								var pb bytes.Buffer
+								writeMQTTString(&pb, tc[0])
+								pb.WriteString(tc[1])
+								_, _ = conn.Write(encodeMQTTPacket(0x30, pb.Bytes()))
+							}
+						}
+					}
+				}
+			case 3: // PUBLISH
+				if len(body) >= 2 {
+					tlen := int(binary.BigEndian.Uint16(body[:2]))
+					if 2+tlen <= len(body) {
+						mu.Lock()
+						published = append(published, string(body[2:2+tlen]))
+						mu.Unlock()
+					}
+				}
+			case 14: // DISCONNECT
+				return
+			}
+		}
+	}()
+
+	var cmdMu sync.Mutex
+	var gotCmds []Command
+	cmdCh := make(chan struct{}, 4)
+
+	bridge := NewMQTTBridge(
+		MQTTConfig{
+			Broker:      "tcp://" + ln.Addr().String(),
+			ClientID:    "mimate-test",
+			Username:    "u",
+			Password:    "p",
+			WillTopic:   "mimate/vehicles/7/availability",
+			WillPayload: "offline",
+		},
+		DiscoveryOptions{EnableClimateControl: true, EnableSentryControl: true},
+		func(_ context.Context, cmd Command) error {
+			cmdMu.Lock()
+			gotCmds = append(gotCmds, cmd)
+			cmdMu.Unlock()
+			cmdCh <- struct{}{}
+			return nil
+		},
+	)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := bridge.Start(ctx); err != nil {
+		t.Fatalf("bridge.Start: %v", err)
+	}
+	if err := bridge.PublishDiscovery(VehicleMeta{ID: 7, Name: "Car7", Model: "YU7"}); err != nil {
+		t.Fatalf("PublishDiscovery: %v", err)
+	}
+
+	// Wait for the 2 valid allowlisted commands.
+	for i := 0; i < 2; i++ {
+		select {
+		case <-cmdCh:
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for MQTT commands")
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
+	_ = bridge.Close()
+	<-serverDone
+
+	cmdMu.Lock()
+	defer cmdMu.Unlock()
+	if len(gotCmds) != 2 {
+		t.Fatalf("expected exactly 2 allowlisted commands (lock/set ignored), got %+v", gotCmds)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(subscribed) != 2 {
+		t.Fatalf("expected 2 subscriptions, got %+v", subscribed)
+	}
+	if len(published) < 25 {
+		t.Fatalf("expected retained discovery publishes, got %d", len(published))
+	}
+}

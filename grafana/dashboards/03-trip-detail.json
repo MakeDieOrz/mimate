@@ -1,0 +1,47 @@
+{
+  "uid": "mimate-03-trip-detail",
+  "title": "03 · Trip Detail",
+  "tags": ["mimate", "drives", "trip"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5m",
+  "templating": {
+    "list": [
+      {
+        "name": "trip_id",
+        "type": "query",
+        "label": "Trip ID",
+        "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+        "query": "SELECT id FROM analytics.v_drives ORDER BY started_at DESC LIMIT 100;",
+        "refresh": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Trip Summary",
+      "gridPos": { "h": 5, "w": 24, "x": 0, "y": 0 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "table", "rawSql": "SELECT id, display_name, started_at, ended_at, duration_sec, distance_km, energy_used_kwh, avg_consumption, avg_speed_kmh, max_speed_kmh, assisted_drive_km, quality FROM analytics.v_drives WHERE id = ${trip_id:raw};" }]
+    },
+    {
+      "id": 2,
+      "type": "geomap",
+      "title": "Trip GPS Trajectory (WGS-84)",
+      "gridPos": { "h": 11, "w": 12, "x": 0, "y": 5 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "table", "rawSql": "SELECT observed_at, wgs84_lat AS latitude, wgs84_lon AS longitude, speed_kmh FROM analytics.v_drive_positions WHERE trip_id = ${trip_id:raw} ORDER BY observed_at;" }]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Speed & SOC Curve",
+      "gridPos": { "h": 11, "w": 12, "x": 12, "y": 5 },
+      "datasource": { "type": "postgres", "uid": "mimate-pg-ro" },
+      "targets": [{ "refId": "A", "format": "time_series", "rawSql": "SELECT observed_at AS time, speed_kmh, soc_percent FROM analytics.v_drive_positions WHERE trip_id = ${trip_id:raw} ORDER BY observed_at;" }]
+    }
+  ]
+}

@@ -1,0 +1,264 @@
+package xiaomi
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/mimate/mimate/internal/geo"
+	"github.com/mimate/mimate/internal/provider"
+)
+
+// ReadOnlyIIDs lists the 26 MIT-verified read-only Xiaomi EV property IIDs.
+// Core intentionally contains NO write/control or camera/sentry IIDs.
+var ReadOnlyIIDs = []string{
+	"7.1.1",   // AC power
+	"7.1.4",   // AC defrost status
+	"7.2.3",   // Target cabin temp
+	"7.2.1",   // Inside cabin temp
+	"7.2.2",   // Outside ambient temp (first-party YU7 capture)
+	"7.7.13",  // AC max cool
+	"7.7.12",  // AC max heat
+	"4.4.1",   // SOC (%)
+	"4.4.3",   // Estimated/dynamic range (km)
+	"4.4.18",  // Standard/CLTC range (km, first-party YU7 capture)
+	"2.1.3",   // Door lock status (1=unlocked, 2=locked)
+	"2.8.3",   // Electric trunk state
+	"9.1.1",   // Tire pressure FL
+	"9.2.1",   // Tire pressure FR
+	"9.3.1",   // Tire pressure RL
+	"9.4.1",   // Tire pressure RR
+	"9.5.1",   // Tire pressure unit (0=kPa, 1=bar, 2=psi)
+	"5.1.1",   // Window FL (%)
+	"5.2.1",   // Window FR (%)
+	"5.3.1",   // Window RL (%)
+	"5.4.1",   // Window RR (%)
+	"10.1.1",  // Sentry mode status (read-only, first-party YU7 capture)
+	"13.1.8",  // Coordinate type (0=WGS-84, 2=GCJ-02)
+	"13.1.9",  // Longitude
+	"13.1.10", // Latitude
+	"13.2.1",  // Odometer (km)
+	"13.3.1",  // Speed (km/h, first-party YU7 capture)
+	"13.6.1",  // Gear (0=P, 1=R, 2=N, 3=D)
+	"13.11.4", // Remote boot status
+	"13.11.5", // Remote boot last timestamp (ms)
+}
+
+var gearLabels = map[int]string{
+	0: "P",
+	1: "R",
+	2: "N",
+	3: "D",
+}
+
+// FetchTelemetry queries the read-only subscriptions endpoint with
+// ignoreSessionDurationLimit=false and normalizes coordinates & tire units.
+func (c *Client) FetchTelemetry(ctx context.Context, sess provider.ServiceSession, vid string) (provider.TelemetrySnapshot, error) {
+	if vid == "" {
+		return provider.TelemetrySnapshot{}, ErrInvalidInput
+	}
+	body := map[string]interface{}{
+		"ignoreSessionDurationLimit": false,
+		"iids":                       ReadOnlyIIDs,
+		"mobileId":                   sess.MobileID,
+		"subId":                      sess.MobileID + "carControl",
+		"topics":                     []string{"naviReportRegular"},
+		"vid":                        vid,
+	}
+	for k, v := range c.deviceHeader {
+		body[k] = v
+	}
+
+	var env struct {
+		Code int `json:"code"`
+		Data struct {
+			Properties []struct {
+				IID       string      `json:"iid"`
+				Value     interface{} `json:"value"`
+				Timestamp int64       `json:"timestamp"`
+			} `json:"properties"`
+		} `json:"data"`
+	}
+	if err := c.postMobile(ctx, EndpointSub, sess, body, &env); err != nil {
+		return provider.TelemetrySnapshot{}, err
+	}
+	if env.Code != 0 && env.Code != 200 {
+		return provider.TelemetrySnapshot{}, fmt.Errorf("%w: subscriptions code %d", ErrInvalidResponse, env.Code)
+	}
+
+	now := time.Now().UTC()
+	snap := provider.TelemetrySnapshot{
+		VID:           vid,
+		ObservedAt:    now,
+		ReceivedAt:    now,
+		Source:        "telemetry",
+		Quality:       "live",
+		RawTimestamps: make(map[string]int64, len(env.Data.Properties)),
+	}
+
+	vals := make(map[string]interface{}, len(env.Data.Properties))
+	var maxTS int64
+	for _, p := range env.Data.Properties {
+		if p.IID == "" || p.Value == nil {
+			continue
+		}
+		vals[p.IID] = p.Value
+		if p.Timestamp > 0 {
+			snap.RawTimestamps[p.IID] = p.Timestamp
+			if p.Timestamp > maxTS {
+				maxTS = p.Timestamp
+			}
+		}
+	}
+	if maxTS > 0 {
+		// Xiaomi timestamps are typically epoch milliseconds.
+		if maxTS > 1e12 {
+			snap.ObservedAt = time.UnixMilli(maxTS).UTC()
+		} else {
+			snap.ObservedAt = time.Unix(maxTS, 0).UTC()
+		}
+	}
+
+	snap.SOCPercent = asFloatPtr(vals["4.4.1"])
+	snap.RangeKM = asFloatPtr(vals["4.4.3"])
+	snap.StandardRangeKM = asFloatPtr(vals["4.4.18"])
+	snap.OdometerKM = asFloatPtr(vals["13.2.1"])
+	snap.SpeedKMH = asFloatPtr(vals["13.3.1"])
+	snap.InsideTempC = asFloatPtr(vals["7.2.1"])
+	snap.OutsideTempC = asFloatPtr(vals["7.2.2"])
+	snap.TargetTempC = asFloatPtr(vals["7.2.3"])
+	snap.WindowFLPct = asFloatPtr(vals["5.1.1"])
+	snap.WindowFRPct = asFloatPtr(vals["5.2.1"])
+	snap.WindowRLPct = asFloatPtr(vals["5.3.1"])
+	snap.WindowRRPct = asFloatPtr(vals["5.4.1"])
+
+	if g, ok := asInt(vals["13.6.1"]); ok {
+		snap.Gear = gearLabels[g]
+	}
+	if lock, ok := asInt(vals["2.1.3"]); ok {
+		locked := lock == 2
+		snap.Locked = &locked
+	}
+	if ac, ok := asInt(vals["7.1.1"]); ok {
+		on := ac == 1
+		snap.ACOn = &on
+	}
+	if trunk, ok := asInt(vals["2.8.3"]); ok {
+		snap.TrunkState = &trunk
+	}
+	if rb, ok := asInt(vals["13.11.4"]); ok {
+		active := rb == 1
+		snap.RemoteBootActive = &active
+	}
+	if sm, ok := asInt(vals["10.1.1"]); ok {
+		on := sm == 1
+		snap.SentryModeOn = &on
+	}
+
+	// Tire pressure unit normalization -> bar.
+	unitCode, _ := asInt(vals["9.5.1"])
+	snap.TireFLBar = normalizeTireBar(vals["9.1.1"], unitCode)
+	snap.TireFRBar = normalizeTireBar(vals["9.2.1"], unitCode)
+	snap.TireRLBar = normalizeTireBar(vals["9.3.1"], unitCode)
+	snap.TireRRBar = normalizeTireBar(vals["9.4.1"], unitCode)
+
+	// Coordinate normalization: preserve raw values + write WGS-84.
+	rawLon := asFloatPtr(vals["13.1.9"])
+	rawLat := asFloatPtr(vals["13.1.10"])
+	if rawLat != nil && rawLon != nil {
+		snap.RawLat = rawLat
+		snap.RawLon = rawLon
+		ct := geo.CoordTypeWGS84
+		if parsedCT, ok := asInt(vals["13.1.8"]); ok {
+			ct = parsedCT
+			snap.RawCoordType = &ct
+		}
+		wLat, wLon := geo.NormalizeCoord(*rawLat, *rawLon, ct)
+		snap.WGS84Lat = &wLat
+		snap.WGS84Lon = &wLon
+	}
+
+	return snap, nil
+}
+
+// FetchParkingSpot queries the parking bay number (read-only).
+// Tries the newer v2 endpoint confirmed on iOS 2.11.4 first, falling back to the legacy widget endpoint.
+func (c *Client) FetchParkingSpot(ctx context.Context, sess provider.ServiceSession, vid string) (provider.ParkingSpot, error) {
+	if vid == "" {
+		return provider.ParkingSpot{}, ErrInvalidInput
+	}
+	body := map[string]interface{}{
+		"vid":              vid,
+		"deviceAppVersion": c.deviceHeader["deviceappversion"],
+		"deviceModel":      c.deviceHeader["devicemodel"],
+		"deviceOsType":     c.deviceHeader["deviceostype"],
+		"deviceOsVersion":  c.deviceHeader["deviceosversion"],
+		"deviceVendor":     c.deviceHeader["devicevendor"],
+	}
+	var env struct {
+		Code int `json:"code"`
+		Data struct {
+			ParkingSpotNumber string `json:"parkingSpotNumber"`
+		} `json:"data"`
+	}
+	if err := c.postMobile(ctx, EndpointParkingSpotV2, sess, body, &env); err == nil && env.Data.ParkingSpotNumber != "" {
+		return provider.ParkingSpot{Number: env.Data.ParkingSpotNumber}, nil
+	}
+	if err := c.postMobile(ctx, EndpointParkingSpot, sess, body, &env); err != nil {
+		return provider.ParkingSpot{}, err
+	}
+	return provider.ParkingSpot{Number: env.Data.ParkingSpotNumber}, nil
+}
+
+func normalizeTireBar(v interface{}, unitCode int) *float64 {
+	f := asFloatPtr(v)
+	if f == nil {
+		return nil
+	}
+	var bar float64
+	switch unitCode {
+	case 0: // kPa -> bar
+		bar = *f / 100.0
+	case 2: // psi -> bar
+		bar = *f * 0.0689476
+	default: // 1 = bar (or unknown treated as bar)
+		bar = *f
+	}
+	return &bar
+}
+
+func asFloatPtr(v interface{}) *float64 {
+	if v == nil {
+		return nil
+	}
+	var f float64
+	switch t := v.(type) {
+	case float64:
+		f = t
+	case json.Number:
+		parsed, err := t.Float64()
+		if err != nil {
+			return nil
+		}
+		f = parsed
+	case string:
+		parsed, err := strconv.ParseFloat(t, 64)
+		if err != nil {
+			return nil
+		}
+		f = parsed
+	default:
+		return nil
+	}
+	return &f
+}
+
+func asInt(v interface{}) (int, bool) {
+	f := asFloatPtr(v)
+	if f == nil {
+		return 0, false
+	}
+	return int(*f), true
+}
