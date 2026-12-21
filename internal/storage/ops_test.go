@@ -34,3 +34,46 @@ func TestBuildExportBundleZeroSecret(t *testing.T) {
 		}
 	}
 }
+
+func TestImportExportBundleIdempotentAndRemapsTariffIDs(t *testing.T) {
+	oldPlanID := int64(42)
+	bundle := ExportBundle{
+		SchemaVersion: "1",
+		TariffPlans: []TariffPlanRecord{
+			{
+				ID: oldPlanID, Name: "Home TOU", Currency: "CNY",
+				Periods: []TariffPeriodRecord{
+					{Label: "valley", DayMask: 127, StartMinute: 1380, EndMinute: 420, PricePerKWh: 0.30},
+					{Label: "peak", DayMask: 127, StartMinute: 420, EndMinute: 1380, PricePerKWh: 0.90},
+				},
+			},
+		},
+		Geofences: []GeofenceRecord{
+			{Name: "Home", Kind: "circle", CenterLat: 39.90, CenterLon: 116.40, RadiusMeters: 150, TariffPlanID: &oldPlanID},
+		},
+	}
+
+	target := NewMemoryImportTarget()
+	rep1, err := ImportExportBundle(context.Background(), target, bundle)
+	if err != nil {
+		t.Fatalf("first import: %v", err)
+	}
+	if rep1.TariffPlansImported != 1 || rep1.TariffPeriodsImported != 2 || rep1.GeofencesImported != 1 {
+		t.Fatalf("unexpected first import report: %+v", rep1)
+	}
+	if target.Geofences[0].TariffPlanID == nil || *target.Geofences[0].TariffPlanID != target.Plans[0].ID {
+		t.Fatalf("expected geofence TariffPlanID remapped to %d, got %v", target.Plans[0].ID, target.Geofences[0].TariffPlanID)
+	}
+
+	// Second import must be a complete no-op.
+	rep2, err := ImportExportBundle(context.Background(), target, bundle)
+	if err != nil {
+		t.Fatalf("second import: %v", err)
+	}
+	if rep2.TariffPlansImported != 0 || rep2.TariffPeriodsImported != 0 || rep2.GeofencesImported != 0 {
+		t.Fatalf("expected idempotent zero second import, got %+v", rep2)
+	}
+	if _, err := ImportExportBundle(context.Background(), target, ExportBundle{SchemaVersion: "99"}); err == nil {
+		t.Fatal("expected error for unsupported schema_version")
+	}
+}

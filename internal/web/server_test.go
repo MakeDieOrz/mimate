@@ -100,6 +100,10 @@ type fakeAdminStore struct {
 	chargeFee   float64
 	points      bool
 	recalcCount int
+	vehName     string
+	vehCap      float64
+	vehEnabled  bool
+	accounts    []storage.AccountHealthRecord
 }
 
 func newFakeAdminStore() *fakeAdminStore {
@@ -162,6 +166,17 @@ func (f *fakeAdminStore) RecalculateEnrichment(_ context.Context) (storage.Enric
 	f.recalcCount++
 	return storage.EnrichmentReport{TripsEnriched: 2, ChargesPriced: 1}, nil
 }
+func (f *fakeAdminStore) ListAccountsSummary(_ context.Context) ([]storage.AccountHealthRecord, error) {
+	return f.accounts, nil
+}
+func (f *fakeAdminStore) UpdateVehicleSettings(_ context.Context, _ int64, displayName string, batteryCapacityKWh *float64, enabled bool) error {
+	f.vehName = displayName
+	if batteryCapacityKWh != nil {
+		f.vehCap = *batteryCapacityKWh
+	}
+	f.vehEnabled = enabled
+	return nil
+}
 
 func extractCSRF(t *testing.T, html string) string {
 	t.Helper()
@@ -183,6 +198,8 @@ func TestAdminGeofenceTariffManualCostCSRF(t *testing.T) {
 		t.Fatalf("NewServer: %v", err)
 	}
 	admin := newFakeAdminStore()
+	now := time.Now().UTC()
+	admin.accounts = []storage.AccountHealthRecord{{ID: 1, Label: "MainAcct", LoginMode: "master", Status: "active", LastRenewedAt: &now}}
 	syncCalled := make(chan struct{}, 1)
 	srv.SetAdminStore(admin, func(_ context.Context) {
 		select {
@@ -243,8 +260,8 @@ func TestAdminGeofenceTariffManualCostCSRF(t *testing.T) {
 	reqIdx.AddCookie(sessCookie)
 	rwIdx := httptest.NewRecorder()
 	h.ServeHTTP(rwIdx, reqIdx)
-	if rwIdx.Code != http.StatusOK || !strings.Contains(rwIdx.Body.String(), "地理围栏") {
-		t.Fatalf("expected admin index HTML, got %d", rwIdx.Code)
+	if rwIdx.Code != http.StatusOK || !strings.Contains(rwIdx.Body.String(), "地理围栏") || !strings.Contains(rwIdx.Body.String(), "MainAcct") {
+		t.Fatalf("expected admin index HTML with accounts & geofences, got %d", rwIdx.Code)
 	}
 	csrf := extractCSRF(t, rwIdx.Body.String())
 
@@ -316,6 +333,17 @@ func TestAdminGeofenceTariffManualCostCSRF(t *testing.T) {
 	}
 	if notifyCalls != 1 {
 		t.Fatalf("expected notifyCalls=1, got %d", notifyCalls)
+	}
+
+	// 7. CSRF-protected vehicle settings update.
+	if rw := postForm("/admin/vehicles/1/settings", url.Values{"csrf_token": {"bad"}, "display_name": {"X"}}); rw.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for bad CSRF on vehicle settings, got %d", rw.Code)
+	}
+	if rw := postForm("/admin/vehicles/1/settings", url.Values{"csrf_token": {csrf}, "display_name": {"YU7 Max"}, "battery_capacity_kwh": {"101.7"}, "enabled": {"on"}}); rw.Code != http.StatusSeeOther {
+		t.Fatalf("update vehicle settings failed: %d %s", rw.Code, rw.Body.String())
+	}
+	if admin.vehName != "YU7 Max" || admin.vehCap != 101.7 || !admin.vehEnabled {
+		t.Fatalf("unexpected vehicle settings state: name=%q cap=%v enabled=%v", admin.vehName, admin.vehCap, admin.vehEnabled)
 	}
 }
 

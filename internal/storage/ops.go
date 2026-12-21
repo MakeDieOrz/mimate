@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mimate/mimate/internal/query"
@@ -142,4 +143,159 @@ func BuildExportBundle(ctx context.Context, q query.Querier, geofences []Geofenc
 		ADProgress:    ad,
 		Events:        events,
 	}, nil
+}
+
+// ImportReport summarizes records added during an idempotent ExportBundle restore.
+type ImportReport struct {
+	TariffPlansImported   int `json:"tariff_plans_imported"`
+	TariffPeriodsImported int `json:"tariff_periods_imported"`
+	GeofencesImported     int `json:"geofences_imported"`
+}
+
+// ImportTarget abstracts configuration persistence for idempotent backup import and dry-runs.
+type ImportTarget interface {
+	ListTariffPlans(ctx context.Context) ([]TariffPlanRecord, error)
+	CreateTariffPlan(ctx context.Context, name, currency, description string) (int64, error)
+	AddTariffPeriod(ctx context.Context, planID int64, label string, dayMask, startMin, endMin int, pricePerKWh float64) (int64, error)
+	ListGeofences(ctx context.Context) ([]GeofenceRecord, error)
+	CreateCircleGeofence(ctx context.Context, name string, lat, lon, radiusM float64, tariffPlanID *int64) (int64, error)
+}
+
+var _ ImportTarget = (*PGRepo)(nil)
+
+// ImportExportBundle idempotently restores tariff plans, pricing periods, and
+// circular geofences from a schema_version="1" ExportBundle, remapping TariffPlanIDs.
+func ImportExportBundle(ctx context.Context, target ImportTarget, bundle ExportBundle) (ImportReport, error) {
+	if bundle.SchemaVersion != "1" {
+		return ImportReport{}, fmt.Errorf("storage: unsupported export schema_version %q", bundle.SchemaVersion)
+	}
+	var rep ImportReport
+
+	existingPlans, err := target.ListTariffPlans(ctx)
+	if err != nil {
+		return rep, err
+	}
+	planIDByName := make(map[string]int64, len(existingPlans))
+	periodSet := make(map[string]bool)
+	periodKey := func(planID int64, label string, dayMask, startMin, endMin int) string {
+		return fmt.Sprintf("%d|%s|%d|%d|%d", planID, strings.TrimSpace(label), dayMask, startMin, endMin)
+	}
+	for _, p := range existingPlans {
+		nameKey := strings.TrimSpace(p.Name)
+		planIDByName[nameKey] = p.ID
+		for _, tp := range p.Periods {
+			periodSet[periodKey(p.ID, tp.Label, tp.DayMask, tp.StartMinute, tp.EndMinute)] = true
+		}
+	}
+
+	oldToNewPlanID := make(map[int64]int64, len(bundle.TariffPlans))
+	for _, p := range bundle.TariffPlans {
+		nameKey := strings.TrimSpace(p.Name)
+		if nameKey == "" {
+			continue
+		}
+		targetPlanID, exists := planIDByName[nameKey]
+		if !exists {
+			newID, cerr := target.CreateTariffPlan(ctx, nameKey, p.Currency, p.Description)
+			if cerr != nil {
+				return rep, cerr
+			}
+			targetPlanID = newID
+			planIDByName[nameKey] = newID
+			rep.TariffPlansImported++
+		}
+		oldToNewPlanID[p.ID] = targetPlanID
+
+		for _, tp := range p.Periods {
+			pk := periodKey(targetPlanID, tp.Label, tp.DayMask, tp.StartMinute, tp.EndMinute)
+			if periodSet[pk] {
+				continue
+			}
+			if _, aerr := target.AddTariffPeriod(ctx, targetPlanID, tp.Label, tp.DayMask, tp.StartMinute, tp.EndMinute, tp.PricePerKWh); aerr != nil {
+				return rep, aerr
+			}
+			periodSet[pk] = true
+			rep.TariffPeriodsImported++
+		}
+	}
+
+	existingFences, err := target.ListGeofences(ctx)
+	if err != nil {
+		return rep, err
+	}
+	fenceNames := make(map[string]bool, len(existingFences))
+	for _, f := range existingFences {
+		fenceNames[strings.TrimSpace(f.Name)] = true
+	}
+
+	for _, g := range bundle.Geofences {
+		nameKey := strings.TrimSpace(g.Name)
+		if nameKey == "" || fenceNames[nameKey] {
+			continue
+		}
+		if g.Kind != "" && g.Kind != "circle" {
+			continue
+		}
+		var mappedPlanID *int64
+		if g.TariffPlanID != nil {
+			if nid, ok := oldToNewPlanID[*g.TariffPlanID]; ok {
+				cp := nid
+				mappedPlanID = &cp
+			}
+		}
+		if _, cerr := target.CreateCircleGeofence(ctx, nameKey, g.CenterLat, g.CenterLon, g.RadiusMeters, mappedPlanID); cerr != nil {
+			return rep, cerr
+		}
+		fenceNames[nameKey] = true
+		rep.GeofencesImported++
+	}
+	return rep, nil
+}
+
+// MemoryImportTarget is an in-memory ImportTarget used for dry-runs and unit tests.
+type MemoryImportTarget struct {
+	Plans     []TariffPlanRecord
+	Geofences []GeofenceRecord
+	nextID    int64
+}
+
+// NewMemoryImportTarget constructs an empty MemoryImportTarget.
+func NewMemoryImportTarget() *MemoryImportTarget {
+	return &MemoryImportTarget{nextID: 1}
+}
+
+func (m *MemoryImportTarget) ListTariffPlans(context.Context) ([]TariffPlanRecord, error) {
+	return append([]TariffPlanRecord(nil), m.Plans...), nil
+}
+func (m *MemoryImportTarget) CreateTariffPlan(_ context.Context, name, currency, description string) (int64, error) {
+	id := m.nextID
+	m.nextID++
+	m.Plans = append(m.Plans, TariffPlanRecord{ID: id, Name: name, Currency: currency, Description: description})
+	return id, nil
+}
+func (m *MemoryImportTarget) AddTariffPeriod(_ context.Context, planID int64, label string, dayMask, startMin, endMin int, pricePerKWh float64) (int64, error) {
+	id := m.nextID
+	m.nextID++
+	for i := range m.Plans {
+		if m.Plans[i].ID == planID {
+			m.Plans[i].Periods = append(m.Plans[i].Periods, TariffPeriodRecord{
+				ID: id, PlanID: planID, Label: label, DayMask: dayMask,
+				StartMinute: startMin, EndMinute: endMin, PricePerKWh: pricePerKWh,
+			})
+			break
+		}
+	}
+	return id, nil
+}
+func (m *MemoryImportTarget) ListGeofences(context.Context) ([]GeofenceRecord, error) {
+	return append([]GeofenceRecord(nil), m.Geofences...), nil
+}
+func (m *MemoryImportTarget) CreateCircleGeofence(_ context.Context, name string, lat, lon, radiusM float64, tariffPlanID *int64) (int64, error) {
+	id := m.nextID
+	m.nextID++
+	m.Geofences = append(m.Geofences, GeofenceRecord{
+		ID: id, Name: name, Kind: "circle", CenterLat: lat, CenterLon: lon,
+		RadiusMeters: radiusM, TariffPlanID: tariffPlanID,
+	})
+	return id, nil
 }

@@ -1,6 +1,11 @@
 package engine
 
-import "time"
+import (
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
 
 // VehicleActivity represents the inferred physical state of the vehicle.
 type VehicleActivity string
@@ -70,8 +75,59 @@ func DefaultConfig() Config {
 		QuietStartHour:        23,
 		QuietEndHour:          7,
 		SafeFallbackPollEvery: 0, // 0 disables automatic wakeup probes while Suspended
-		Location:              time.Local,
+		Location:              time.FixedZone("CST", 8*3600),
 	}
+}
+
+// ParseQuietHours parses "HH:MM-HH:MM" or "HH-HH" into start/end hours [0..23].
+func ParseQuietHours(spec string) (startHour, endHour int, ok bool) {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return 0, 0, false
+	}
+	left, right, found := strings.Cut(spec, "-")
+	if !found {
+		return 0, 0, false
+	}
+	parseHour := func(s string) (int, bool) {
+		s = strings.TrimSpace(s)
+		if hStr, _, hasColon := strings.Cut(s, ":"); hasColon {
+			s = hStr
+		}
+		h, err := strconv.Atoi(s)
+		if err != nil || h < 0 || h > 23 {
+			return 0, false
+		}
+		return h, true
+	}
+	sh, ok1 := parseHour(left)
+	eh, ok2 := parseHour(right)
+	if !ok1 || !ok2 || sh == eh {
+		return 0, 0, false
+	}
+	return sh, eh, true
+}
+
+// ConfigFromEnv builds an FSM Config from DefaultConfig() overridden by optional
+// MIMATE_QUIET_HOURS, MIMATE_SAFE_FALLBACK_MINUTES, MIMATE_IDLE_TO_SLEEP_MINUTES,
+// and MIMATE_SLEEP_PENDING_MINUTES environment variables.
+func ConfigFromEnv() Config {
+	cfg := DefaultConfig()
+	if sh, eh, ok := ParseQuietHours(os.Getenv("MIMATE_QUIET_HOURS")); ok {
+		cfg.QuietHoursEnabled = true
+		cfg.QuietStartHour = sh
+		cfg.QuietEndHour = eh
+	}
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("MIMATE_SAFE_FALLBACK_MINUTES"))); err == nil && v >= 0 {
+		cfg.SafeFallbackPollEvery = time.Duration(v) * time.Minute
+	}
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("MIMATE_IDLE_TO_SLEEP_MINUTES"))); err == nil && v > 0 {
+		cfg.IdleToSleepPending = time.Duration(v) * time.Minute
+	}
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("MIMATE_SLEEP_PENDING_MINUTES"))); err == nil && v > 0 {
+		cfg.SleepPendingWindow = time.Duration(v) * time.Minute
+	}
+	return cfg
 }
 
 // FSM tracks decoupled collector state and vehicle activity for one vehicle.
@@ -188,6 +244,10 @@ func (f *FSM) NextPollDelay(now time.Time) (time.Duration, bool) {
 		} else {
 			return f.cfg.SleepPendingWindow - now.Sub(f.EnteredAt), false
 		}
+	}
+	if f.CollectorState == StateIdle && f.Activity == ActivityParked && f.inQuietHours(now) {
+		f.transition(now, StateSuspended, ActivityParked)
+		return 0, false
 	}
 	if f.CollectorState == StateSuspended {
 		if f.inQuietHours(now) || f.cfg.SafeFallbackPollEvery <= 0 {

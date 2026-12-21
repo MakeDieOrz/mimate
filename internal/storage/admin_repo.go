@@ -5,7 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
+
+// AccountHealthRecord contains strictly non-secret account operational metadata.
+type AccountHealthRecord struct {
+	ID            int64
+	Label         string
+	LoginMode     string
+	Status        string
+	LastErrorCode string
+	LastRenewedAt *time.Time
+	UpdatedAt     time.Time
+}
 
 // GeofenceRecord represents a configured circular geofence optionally bound to a TOU tariff plan.
 type GeofenceRecord struct {
@@ -201,5 +213,46 @@ func (r *PGRepo) UpdateChargeManualCost(ctx context.Context, chargeID int64, man
 		    reconciled_at = now()
 		WHERE id = $1`,
 		chargeID, manualCost, pointsUsed)
+	return err
+}
+
+// ListAccountsSummary returns non-secret operational health rows for all accounts.
+func (r *PGRepo) ListAccountsSummary(ctx context.Context) ([]AccountHealthRecord, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, label, login_mode, status, COALESCE(last_error_code, ''), last_renewed_at, updated_at
+		FROM vault.accounts
+		ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AccountHealthRecord
+	for rows.Next() {
+		var a AccountHealthRecord
+		if err := rows.Scan(&a.ID, &a.Label, &a.LoginMode, &a.Status, &a.LastErrorCode, &a.LastRenewedAt, &a.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// UpdateVehicleSettings updates display name, optional nominal battery capacity (kWh),
+// and polling enablement flag for a vehicle.
+func (r *PGRepo) UpdateVehicleSettings(ctx context.Context, vehicleID int64, displayName string, batteryCapacityKWh *float64, enabled bool) error {
+	if vehicleID <= 0 {
+		return errors.New("storage: invalid vehicle id")
+	}
+	if batteryCapacityKWh != nil && *batteryCapacityKWh <= 0 {
+		return errors.New("storage: battery_capacity_kwh must be positive")
+	}
+	_, err := r.pool.Exec(ctx, `
+		UPDATE core.vehicles
+		SET display_name = CASE WHEN NULLIF($2, '') IS NOT NULL THEN $2 ELSE display_name END,
+		    battery_capacity_kwh = $3,
+		    enabled = $4,
+		    updated_at = now()
+		WHERE id = $1`,
+		vehicleID, strings.TrimSpace(displayName), batteryCapacityKWh, enabled)
 	return err
 }

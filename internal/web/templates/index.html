@@ -72,7 +72,7 @@
       <h2>已绑定车辆</h2>
       <table>
         <thead>
-          <tr><th>ID</th><th>名称</th><th>车型</th><th>车牌</th><th>采集态</th><th>推断车态</th><th>来源</th><th>操作</th></tr>
+          <tr><th>ID</th><th>名称</th><th>车型</th><th>车牌</th><th>采集态</th><th>推断车态</th><th>来源</th><th>操作 / 设置</th></tr>
         </thead>
         <tbody>
           {{range .Vehicles}}
@@ -89,6 +89,15 @@
                 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
                 <button class="btn" type="submit">唤醒轮询</button>
               </form>
+              {{if $.HasAdmin}}
+              <form class="inline-form" method="POST" action="/admin/vehicles/{{.ID}}/settings" style="margin-top:.3rem;">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <input name="display_name" value="{{.DisplayName}}" placeholder="显示名称" size="10">
+                <input name="battery_capacity_kwh" type="number" step="0.1" min="1" value="{{if .BatteryCapacityKWh}}{{printf "%.1f" .BatteryCapacityKWh}}{{end}}" placeholder="kWh" style="width:68px;">
+                <label class="chk"><input type="checkbox" name="enabled" {{if .Enabled}}checked{{end}}>启用</label>
+                <button class="btn" type="submit">保存</button>
+              </form>
+              {{end}}
             </td>
           </tr>
           {{else}}
@@ -110,6 +119,29 @@
     </div>
 
     {{if .HasAdmin}}
+    <div class="card">
+      <h2>账号健康状态（Accounts）</h2>
+      <table>
+        <thead>
+          <tr><th>ID</th><th>标签</th><th>模式</th><th>状态</th><th>最近错误</th><th>最近续签</th></tr>
+        </thead>
+        <tbody>
+          {{range .Accounts}}
+          <tr>
+            <td>{{.ID}}</td>
+            <td>{{.Label}}</td>
+            <td>{{.LoginMode}}</td>
+            <td><span class="badge">{{.Status}}</span></td>
+            <td>{{if .LastErrorCode}}{{.LastErrorCode}}{{else}}<span class="muted">-</span>{{end}}</td>
+            <td>{{if .LastRenewedAt}}{{.LastRenewedAt.Format "2006-01-02 15:04"}}{{else}}<span class="muted">-</span>{{end}}</td>
+          </tr>
+          {{else}}
+          <tr><td colspan="6" class="muted">暂无已导入账号（使用 <code>mimate account import-env</code> 导入）。</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+
     <div class="card">
       <h2>地理围栏（Geofences）</h2>
       <table>

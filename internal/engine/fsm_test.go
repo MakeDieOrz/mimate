@@ -99,3 +99,44 @@ func TestFSMQuietHoursSuppressesFallback(t *testing.T) {
 		t.Fatal("fallback poll should be allowed outside quiet hours")
 	}
 }
+
+func TestParseQuietHoursAndIdleQuietSuspend(t *testing.T) {
+	sh, eh, ok := ParseQuietHours("00:00-06:00")
+	if !ok || sh != 0 || eh != 6 {
+		t.Fatalf("unexpected ParseQuietHours result: %d-%d ok=%v", sh, eh, ok)
+	}
+	sh, eh, ok = ParseQuietHours("23-7")
+	if !ok || sh != 23 || eh != 7 {
+		t.Fatalf("unexpected ParseQuietHours short form: %d-%d ok=%v", sh, eh, ok)
+	}
+	if _, _, ok := ParseQuietHours("05:00-05:00"); ok {
+		t.Fatal("expected equal start/end hours to be rejected")
+	}
+
+	loc := time.FixedZone("CST", 8*3600)
+	t.Setenv("MIMATE_QUIET_HOURS", "00:00-06:00")
+	t.Setenv("MIMATE_IDLE_TO_SLEEP_MINUTES", "4")
+	cfg := ConfigFromEnv()
+	if !cfg.QuietHoursEnabled || cfg.QuietStartHour != 0 || cfg.QuietEndHour != 6 || cfg.IdleToSleepPending != 4*time.Minute {
+		t.Fatalf("unexpected ConfigFromEnv: %+v", cfg)
+	}
+
+	quietTime := time.Date(2026, 12, 21, 2, 30, 0, 0, loc)
+	f := NewFSM(cfg, quietTime)
+	f.Evaluate(quietTime, Observation{Gear: "P"}) // Idle / Parked
+	if _, allow := f.NextPollDelay(quietTime); allow || f.CollectorState != StateSuspended {
+		t.Fatalf("expected parked Idle to immediately suspend in quiet hours, state=%s allow=%v", f.CollectorState, allow)
+	}
+
+	// Driving and Charging must remain allowed during quiet hours.
+	fDrive := NewFSM(cfg, quietTime)
+	fDrive.Evaluate(quietTime, Observation{Gear: "D"})
+	if _, allow := fDrive.NextPollDelay(quietTime); !allow {
+		t.Fatal("Driving must remain allowed during quiet hours")
+	}
+	fChg := NewFSM(cfg, quietTime)
+	fChg.Evaluate(quietTime, Observation{Gear: "P", IsCharging: true})
+	if _, allow := fChg.NextPollDelay(quietTime); !allow {
+		t.Fatal("Charging must remain allowed during quiet hours")
+	}
+}

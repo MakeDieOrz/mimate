@@ -134,6 +134,12 @@ func FormatBarkEvent(evt Event, group, sound, icon string, timeSensitive map[str
 			pct = float64(v)
 		}
 		body = fmt.Sprintf("车辆 #%d %v 剩余 %.1f%%，建议关注保养。", evt.VehicleID, evt.Payload["name"], pct)
+	case "charging_started":
+		title = "MiMate · 开始充电"
+		body = fmt.Sprintf("车辆 #%d 已开始充电（SOC %v%%）。", evt.VehicleID, evt.Payload["soc_percent"])
+	case "charging_completed":
+		title = "MiMate · 充电结束"
+		body = fmt.Sprintf("车辆 #%d 充电已结束（SOC %v%%）。", evt.VehicleID, evt.Payload["soc_percent"])
 	case "test_notification":
 		title = "MiMate · 告警通道测试"
 		body = "告警推送测试成功，当前通道工作正常。"

@@ -58,6 +58,8 @@ func main() {
 		err = cmdVault(ctx, args)
 	case "export":
 		err = cmdExport(ctx, args)
+	case "import":
+		err = cmdImport(ctx, args)
 	case "sync":
 		err = cmdSync(ctx, args)
 	case "probe":
@@ -102,6 +104,7 @@ Commands:
   account      Manage encrypted Xiaomi accounts in PostgreSQL (import-env)
   vault        Manage encrypted credential vault (rotate)
   export       Export zero-secret JSON bundle of analytics & config (--out, --mock)
+  import       Idempotently restore tariff plans & geofences from JSON backup (--in, --dry-run)
   sync         Run cloud history sync, live poll, --backfill, or --recalculate against PostgreSQL
   probe        Read-only protocol & sleep diagnostics (init-env | login | register-device | vehicles | snapshot | charging-iids | charging-diff | sleep-check | trips | charges | home-charger | ad | maintenance | configs | photos | inbox)
   mcp          Start read-only zero-wake MCP server (--stdio, --mock)
@@ -152,7 +155,7 @@ func cmdServe(ctx context.Context, args []string) error {
 		q = query.NewPGQuerier(roPool)
 	}
 
-	sched := engine.NewSleepSafeScheduler(engine.DefaultConfig())
+	sched := engine.NewSleepSafeScheduler(engine.ConfigFromEnv())
 	var adminStore web.AdminStore
 	var onSync func(context.Context)
 	var testNotifier func(context.Context) error
@@ -504,6 +507,51 @@ func cmdExport(ctx context.Context, args []string) error {
 	return nil
 }
 
+func cmdImport(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("import", flag.ContinueOnError)
+	inPath := fs.String("in", "", "path to ExportBundle JSON file (required)")
+	dryRun := fs.Bool("dry-run", false, "validate and simulate import in memory without database")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*inPath) == "" {
+		return fmt.Errorf("usage: mimate import --in backup.json [--dry-run]")
+	}
+	raw, err := os.ReadFile(*inPath)
+	if err != nil {
+		return err
+	}
+	var bundle storage.ExportBundle
+	if err := json.Unmarshal(raw, &bundle); err != nil {
+		return fmt.Errorf("parse export bundle: %w", err)
+	}
+
+	var target storage.ImportTarget
+	if *dryRun {
+		target = storage.NewMemoryImportTarget()
+	} else {
+		dsn := os.Getenv("MIMATE_DATABASE_URL")
+		if dsn == "" {
+			return fmt.Errorf("MIMATE_DATABASE_URL is required (or pass --dry-run)")
+		}
+		pool, err := storage.OpenPool(ctx, dsn)
+		if err != nil {
+			return err
+		}
+		defer pool.Close()
+		if err := storage.RunMigrations(ctx, pool); err != nil {
+			return err
+		}
+		target = storage.NewPGRepo(pool, nil)
+	}
+
+	rep, err := storage.ImportExportBundle(ctx, target, bundle)
+	if err != nil {
+		return err
+	}
+	return printJSON(rep)
+}
+
 func cmdSync(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
 	once := fs.Bool("once", true, "run a single history sync + live poll pass")
@@ -536,7 +584,7 @@ func cmdSync(ctx context.Context, args []string) error {
 		}
 		return printJSON(rep)
 	}
-	sched := engine.NewSleepSafeScheduler(engine.DefaultConfig())
+	sched := engine.NewSleepSafeScheduler(engine.ConfigFromEnv())
 	runner := collector.NewRunner(repo, xiaomi.NewClient(), sched, vault.NewAccountLocker(), collector.DefaultConfig())
 	if *backfill {
 		rep, berr := runner.BackfillHistory(ctx)

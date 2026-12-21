@@ -37,6 +37,8 @@ type memStore struct {
 	samples       []provider.TelemetrySnapshot
 	intervals     []string
 	parkingSentry int
+	chargeSamples int
+	chargeOpen    bool
 	trips         map[string]int64
 	tripTracks    map[int64]int
 	charges       map[string]*memCharge
@@ -174,6 +176,15 @@ func (m *memStore) RecordParkingObservation(_ context.Context, _ int64, parked b
 	defer m.mu.Unlock()
 	if parked && snap.SentryModeOn != nil && *snap.SentryModeOn {
 		m.parkingSentry += dtSec
+	}
+	return nil
+}
+func (m *memStore) RecordChargingObservation(_ context.Context, _ int64, charging bool, _ provider.TelemetrySnapshot) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.chargeOpen = charging
+	if charging {
+		m.chargeSamples++
 	}
 	return nil
 }
@@ -780,5 +791,47 @@ func TestCollectorWebhookEventsDedupAndAuthAlert(t *testing.T) {
 	}
 	if _, leak := authEvents[0].Payload["pass_token"]; leak {
 		t.Fatal("secret leaked into auth_expired event payload")
+	}
+}
+
+func TestCollectorLiveChargingObservationAndEvents(t *testing.T) {
+	store := newMemStore()
+	acctID, _ := store.UpsertAccountWithCredentials(context.Background(),
+		storage.AccountRecord{Label: "test", LoginMode: "shared", DeviceID: "dev1"},
+		provider.AccountCredentials{PassToken: "pt", UserID: "u1", DeviceID: "dev1"},
+		&provider.ServiceSession{ServiceToken: "tok", CUserID: "cu"},
+	)
+	vehID, _ := store.UpsertVehicle(context.Background(), acctID, provider.Vehicle{VID: "VID1", Name: "Car1"})
+
+	now := time.Date(2026, 12, 21, 14, 0, 0, 0, time.UTC)
+	kw := 7.2
+	soc1, soc2 := 50.0, 52.0
+	cloud := &fakeCloud{}
+	var evts []string
+	sched := engine.NewSleepSafeScheduler(engine.DefaultConfig())
+	r := NewRunner(store, cloud, sched, vault.NewAccountLocker(), Config{
+		Now:     func() time.Time { return now },
+		OnEvent: func(e publisher.Event) { evts = append(evts, e.Type) },
+	})
+
+	// 1. Start charging
+	cloud.nextSnap = provider.TelemetrySnapshot{VID: "VID1", Gear: "P", SOCPercent: &soc1, ChargingState: "charging", ChargingPowerKW: &kw, ObservedAt: now}
+	_ = r.PollOnce(context.Background())
+	if st, act := sched.Snapshot(vehID, now); st != engine.StateCharging || act != engine.ActivityCharging {
+		t.Fatalf("expected Charging/Charging, got %s/%s", st, act)
+	}
+	if !store.chargeOpen || store.chargeSamples != 1 {
+		t.Fatalf("expected open charging session with 1 sample, got open=%v samples=%d", store.chargeOpen, store.chargeSamples)
+	}
+
+	// 2. Stop charging 60s later
+	now = now.Add(60 * time.Second)
+	cloud.nextSnap = provider.TelemetrySnapshot{VID: "VID1", Gear: "P", SOCPercent: &soc2, ChargingState: "stopped", ObservedAt: now}
+	_ = r.PollOnce(context.Background())
+	if store.chargeOpen {
+		t.Fatal("expected charging session closed after charging stopped")
+	}
+	if len(evts) != 2 || evts[0] != "charging_started" || evts[1] != "charging_completed" {
+		t.Fatalf("expected [charging_started charging_completed], got %v", evts)
 	}
 }

@@ -111,3 +111,42 @@ func TestMatchAdminDivisionByCoordsAndHint(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminDivisionsDatasetIntegrityAndRemotePrefectures(t *testing.T) {
+	if got := AdminDivisionCount(); got < 320 {
+		t.Fatalf("expected >= 320 offline prefecture-level divisions, got %d", got)
+	}
+	seen := make(map[string]bool, AdminDivisionCount())
+	for _, d := range cnAdminDivisions {
+		if len(d.Adcode) != 6 || seen[d.Adcode] {
+			t.Fatalf("invalid or duplicate adcode %q (%s/%s)", d.Adcode, d.Province, d.City)
+		}
+		seen[d.Adcode] = true
+		if OutOfChina(d.Lat, d.Lon) {
+			t.Fatalf("division %s/%s coords out of China bounds: (%f, %f)", d.Province, d.City, d.Lat, d.Lon)
+		}
+	}
+	remote := []struct {
+		lat, lon float64
+		wantBase string
+	}{
+		{29.65, 91.17, "拉萨"},
+		{39.47, 75.99, "喀什"},
+		{47.84, 88.14, "阿勒泰"},
+		{18.25, 109.51, "三亚"},
+		{22.01, 100.80, "西双版纳"},
+		{30.27, 109.49, "恩施"},
+		{42.26, 118.89, "赤峰"},
+		{49.21, 119.77, "呼伦贝尔"},
+		{42.82, 93.52, "哈密"},
+	}
+	for _, tc := range remote {
+		got, ok := MatchAdminDivision(tc.lat, tc.lon, "")
+		if !ok {
+			t.Fatalf("expected match for %s (%f, %f)", tc.wantBase, tc.lat, tc.lon)
+		}
+		if base := trimDivisionSuffix(got.City); base != tc.wantBase {
+			t.Fatalf("coords (%f, %f): got %s want %s", tc.lat, tc.lon, got.City, tc.wantBase)
+		}
+	}
+}

@@ -29,6 +29,8 @@ var templateFS embed.FS
 // AdminStore provides mutable CRUD operations for geofences, TOU tariff plans,
 // and manual charging fee overrides behind session + CSRF authentication.
 type AdminStore interface {
+	ListAccountsSummary(ctx context.Context) ([]storage.AccountHealthRecord, error)
+	UpdateVehicleSettings(ctx context.Context, vehicleID int64, displayName string, batteryCapacityKWh *float64, enabled bool) error
 	ListGeofences(ctx context.Context) ([]storage.GeofenceRecord, error)
 	CreateCircleGeofence(ctx context.Context, name string, lat, lon, radiusM float64, tariffPlanID *int64) (int64, error)
 	DeleteGeofence(ctx context.Context, id int64) error
@@ -156,6 +158,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /admin/tariffs/{id}/delete", s.handleAdminDeleteTariff)
 	s.mux.HandleFunc("POST /admin/charges/{id}/cost", s.handleAdminUpdateChargeCost)
 	s.mux.HandleFunc("POST /admin/vehicles/{id}/wake", s.handleAdminWakeVehicle)
+	s.mux.HandleFunc("POST /admin/vehicles/{id}/settings", s.handleAdminUpdateVehicle)
 	s.mux.HandleFunc("POST /admin/sync", s.handleAdminSync)
 	s.mux.HandleFunc("POST /admin/recalculate", s.handleAdminRecalculate)
 	s.mux.HandleFunc("POST /admin/notify-test", s.handleAdminNotifyTest)
@@ -273,9 +276,11 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	vehicles, _ := s.querier.ListVehicles(r.Context())
 	health, _ := s.querier.GetSystemHealth(r.Context())
 	charges, _ := s.querier.QueryCharges(r.Context(), query.ChargeFilter{Limit: 20})
+	var accounts []storage.AccountHealthRecord
 	var geofences []storage.GeofenceRecord
 	var tariffs []storage.TariffPlanRecord
 	if s.admin != nil {
+		accounts, _ = s.admin.ListAccountsSummary(r.Context())
 		geofences, _ = s.admin.ListGeofences(r.Context())
 		tariffs, _ = s.admin.ListTariffPlans(r.Context())
 	}
@@ -283,6 +288,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		"CSRFToken":   sess.CSRFToken,
 		"GrafanaURL":  s.cfg.GrafanaURL,
 		"Vehicles":    vehicles,
+		"Accounts":    accounts,
 		"Health":      health,
 		"Charges":     charges,
 		"Geofences":   geofences,
@@ -475,6 +481,38 @@ func (s *Server) handleAdminWakeVehicle(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	redirectMsg(w, r, "车辆当前未处于休眠挂起态")
+}
+
+func (s *Server) handleAdminUpdateVehicle(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.admin == nil {
+		http.Error(w, "admin store not configured", http.StatusServiceUnavailable)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid vehicle id", http.StatusBadRequest)
+		return
+	}
+	displayName := strings.TrimSpace(r.FormValue("display_name"))
+	var capPtr *float64
+	if rawCap := strings.TrimSpace(r.FormValue("battery_capacity_kwh")); rawCap != "" {
+		v, perr := strconv.ParseFloat(rawCap, 64)
+		if perr != nil || v <= 0 {
+			http.Error(w, "invalid battery_capacity_kwh", http.StatusBadRequest)
+			return
+		}
+		capPtr = &v
+	}
+	enabledRaw := strings.ToLower(strings.TrimSpace(r.FormValue("enabled")))
+	enabled := enabledRaw == "on" || enabledRaw == "true" || enabledRaw == "1"
+	if err := s.admin.UpdateVehicleSettings(r.Context(), id, displayName, capPtr, enabled); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	redirectMsg(w, r, "已更新车辆设置")
 }
 
 func (s *Server) handleAdminSync(w http.ResponseWriter, r *http.Request) {

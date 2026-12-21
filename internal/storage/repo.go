@@ -78,6 +78,7 @@ type Store interface {
 	InsertTelemetrySample(ctx context.Context, vehicleID int64, snap provider.TelemetrySnapshot) error
 	TransitionStateInterval(ctx context.Context, vehicleID int64, newState, newActivity string, at time.Time, snap *provider.TelemetrySnapshot, reason string) error
 	RecordParkingObservation(ctx context.Context, vehicleID int64, parked bool, snap provider.TelemetrySnapshot, dtSec int) error
+	RecordChargingObservation(ctx context.Context, vehicleID int64, charging bool, snap provider.TelemetrySnapshot) error
 
 	UpsertVehicleConfigs(ctx context.Context, vehicleID int64, items []provider.VehicleConfigItem) error
 	UpsertTrip(ctx context.Context, vehicleID int64, trip provider.TripRecord, detail *provider.TripDetail) (int64, bool, error)
@@ -561,6 +562,86 @@ func (r *PGRepo) RecordParkingObservation(ctx context.Context, vehicleID int64, 
 			parking_spot = COALESCE(NULLIF($5, ''), parking_spot),
 			sentry_active_sec = sentry_active_sec + $6
 		WHERE id = $1`, openID, dur, snap.SOCPercent, snap.RangeKM, snap.ParkingSpot, sentryAdd)
+	return err
+}
+
+// RecordChargingObservation maintains an open live telemetry charging session
+// and appends high-resolution power/voltage/current samples to core.charging_samples.
+func (r *PGRepo) RecordChargingObservation(ctx context.Context, vehicleID int64, charging bool, snap provider.TelemetrySnapshot) error {
+	var openID int64
+	var startedAt time.Time
+	err := r.pool.QueryRow(ctx, `
+		SELECT id, started_at
+		FROM core.charging_sessions
+		WHERE vehicle_id = $1 AND source = 'telemetry' AND ended_at IS NULL
+		ORDER BY started_at DESC
+		LIMIT 1`, vehicleID).Scan(&openID, &startedAt)
+
+	if !charging {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		dur := int(snap.ObservedAt.Sub(startedAt).Seconds())
+		if dur < 0 {
+			dur = 0
+		}
+		_, err = r.pool.Exec(ctx, `
+			UPDATE core.charging_sessions
+			SET ended_at = $2, duration_sec = $3,
+			    end_soc = COALESCE($4, end_soc),
+			    end_range_km = COALESCE($5, end_range_km)
+			WHERE id = $1`, openID, snap.ObservedAt, dur, snap.SOCPercent, snap.RangeKM)
+		return err
+	}
+
+	if errors.Is(err, pgx.ErrNoRows) {
+		var gid *int64
+		if snap.WGS84Lat != nil && snap.WGS84Lon != nil {
+			if fences, ferr := r.ListGeofences(ctx); ferr == nil {
+				gid = matchGeofenceID(*snap.WGS84Lat, *snap.WGS84Lon, fences)
+			}
+		}
+		err = r.pool.QueryRow(ctx, `
+			INSERT INTO core.charging_sessions (
+				vehicle_id, source, quality, started_at, start_soc, end_soc,
+				start_range_km, end_range_km, max_power_kw, geofence_id,
+				wgs84_lat, wgs84_lon, observed_at, received_at
+			) VALUES ($1, 'telemetry', 'live', $2, $3, $3, $4, $4, $5, $6, $7, $8, $2, $9)
+			RETURNING id`,
+			vehicleID, snap.ObservedAt, snap.SOCPercent, snap.RangeKM, snap.ChargingPowerKW,
+			gid, snap.WGS84Lat, snap.WGS84Lon, snap.ReceivedAt).Scan(&openID)
+		if err != nil {
+			return err
+		}
+		startedAt = snap.ObservedAt
+	} else if err != nil {
+		return err
+	} else {
+		dur := int(snap.ObservedAt.Sub(startedAt).Seconds())
+		if dur < 0 {
+			dur = 0
+		}
+		if _, err = r.pool.Exec(ctx, `
+			UPDATE core.charging_sessions
+			SET duration_sec = $2,
+			    end_soc = COALESCE($3, end_soc),
+			    end_range_km = COALESCE($4, end_range_km),
+			    max_power_kw = GREATEST(COALESCE(max_power_kw, 0), COALESCE($5, 0))
+			WHERE id = $1`, openID, dur, snap.SOCPercent, snap.RangeKM, snap.ChargingPowerKW); err != nil {
+			return err
+		}
+	}
+
+	_, err = r.pool.Exec(ctx, `
+		INSERT INTO core.charging_samples (
+			session_id, vehicle_id, observed_at, soc_percent, range_km,
+			power_kw, voltage_v, current_a, temp_c, source
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'telemetry')`,
+		openID, vehicleID, snap.ObservedAt, snap.SOCPercent, snap.RangeKM,
+		snap.ChargingPowerKW, snap.ChargingVoltageV, snap.ChargingCurrentA, snap.OutsideTempC)
 	return err
 }
 

@@ -64,9 +64,10 @@ type Runner struct {
 	locker    *vault.AccountLocker
 	cfg       Config
 
-	mu       sync.Mutex
-	sessions map[int64]provider.ServiceSession
-	lastPoll map[int64]time.Time
+	mu          sync.Mutex
+	sessions    map[int64]provider.ServiceSession
+	lastPoll    map[int64]time.Time
+	wasCharging map[int64]bool
 }
 
 // NewRunner builds a collector daemon runner.
@@ -89,8 +90,9 @@ func NewRunner(store storage.Store, client CloudClient, scheduler *engine.SleepS
 		scheduler: scheduler,
 		locker:    locker,
 		cfg:       cfg,
-		sessions:  make(map[int64]provider.ServiceSession),
-		lastPoll:  make(map[int64]time.Time),
+		sessions:    make(map[int64]provider.ServiceSession),
+		lastPoll:    make(map[int64]time.Time),
+		wasCharging: make(map[int64]bool),
 	}
 }
 
@@ -299,18 +301,39 @@ func (r *Runner) pollVehicle(ctx context.Context, accountID int64, v storage.Veh
 		snap.ReceivedAt = now
 	}
 
+	isCharging := snap.ChargingState == "charging" || (snap.ChargingPowerKW != nil && *snap.ChargingPowerKW > 0.2)
 	obs := engine.Observation{
-		Gear:   snap.Gear,
-		Locked: snap.Locked,
+		Gear:       snap.Gear,
+		Locked:     snap.Locked,
+		IsCharging: isCharging,
 	}
 	newState := r.scheduler.RecordObservation(v.ID, now, obs)
 	_, activity := r.scheduler.Snapshot(v.ID, now)
+
+	r.mu.Lock()
+	prevCharging := r.wasCharging[v.ID]
+	r.wasCharging[v.ID] = isCharging
+	r.mu.Unlock()
 
 	dtSec := r.computeDeltaSec(v.ID, now)
 	_ = r.store.InsertTelemetrySample(ctx, v.ID, snap)
 	_ = r.store.TransitionStateInterval(ctx, v.ID, string(newState), string(activity), now, &snap, "telemetry")
 	_ = r.store.RecordParkingObservation(ctx, v.ID, activity == engine.ActivityParked, snap, dtSec)
+	_ = r.store.RecordChargingObservation(ctx, v.ID, isCharging, snap)
 	_ = r.store.UpdateVehicleState(ctx, v.ID, string(newState), string(activity))
+	if !prevCharging && isCharging {
+		var soc interface{}
+		if snap.SOCPercent != nil {
+			soc = *snap.SOCPercent
+		}
+		r.emitEvent("charging_started", v.ID, map[string]interface{}{"soc_percent": soc})
+	} else if prevCharging && !isCharging {
+		var soc interface{}
+		if snap.SOCPercent != nil {
+			soc = *snap.SOCPercent
+		}
+		r.emitEvent("charging_completed", v.ID, map[string]interface{}{"soc_percent": soc})
+	}
 	_ = r.store.RecordSyncRun(ctx, storage.SyncRunRecord{
 		VehicleID:   vidPtr,
 		Stream:      "telemetry_live",

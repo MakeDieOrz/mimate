@@ -291,6 +291,9 @@ func BuildTelemetryMessages(vehicleID int64, snap provider.TelemetrySnapshot, co
 	if snap.Gear != "" {
 		addStr(&msgs, "gear", snap.Gear)
 	}
+	if snap.ChargingState != "" {
+		addStr(&msgs, "charging_state", snap.ChargingState)
+	}
 	if snap.ParkingSpot != "" {
 		addStr(&msgs, "parking_spot", snap.ParkingSpot)
 	}
@@ -302,6 +305,7 @@ func BuildTelemetryMessages(vehicleID int64, snap provider.TelemetrySnapshot, co
 	addFloat(&msgs, "standard_range_km", snap.StandardRangeKM, 0)
 	addFloat(&msgs, "odometer_km", snap.OdometerKM, 1)
 	addFloat(&msgs, "speed_kmh", snap.SpeedKMH, 1)
+	addFloat(&msgs, "charging_power_kw", snap.ChargingPowerKW, 2)
 	addFloat(&msgs, "inside_temp", snap.InsideTempC, 1)
 	addFloat(&msgs, "outside_temp", snap.OutsideTempC, 1)
 	addFloat(&msgs, "target_temp", snap.TargetTempC, 1)
