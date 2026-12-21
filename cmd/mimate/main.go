@@ -142,6 +142,10 @@ func cmdServe(ctx context.Context, args []string) error {
 			if err := storage.RunMigrations(ctx, rwPool); err != nil {
 				return err
 			}
+			roDSN := envOr("MIMATE_RO_DATABASE_URL", rwDSN)
+			if rerr := storage.EnsureReadOnlyRoleFromDSN(ctx, rwPool, rwDSN, roDSN); rerr != nil {
+				fmt.Fprintf(os.Stderr, "warning: could not auto-provision RO DB role (%v)\n", rerr)
+			}
 		}
 		roDSN := envOr("MIMATE_RO_DATABASE_URL", rwDSN)
 		if roDSN == "" {
@@ -157,6 +161,7 @@ func cmdServe(ctx context.Context, args []string) error {
 
 	sched := engine.NewSleepSafeScheduler(engine.ConfigFromEnv())
 	var adminStore web.AdminStore
+	var onboarder web.AccountOnboarder
 	var onSync func(context.Context)
 	var testNotifier func(context.Context) error
 	if !*useMock {
@@ -304,6 +309,10 @@ func cmdServe(ctx context.Context, args []string) error {
 					}
 
 					runner = collector.NewRunner(repo, xClient, sched, vault.NewAccountLocker(), collectorCfg)
+					onboarder = collector.NewOnboarder(xClient, repo, func(bctx context.Context) {
+						_, _ = runner.BackfillHistory(bctx)
+						_ = runner.PollOnce(bctx)
+					})
 					onSync = func(sctx context.Context) {
 						_ = runner.SyncHistoryOnce(sctx)
 					}
@@ -330,6 +339,9 @@ func cmdServe(ctx context.Context, args []string) error {
 	}
 	if adminStore != nil {
 		srv.SetAdminStore(adminStore, onSync)
+	}
+	if onboarder != nil {
+		srv.SetAccountOnboarder(onboarder)
 	}
 	if testNotifier != nil {
 		srv.SetTestNotifier(testNotifier)

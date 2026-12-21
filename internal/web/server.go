@@ -42,6 +42,13 @@ type AdminStore interface {
 	RecalculateEnrichment(ctx context.Context) (storage.EnrichmentReport, error)
 }
 
+// AccountOnboarder handles authenticated in-browser Xiaomi account onboarding.
+type AccountOnboarder interface {
+	StartSMSLogin(ctx context.Context, username, password, label, loginMode string) (challengeID string, needSMS bool, vehiclesAdded int, err error)
+	VerifySMSLogin(ctx context.Context, challengeID, smsCode string) (vehiclesAdded int, err error)
+	ImportCredentials(ctx context.Context, label, loginMode, userID, passToken, deviceID, mobileID, cUserID string) (vehiclesAdded int, err error)
+}
+
 var _ AdminStore = (*storage.PGRepo)(nil)
 
 // Config configures the minimal HTMX admin UI and read-only REST API server.
@@ -61,6 +68,7 @@ type Server struct {
 	querier      query.Querier
 	scheduler    *engine.SleepSafeScheduler
 	admin        AdminStore
+	onboarder    AccountOnboarder
 	onSync       func(context.Context)
 	onTestNotify func(context.Context) error
 	templates    *template.Template
@@ -76,15 +84,21 @@ func (s *Server) SetAdminStore(admin AdminStore, onSync func(context.Context)) {
 	s.onSync = onSync
 }
 
+// SetAccountOnboarder enables in-browser CSRF-protected Xiaomi account SMS login & import.
+func (s *Server) SetAccountOnboarder(ob AccountOnboarder) {
+	s.onboarder = ob
+}
+
 // SetTestNotifier registers an optional callback for the CSRF-protected test alert button.
 func (s *Server) SetTestNotifier(fn func(context.Context) error) {
 	s.onTestNotify = fn
 }
 
 type sessionData struct {
-	Username  string
-	CSRFToken string
-	ExpiresAt time.Time
+	Username       string
+	CSRFToken      string
+	PendingLoginID string
+	ExpiresAt      time.Time
 }
 
 const sessionCookieName = "mimate_session"
@@ -162,6 +176,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /admin/sync", s.handleAdminSync)
 	s.mux.HandleFunc("POST /admin/recalculate", s.handleAdminRecalculate)
 	s.mux.HandleFunc("POST /admin/notify-test", s.handleAdminNotifyTest)
+	s.mux.HandleFunc("POST /admin/accounts/login-start", s.handleAdminAccountLoginStart)
+	s.mux.HandleFunc("POST /admin/accounts/login-verify", s.handleAdminAccountLoginVerify)
+	s.mux.HandleFunc("POST /admin/accounts/import", s.handleAdminAccountImport)
 
 	// Read-only Bearer-authenticated API.
 	s.mux.HandleFunc("GET /api/v1/vehicles", s.requireBearer(s.cfg.APIToken, s.handleListVehicles))
@@ -293,9 +310,11 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		"Charges":     charges,
 		"Geofences":   geofences,
 		"TariffPlans": tariffs,
-		"HasAdmin":    s.admin != nil,
-		"HasNotifier": s.onTestNotify != nil,
-		"Flash":       r.URL.Query().Get("msg"),
+		"HasAdmin":       s.admin != nil,
+		"HasOnboarder":   s.onboarder != nil,
+		"PendingLoginID": sess.PendingLoginID,
+		"HasNotifier":    s.onTestNotify != nil,
+		"Flash":          r.URL.Query().Get("msg"),
 	})
 }
 
@@ -558,6 +577,94 @@ func (s *Server) handleAdminNotifyTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectMsg(w, r, "已发送测试告警（请检查 Bark / Webhook）")
+}
+
+func (s *Server) setSessionPendingLogin(r *http.Request, challengeID string) {
+	c, err := r.Cookie(sessionCookieName)
+	if err != nil || c.Value == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sess, ok := s.sessions[c.Value]; ok {
+		sess.PendingLoginID = challengeID
+		s.sessions[c.Value] = sess
+	}
+}
+
+func (s *Server) handleAdminAccountLoginStart(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.onboarder == nil {
+		redirectMsg(w, r, "在线账号登录功能未启用（请确认主密钥与数据库已配置）")
+		return
+	}
+	username := strings.TrimSpace(r.FormValue("username"))
+	password := r.FormValue("password")
+	label := strings.TrimSpace(r.FormValue("label"))
+	loginMode := strings.TrimSpace(r.FormValue("login_mode"))
+	cid, needSMS, count, err := s.onboarder.StartSMSLogin(r.Context(), username, password, label, loginMode)
+	if err != nil {
+		redirectMsg(w, r, "发起登录失败："+err.Error())
+		return
+	}
+	if needSMS {
+		s.setSessionPendingLogin(r, cid)
+		redirectMsg(w, r, "已发送短信验证码，请在下方输入验证码完成绑定")
+		return
+	}
+	s.setSessionPendingLogin(r, "")
+	redirectMsg(w, r, fmt.Sprintf("账号绑定成功，已同步 %d 辆车（后台正在回补历史数据）", count))
+}
+
+func (s *Server) handleAdminAccountLoginVerify(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.requireAdminCSRF(w, r)
+	if !ok {
+		return
+	}
+	if s.onboarder == nil {
+		redirectMsg(w, r, "在线账号登录功能未启用")
+		return
+	}
+	cid := strings.TrimSpace(r.FormValue("challenge_id"))
+	if cid == "" {
+		cid = sess.PendingLoginID
+	}
+	smsCode := strings.TrimSpace(r.FormValue("sms_code"))
+	count, err := s.onboarder.VerifySMSLogin(r.Context(), cid, smsCode)
+	s.setSessionPendingLogin(r, "")
+	if err != nil {
+		redirectMsg(w, r, "验证码校验失败："+err.Error())
+		return
+	}
+	redirectMsg(w, r, fmt.Sprintf("虚拟设备注册并绑定成功，发现 %d 辆车（后台正在回补历史数据）", count))
+}
+
+func (s *Server) handleAdminAccountImport(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.onboarder == nil {
+		redirectMsg(w, r, "在线账号导入功能未启用")
+		return
+	}
+	count, err := s.onboarder.ImportCredentials(
+		r.Context(),
+		r.FormValue("label"),
+		r.FormValue("login_mode"),
+		r.FormValue("user_id"),
+		r.FormValue("pass_token"),
+		r.FormValue("device_id"),
+		r.FormValue("mobile_id"),
+		r.FormValue("c_user_id"),
+	)
+	if err != nil {
+		redirectMsg(w, r, "凭据导入失败："+err.Error())
+		return
+	}
+	s.setSessionPendingLogin(r, "")
+	redirectMsg(w, r, fmt.Sprintf("凭据已加密入库，发现 %d 辆车（后台正在回补历史数据）", count))
 }
 
 func parseHHMMMinute(s string) (int, error) {

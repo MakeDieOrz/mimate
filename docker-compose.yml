@@ -1,7 +1,8 @@
-# MiMate hardened 3-container deployment:
-#   postgres : internal network only (NO host port mapping)
-#   mimate   : read-only rootfs, non-root, cap_drop ALL, secret-file master key
-#   grafana  : read-only mimate_grafana_ro role (analytics.* views ONLY)
+# MiMate v0.9.0 zero-clone, zero-script 3-container deployment:
+#   - postgres : internal network only; RO role mimate_grafana_ro is auto-created by mimate on startup
+#   - mimate   : non-root, read-only rootfs, cap_drop ALL, in-browser SMS account login
+#   - grafana  : pre-baked image with all 10 read-only dashboards & datasource provisioning
+# No git clone, no init-roles.sh, and no host file mounts required.
 
 services:
   postgres:
@@ -12,12 +13,9 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-mimate}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-mimate}
-      GRAFANA_DB_USER: ${GRAFANA_DB_USER:-mimate_grafana_ro}
-      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?Set GRAFANA_DB_PASSWORD in .env}
       TZ: ${TZ:-Asia/Shanghai}
     volumes:
-      - ./pgdata:/var/lib/postgresql/data
-      - ./migrations/init-roles.sh:/docker-entrypoint-initdb.d/01-init-roles.sh:ro
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-mimate} -d $${POSTGRES_DB:-mimate}"]
       interval: 5s
@@ -45,10 +43,11 @@ services:
       TZ: ${TZ:-Asia/Shanghai}
       MIMATE_LISTEN_ADDR: ":4000"
       MIMATE_DATABASE_URL: "postgres://${POSTGRES_USER:-mimate}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mimate}?sslmode=disable"
-      MIMATE_RO_DATABASE_URL: "postgres://${GRAFANA_DB_USER:-mimate_grafana_ro}:${GRAFANA_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-mimate}?sslmode=disable"
-      MIMATE_MASTER_KEY_FILE: /run/secrets/mimate_master_key
+      MIMATE_RO_DATABASE_URL: "postgres://${GRAFANA_DB_USER:-mimate_grafana_ro}:${GRAFANA_DB_PASSWORD:?Set GRAFANA_DB_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-mimate}?sslmode=disable"
+      MIMATE_MASTER_KEY: ${MIMATE_MASTER_KEY:?Set MIMATE_MASTER_KEY (k1:<32-byte-base64>) in .env}
       MIMATE_ADMIN_USER: ${MIMATE_ADMIN_USER:-admin}
       MIMATE_ADMIN_PASSWORD: ${MIMATE_ADMIN_PASSWORD:?Set strong MIMATE_ADMIN_PASSWORD in .env}
+      MIMATE_GRAFANA_URL: ${MIMATE_GRAFANA_URL:-http://127.0.0.1:3000}
       MIMATE_API_TOKEN: ${MIMATE_API_TOKEN:-}
       MIMATE_WAKE_TOKEN: ${MIMATE_WAKE_TOKEN:-}
       MIMATE_ENABLE_HTTP_MCP: ${MIMATE_ENABLE_HTTP_MCP:-false}
@@ -71,8 +70,6 @@ services:
       MIMATE_SAFE_FALLBACK_MINUTES: ${MIMATE_SAFE_FALLBACK_MINUTES:-0}
       MIMATE_IDLE_TO_SLEEP_MINUTES: ${MIMATE_IDLE_TO_SLEEP_MINUTES:-5}
       MIMATE_SLEEP_PENDING_MINUTES: ${MIMATE_SLEEP_PENDING_MINUTES:-12}
-    secrets:
-      - mimate_master_key
     depends_on:
       postgres:
         condition: service_healthy
@@ -80,7 +77,10 @@ services:
       - mimate-internal
 
   grafana:
-    image: grafana/grafana:11.4.0
+    image: ${MIMATE_GRAFANA_IMAGE:-ghcr.io/makedieorz/mimate-grafana:latest}
+    build:
+      context: .
+      dockerfile: Dockerfile.grafana
     container_name: mimate-grafana
     restart: unless-stopped
     ports:
@@ -96,18 +96,16 @@ services:
       GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-mimate}
     volumes:
-      - ./grafana-data:/var/lib/grafana
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
     depends_on:
       postgres:
         condition: service_healthy
     networks:
       - mimate-internal
 
-secrets:
-  mimate_master_key:
-    file: ./secrets/master_key
+volumes:
+  pgdata:
+  grafana-data:
 
 networks:
   mimate-internal:

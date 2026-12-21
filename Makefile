@@ -1,7 +1,7 @@
 .PHONY: build test vet docker-build clean
 
 BINARY := bin/mimate
-VERSION ?= v0.8.0
+VERSION ?= v0.9.0
 LDFLAGS := -s -w -X main.Version=$(VERSION)
 
 build:

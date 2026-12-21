@@ -77,3 +77,25 @@ jobs:
           build-args: VERSION=${{ github.ref_name }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Extract Grafana Docker metadata
+        id: grafana-meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/makedieorz/mimate-grafana
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=sha,prefix=sha-
+
+      - name: Build and push pre-provisioned Grafana image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.grafana
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.grafana-meta.outputs.tags }}
+          labels: ${{ steps.grafana-meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

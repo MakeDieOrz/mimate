@@ -1,4 +1,4 @@
-# MiMate 架构设计文档（v0.8 Clean-Room）
+# MiMate 架构设计文档（v0.9 Clean-Room）
 
 > **三大核心原则**：**默认只读（Read-Only First）** · **休眠优先（Sleep-Safe First）** · **数据自主（Data Sovereignty）**
 
@@ -201,6 +201,7 @@ MiMate 采用与 TeslaMate 同源的极简架构，不引入 Redis、InfluxDB、
 - **v0.5（已完成）**：离线中国省市区行政区划匹配（覆盖全部 34 个省级行政区）、行程/停车/充电自动围栏归类与跨零点峰谷电价重算（`sync --recalculate` 与管理台一键重算）、HMAC-SHA256 Webhook 告警事件接线（`auth_expired` / `ota_update` / `maintenance_due` / `sentry_event` 去重），以及扩展至 12 个只读零唤醒 MCP Tools 与对应 REST API / CLI 命令。
 - **v0.6（已完成）**：零依赖原生 Bark iOS 推送（默认对 `auth_expired` / `sentry_event` 启用 `timeSensitive`）与 `MultiPublisher` 多通道并行分发、HA MQTT `account_auth_ok` 鉴权状态二值传感器、主密钥轮换（`mimate vault rotate`）、零凭据 JSON 导出（`mimate export`）、离线 `probe charging-diff` 对比工具以及管理台一键测试告警按钮。
 - **v0.7（已完成）**：夜间免打扰环境变量配置（`MIMATE_QUIET_HOURS` 等，静置停车态立即挂起且不影响行车/充电）、实时充电采样落库与启停通知通道（`core.charging_samples`）、管理台账号健康视图与单车容量/启停配置、幂等配置恢复（`mimate import --in --dry-run`），以及扩充至全国完整 341 项地级行政区的离线足迹数据库。
-- **v0.8（当前已完成）**：接入实车验证的 13 项只读实时充电遥测属性（功率、电压、电流、本次充入电量、剩余时间、补能速率、目标上限、电流上限与插枪状态）及对应 HA MQTT 传感器；新增默认关闭的 Tier 1 Opt-In 充电控制守卫（`MIMATE_ENABLE_CHARGING_CONTROL=false`，仅允许交流充电启停与 `6–32 A` 限流；充电枪/口解锁永久禁止）。
-- **v0.9+**：独立可选 Tier 2 哨兵实时摄像头模块（需完成端到端加密合规验证与自动超时断开保护）。
-- **v1.0**：冻结 `analytics` 视图 v1 契约、保姆级部署与 HA/Bark 样例文档及 GitHub Actions 多架构构建发布。
+- **v0.8（已完成）**：接入实车验证的 13 项只读实时充电遥测属性（功率、电压、电流、本次充入电量、剩余时间、补能速率、目标上限、电流上限与插枪状态）及对应 HA MQTT 传感器；新增默认关闭的 Tier 1 Opt-In 充电控制守卫（`MIMATE_ENABLE_CHARGING_CONTROL=false`，仅允许交流充电启停与 `6–32 A` 限流；充电枪/口解锁永久禁止）。
+- **v0.9（当前已完成）**：零 `git clone` / 零 `.sh` / 零 SSH 单 Compose 部署方案——启动时自动幂等创建并授权 `mimate_grafana_ro` 只读数据库角色、预烘培双架构 Grafana 镜像（`ghcr.io/makedieorz/mimate-grafana`）、以及管理台 CSRF 保护的网页免抓包短信登录与凭据直导。
+- **v0.9.x+**：独立可选 Tier 2 哨兵实时摄像头模块（需完成端到端加密合规验证与自动超时断开保护）。
+- **v1.0**：冻结 `analytics` 视图 v1 契约与正式版发布。

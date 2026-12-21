@@ -28,40 +28,18 @@
 
 ## 快速开始 / Quick Start (Docker Compose)
 
-> **当前版本**：`v0.8.0`（支持 `linux/amd64` 与 `linux/arm64` 多架构预构建镜像 `ghcr.io/makedieorz/mimate:latest`。）
+> **当前版本**：`v0.9.0`（支持 **零 `git clone` / 零 `.sh` / 零 SSH** 一份 `docker-compose.yml` 直接部署：内置自动建只读数据库角色、预烘培 10 张看板的 Grafana 镜像，以及管理台网页免抓包短信登录；双架构 `linux/amd64` + `linux/arm64` 镜像：`ghcr.io/makedieorz/mimate` 与 `ghcr.io/makedieorz/mimate-grafana`。）
 
-1. 准备环境变量与主密钥文件：
-
-```bash
-cp .env.example .env
-mkdir -p secrets
-# 生成 32 字节随机 AES-256 主密钥（key_id 为 k1）
-printf 'k1:%s\n' "$(openssl rand -base64 32)" > secrets/master_key
-chmod 600 .env secrets/master_key
-# 编辑 .env 设置强密码、管理员密码及可选 MQTT_* / MIMATE_BARK_* / MIMATE_QUIET_HOURS / Tier 1 开关
-```
-
-2. 拉取预构建镜像（或本地 `--build`）并启动三容器（`postgres` 不映射宿主机端口，`mimate` 与 `grafana` 默认仅绑定 `127.0.0.1`）：
-
-```bash
-docker compose pull && docker compose up -d
-# 如需从源码构建：docker compose up -d --build
-```
-
-- **MiMate 管理台**：`http://127.0.0.1:4000`
-- **Grafana 看板**：`http://127.0.0.1:3000`
-
-3. 导入加密账号凭据并执行历史回补与重算：
-
-```bash
-# 本地交互式短信登录生成 .env.probe（0600 权限，已 gitignore）
-./bin/mimate probe login --sms
-# 加密导入 PostgreSQL 并拉取车辆列表
-docker compose exec -T mimate /mimate account import-env --env-file /path/to/.env.probe
-# 多月历史回补 & 离线围栏/省市/峰谷电费重算
-docker compose exec -T mimate /mimate sync --backfill
-docker compose exec -T mimate /mimate sync --recalculate
-```
+1. 在 NAS Docker UI（如绿联 UGOS Pro / 群晖 Container Manager / Portainer）直接粘贴仓库的 [docker-compose.yml](docker-compose.yml)（或使用 `.env` + `docker compose pull && docker compose up -d`）：
+   - 自动创建 `pgdata` 与 `grafana-data` 命名卷，无需挂载 `init-roles.sh` 或 `grafana/` 目录；
+   - `mimate` 启动时自动执行数据库迁移并幂等创建只读角色 `mimate_grafana_ro`（仅允许 `SELECT analytics.v_*`）。
+2. 生成 32 字节主密钥填入 `MIMATE_MASTER_KEY`：
+   ```bash
+   printf 'k1:%s\n' "$(openssl rand -base64 32)"
+   ```
+3. 启动后直接打开浏览器：
+   - **MiMate 管理台**：`http://<NAS_IP>:4000` → 在「账号健康状态」卡片里**直接用短信验证码免抓包登录小米账号**（自动注册虚拟设备、加密入库并后台回补历史数据）；
+   - **Grafana 看板**：`http://<NAS_IP>:3000` → 开箱即看全部 10 张预置看板。
 
 ---
 

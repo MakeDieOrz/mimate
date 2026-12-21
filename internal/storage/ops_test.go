@@ -77,3 +77,20 @@ func TestImportExportBundleIdempotentAndRemapsTariffIDs(t *testing.T) {
 		t.Fatal("expected error for unsupported schema_version")
 	}
 }
+
+func TestParseDSNIdentity(t *testing.T) {
+	u, p, db, err := ParseDSNIdentity("postgres://mimate_grafana_ro:Sup3rS3cret!@postgres:5432/mimate_prod?sslmode=disable")
+	if err != nil {
+		t.Fatalf("ParseDSNIdentity: %v", err)
+	}
+	if u != "mimate_grafana_ro" || p != "Sup3rS3cret!" || db != "mimate_prod" {
+		t.Fatalf("unexpected identity: user=%q db=%q", u, db)
+	}
+	_, _, _, err = ParseDSNIdentity("://bad-dsn-with-SECRET123")
+	if err == nil {
+		t.Fatal("expected error for invalid DSN")
+	}
+	if strings.Contains(err.Error(), "SECRET123") {
+		t.Fatalf("error leaked secret: %q", err.Error())
+	}
+}

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
@@ -74,4 +75,84 @@ func RunMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 		}
 	}
 	return nil
+}
+
+// ParseDSNIdentity extracts user, password, and database name from a PostgreSQL DSN.
+// Error messages never include the raw DSN or password.
+func ParseDSNIdentity(connString string) (user, password, database string, err error) {
+	cfg, perr := pgxpool.ParseConfig(connString)
+	if perr != nil {
+		return "", "", "", errors.New("storage: invalid PostgreSQL DSN")
+	}
+	return cfg.ConnConfig.User, cfg.ConnConfig.Password, cfg.ConnConfig.Database, nil
+}
+
+// EnsureReadOnlyRoleFromDSN idempotently creates or updates the dedicated
+// read-only database role referenced by roDSN with SELECT-only access to
+// analytics.* views and zero privileges on vault.* or core.*.
+// This removes any need to mount migrations/init-roles.sh on NAS deployments.
+func EnsureReadOnlyRoleFromDSN(ctx context.Context, rwPool *pgxpool.Pool, rwDSN, roDSN string) error {
+	if roDSN == "" {
+		return nil
+	}
+	rwUser, _, rwDB, err := ParseDSNIdentity(rwDSN)
+	if err != nil {
+		return err
+	}
+	roUser, roPass, roDB, err := ParseDSNIdentity(roDSN)
+	if err != nil {
+		return err
+	}
+	if roUser == "" || roPass == "" || roUser == rwUser {
+		return nil
+	}
+	if roDB == "" {
+		roDB = rwDB
+	}
+	if roDB == "" {
+		return errors.New("storage: database name missing in DSN")
+	}
+
+	tx, err := rwPool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `
+		SELECT set_config('mimate.ro_user', $1, true),
+		       set_config('mimate.ro_pass', $2, true),
+		       set_config('mimate.ro_db', $3, true)`,
+		roUser, roPass, roDB); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(ctx, `
+DO $$
+DECLARE
+  v_user TEXT := current_setting('mimate.ro_user');
+  v_pass TEXT := current_setting('mimate.ro_pass');
+  v_db   TEXT := current_setting('mimate.ro_db');
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_user) THEN
+    EXECUTE format('CREATE ROLE %I LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT', v_user, v_pass);
+  ELSE
+    EXECUTE format('ALTER ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT', v_user, v_pass);
+  END IF;
+
+  EXECUTE 'REVOKE ALL ON SCHEMA vault FROM PUBLIC';
+  EXECUTE 'REVOKE ALL ON SCHEMA core FROM PUBLIC';
+  EXECUTE 'REVOKE ALL ON SCHEMA analytics FROM PUBLIC';
+
+  EXECUTE format('REVOKE ALL ON SCHEMA vault FROM %I', v_user);
+  EXECUTE format('REVOKE ALL ON SCHEMA core FROM %I', v_user);
+
+  EXECUTE format('GRANT CONNECT ON DATABASE %I TO %I', v_db, v_user);
+  EXECUTE format('GRANT USAGE ON SCHEMA analytics TO %I', v_user);
+  EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA analytics TO %I', v_user);
+  EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA analytics GRANT SELECT ON TABLES TO %I', v_user);
+END $$;`); err != nil {
+		return fmt.Errorf("storage: ensure read-only role failed: %w", err)
+	}
+	return tx.Commit(ctx)
 }

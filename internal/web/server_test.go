@@ -375,3 +375,112 @@ func TestV05ReadOnlyAPIEndpoints(t *testing.T) {
 		}
 	}
 }
+
+type fakeOnboarder struct {
+	startedUser string
+	verifiedCID string
+	verifiedSMS string
+	importedUID string
+}
+
+func (f *fakeOnboarder) StartSMSLogin(_ context.Context, username, _, _, _ string) (string, bool, int, error) {
+	f.startedUser = username
+	return "cid_abc123", true, 0, nil
+}
+func (f *fakeOnboarder) VerifySMSLogin(_ context.Context, challengeID, smsCode string) (int, error) {
+	f.verifiedCID = challengeID
+	f.verifiedSMS = smsCode
+	return 1, nil
+}
+func (f *fakeOnboarder) ImportCredentials(_ context.Context, _, _, userID, _, _, _, _ string) (int, error) {
+	f.importedUID = userID
+	return 2, nil
+}
+
+func TestAdminAccountOnboardingSMSAndImportCSRF(t *testing.T) {
+	srv, err := NewServer(Config{
+		AdminUser:     "admin",
+		AdminPassword: "strong-password-123",
+	}, query.NewMockQuerier(), nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	ob := &fakeOnboarder{}
+	srv.SetAdminStore(newFakeAdminStore(), nil)
+	srv.SetAccountOnboarder(ob)
+	h := srv.Handler()
+
+	// Login to obtain session cookie & CSRF.
+	rwLG := httptest.NewRecorder()
+	h.ServeHTTP(rwLG, httptest.NewRequest(http.MethodGet, "/login", nil))
+	loginCSRF := extractCSRF(t, rwLG.Body.String())
+	var preCookie *http.Cookie
+	for _, c := range rwLG.Result().Cookies() {
+		if c.Name == "mimate_csrf" {
+			preCookie = c
+		}
+	}
+	reqLogin := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{
+		"csrf_token": {loginCSRF}, "username": {"admin"}, "password": {"strong-password-123"},
+	}.Encode()))
+	reqLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqLogin.AddCookie(preCookie)
+	rwLP := httptest.NewRecorder()
+	h.ServeHTTP(rwLP, reqLogin)
+	var sessCookie *http.Cookie
+	for _, c := range rwLP.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			sessCookie = c
+		}
+	}
+
+	getIndex := func() string {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.AddCookie(sessCookie)
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, req)
+		return rw.Body.String()
+	}
+	postForm := func(path string, vals url.Values) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(vals.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(sessCookie)
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, req)
+		return rw
+	}
+
+	csrf := extractCSRF(t, getIndex())
+
+	// Reject bad CSRF.
+	if rw := postForm("/admin/accounts/login-start", url.Values{"csrf_token": {"bad"}, "username": {"u"}, "password": {"p"}}); rw.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for bad CSRF on login-start, got %d", rw.Code)
+	}
+
+	// Step 1: start SMS login -> session gains PendingLoginID and UI shows SMS verify form.
+	if rw := postForm("/admin/accounts/login-start", url.Values{"csrf_token": {csrf}, "username": {"13800138000"}, "password": {"pw"}, "label": {"Car"}, "login_mode": {"master"}}); rw.Code != http.StatusSeeOther {
+		t.Fatalf("login-start failed: %d", rw.Code)
+	}
+	if ob.startedUser != "13800138000" {
+		t.Fatalf("expected startedUser recorded, got %q", ob.startedUser)
+	}
+	if !strings.Contains(getIndex(), "cid_abc123") {
+		t.Fatal("expected pending challenge id rendered in index HTML")
+	}
+
+	// Step 2: verify SMS code.
+	if rw := postForm("/admin/accounts/login-verify", url.Values{"csrf_token": {csrf}, "challenge_id": {"cid_abc123"}, "sms_code": {"654321"}}); rw.Code != http.StatusSeeOther {
+		t.Fatalf("login-verify failed: %d", rw.Code)
+	}
+	if ob.verifiedCID != "cid_abc123" || ob.verifiedSMS != "654321" {
+		t.Fatalf("unexpected verify call: cid=%q code=%q", ob.verifiedCID, ob.verifiedSMS)
+	}
+
+	// Step 3: direct credential import.
+	if rw := postForm("/admin/accounts/import", url.Values{"csrf_token": {csrf}, "user_id": {"u999"}, "pass_token": {"pt_xyz"}}); rw.Code != http.StatusSeeOther {
+		t.Fatalf("accounts/import failed: %d", rw.Code)
+	}
+	if ob.importedUID != "u999" {
+		t.Fatalf("expected importedUID=u999, got %q", ob.importedUID)
+	}
+}

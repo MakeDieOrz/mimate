@@ -1,0 +1,9 @@
+FROM grafana/grafana:11.4.0
+
+LABEL org.opencontainers.image.title="MiMate Grafana" \
+      org.opencontainers.image.description="Pre-provisioned Grafana with 10 read-only MiMate EV dashboards" \
+      org.opencontainers.image.source="https://github.com/MakeDieOrz/mimate" \
+      org.opencontainers.image.licenses="MIT"
+
+COPY --chown=472:472 grafana/provisioning /etc/grafana/provisioning
+COPY --chown=472:472 grafana/dashboards /var/lib/grafana/dashboards

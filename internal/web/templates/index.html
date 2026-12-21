@@ -136,10 +136,54 @@
             <td>{{if .LastRenewedAt}}{{.LastRenewedAt.Format "2006-01-02 15:04"}}{{else}}<span class="muted">-</span>{{end}}</td>
           </tr>
           {{else}}
-          <tr><td colspan="6" class="muted">暂无已导入账号（使用 <code>mimate account import-env</code> 导入）。</td></tr>
+          <tr><td colspan="6" class="muted">暂无已导入账号，可在下方直接免抓包短信登录添加。</td></tr>
           {{end}}
         </tbody>
       </table>
+      {{if .HasOnboarder}}
+        {{if .PendingLoginID}}
+        <div class="subcard" style="margin-top:.85rem;border-color:#3b82f6;">
+          <h3>第二步：输入短信验证码完成绑定</h3>
+          <form class="form-row" method="POST" action="/admin/accounts/login-verify">
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <input type="hidden" name="challenge_id" value="{{.PendingLoginID}}">
+            <input name="sms_code" placeholder="6 位短信验证码" autocomplete="one-time-code" required>
+            <button class="btn btn-primary" type="submit">验证并绑定</button>
+          </form>
+        </div>
+        {{end}}
+        <div class="subcard" style="margin-top:.85rem;">
+          <h3>添加小米账号（免抓包短信登录 · 自动注册虚拟设备，不顶掉手机端）</h3>
+          <form class="form-row" method="POST" action="/admin/accounts/login-start">
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <input name="label" placeholder="备注名称（如：我的YU7）" size="14">
+            <select name="login_mode">
+              <option value="shared">共享小号（推荐）</option>
+              <option value="master">主账号大号</option>
+            </select>
+            <input name="username" placeholder="手机号 / 邮箱" autocomplete="off" required>
+            <input name="password" type="password" placeholder="小米账号密码" autocomplete="new-password" required>
+            <button class="btn btn-primary" type="submit">发送验证码</button>
+          </form>
+        </div>
+        <details style="margin-top:.6rem;">
+          <summary class="muted" style="cursor:pointer;">高级：直接粘贴已有 passToken / userId 凭据导入</summary>
+          <form class="form-row" method="POST" action="/admin/accounts/import">
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <input name="label" placeholder="备注名称" size="10">
+            <select name="login_mode">
+              <option value="shared">shared</option>
+              <option value="master">master</option>
+            </select>
+            <input name="user_id" placeholder="userId" size="14" required>
+            <input name="pass_token" type="password" placeholder="passToken" size="22" required>
+            <input name="device_id" placeholder="deviceId（可留空）" size="14">
+            <input name="mobile_id" placeholder="mobileId（可留空）" size="16">
+            <input name="c_user_id" placeholder="cUserId（可留空）" size="14">
+            <button class="btn" type="submit">加密导入</button>
+          </form>
+        </details>
+      {{end}}
     </div>
 
     <div class="card">
