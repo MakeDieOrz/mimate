@@ -337,20 +337,25 @@ func (m *memStore) RecordSyncRun(_ context.Context, run storage.SyncRunRecord) e
 
 type fakeCloud struct {
 	provider.HistoryProvider
-	renewCount atomic.Int32
-	pollCount  atomic.Int32
-	renewErr   error
-	nextSnap   provider.TelemetrySnapshot
-	vehicles   []provider.Vehicle
-	trips      []provider.TripRecord
-	charges    []provider.ChargeRecord
-	piles      []provider.HomeCharger
-	pileHist   []provider.HomeChargerSession
-	pubOrders  []provider.PublicChargeOrder
-	inbox      []provider.InboxMessage
-	photos     []provider.ParkingPhoto
-	maint      []provider.MaintenanceItem
-	configs    []provider.VehicleConfigItem
+	renewCount      atomic.Int32
+	pollCount       atomic.Int32
+	photoDLCount    atomic.Int32
+	renewErr        error
+	nextSnap        provider.TelemetrySnapshot
+	vehicles        []provider.Vehicle
+	trips           []provider.TripRecord
+	tripsByBegin    map[string][]provider.TripRecord
+	tripMonths      []provider.TripYearMonths
+	charges         []provider.ChargeRecord
+	chargesByMonth  map[string][]provider.ChargeRecord
+	chargeRange     provider.ChargeMonthRange
+	piles           []provider.HomeCharger
+	pileHist        []provider.HomeChargerSession
+	pubOrders       []provider.PublicChargeOrder
+	inbox           []provider.InboxMessage
+	photos          []provider.ParkingPhoto
+	maint           []provider.MaintenanceItem
+	configs         []provider.VehicleConfigItem
 }
 
 func (f *fakeCloud) ExchangePassToken(_ context.Context, _ provider.AccountCredentials) (provider.ServiceSession, error) {
@@ -371,8 +376,16 @@ func (f *fakeCloud) FetchTelemetry(_ context.Context, _ provider.ServiceSession,
 func (f *fakeCloud) FetchParkingSpot(_ context.Context, _ provider.ServiceSession, _ string) (provider.ParkingSpot, error) {
 	return provider.ParkingSpot{Number: "B2-001"}, nil
 }
-func (f *fakeCloud) ListTrips(_ context.Context, _ provider.ServiceSession, _, _ string) ([]provider.TripRecord, error) {
+func (f *fakeCloud) ListTrips(_ context.Context, _ provider.ServiceSession, _, begin string) ([]provider.TripRecord, error) {
+	if f.tripsByBegin != nil {
+		if ts, ok := f.tripsByBegin[begin]; ok {
+			return ts, nil
+		}
+	}
 	return f.trips, nil
+}
+func (f *fakeCloud) FetchTripMonths(_ context.Context, _ provider.ServiceSession, _ string) ([]provider.TripYearMonths, error) {
+	return f.tripMonths, nil
 }
 func (f *fakeCloud) GetTripDetail(_ context.Context, _ provider.ServiceSession, _, id string) (provider.TripDetail, error) {
 	avg := 40.0
@@ -381,8 +394,17 @@ func (f *fakeCloud) GetTripDetail(_ context.Context, _ provider.ServiceSession, 
 func (f *fakeCloud) GetTripTrack(_ context.Context, _ provider.ServiceSession, _, _ string) ([]provider.TripTrackPoint, error) {
 	return []provider.TripTrackPoint{{Timestamp: time.Now(), WGS84Lat: 39.9, WGS84Lon: 116.3}}, nil
 }
-func (f *fakeCloud) ListCharges(_ context.Context, _ provider.ServiceSession, _, _ string) ([]provider.ChargeRecord, error) {
+func (f *fakeCloud) ListCharges(_ context.Context, _ provider.ServiceSession, _, month string) ([]provider.ChargeRecord, error) {
+	if f.chargesByMonth != nil {
+		if cs, ok := f.chargesByMonth[month]; ok {
+			return cs, nil
+		}
+		return nil, nil
+	}
 	return f.charges, nil
+}
+func (f *fakeCloud) FetchChargeMonthRange(_ context.Context, _ provider.ServiceSession, _ string) (provider.ChargeMonthRange, error) {
+	return f.chargeRange, nil
 }
 func (f *fakeCloud) ListHomeChargers(_ context.Context, _ provider.ServiceSession) ([]provider.HomeCharger, error) {
 	return f.piles, nil
@@ -416,6 +438,16 @@ func (f *fakeCloud) FetchOTADetails(_ context.Context, _ provider.ServiceSession
 }
 func (f *fakeCloud) FetchParkingPhotos(_ context.Context, _ provider.ServiceSession, _ string) ([]provider.ParkingPhoto, error) {
 	return f.photos, nil
+}
+func (f *fakeCloud) FetchTrafficQuota(_ context.Context, _ provider.ServiceSession, _ string) (provider.TrafficQuota, error) {
+	return provider.TrafficQuota{Surplus: 210, Total: 365, Unit: "days"}, nil
+}
+func (f *fakeCloud) FetchSentryEventTotal(_ context.Context, _ provider.ServiceSession, _ string) (provider.SentryEventTotal, error) {
+	return provider.SentryEventTotal{TotalCount: 5, DayCount: 1}, nil
+}
+func (f *fakeCloud) DownloadAndDecryptParkingPhoto(_ context.Context, _ provider.ParkingPhoto) ([]byte, error) {
+	f.photoDLCount.Add(1)
+	return []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10}, nil
 }
 
 func TestCollectorSingleFlightTokenRenewal(t *testing.T) {
@@ -586,5 +618,83 @@ func TestCollectorAuthExpiredCircuitBreaker(t *testing.T) {
 	_ = r.PollOnce(context.Background())
 	if cloud.renewCount.Load() != 1 {
 		t.Fatalf("expected circuit breaker to halt renewals after 1 attempt, got %d", cloud.renewCount.Load())
+	}
+}
+
+func TestBackfillHistoryMultiMonthAndCloudExtrasHook(t *testing.T) {
+	store := newMemStore()
+	_, _ = store.UpsertAccountWithCredentials(context.Background(),
+		storage.AccountRecord{Label: "test", LoginMode: "shared", DeviceID: "dev1"},
+		provider.AccountCredentials{PassToken: "pt", UserID: "u1", DeviceID: "dev1"},
+		&provider.ServiceSession{ServiceToken: "tok", CUserID: "cu"},
+	)
+
+	tOct := time.Date(2026, 10, 15, 8, 0, 0, 0, time.UTC)
+	tNov := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	tNow := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+
+	cloud := &fakeCloud{
+		vehicles: []provider.Vehicle{{VID: "VID1", Name: "Car1"}},
+		tripMonths: []provider.TripYearMonths{
+			{Year: "2026", Months: []string{"10", "11"}},
+		},
+		tripsByBegin: map[string][]provider.TripRecord{
+			"20261031": {{ExternalID: "T_OCT", StartedAt: tOct, EndedAt: tOct.Add(30 * time.Minute), DistanceKM: 12, DurationSec: 1800}},
+			"20261130": {{ExternalID: "T_NOV", StartedAt: tNov, EndedAt: tNov.Add(25 * time.Minute), DistanceKM: 18, DurationSec: 1500}},
+		},
+		chargeRange: provider.ChargeMonthRange{BeginYear: 2026, BeginMonth: 10, EndYear: 2026, EndMonth: 11},
+		chargesByMonth: map[string][]provider.ChargeRecord{
+			"202610": {{ExternalID: "C_OCT", StartedAt: tOct, DurationSec: 3600, EnergyInputKWh: 20}},
+			"202611": {{ExternalID: "C_NOV", StartedAt: tNov, DurationSec: 3600, EnergyInputKWh: 30}},
+		},
+		piles:     []provider.HomeCharger{{EquipmentID: "EQ1", Name: "HomeBox"}},
+		pileHist:  []provider.HomeChargerSession{{TradeID: "WB1", PlugStartAt: tOct.Add(-5 * time.Minute), PlugEndAt: tOct.Add(2 * time.Hour), ActiveMinutes: 60, MeterEnergyKWh: 21.1}},
+		pubOrders: []provider.PublicChargeOrder{{OrderID: "P1", StationName: "StationA", CreatedAt: tNov, FeeRMB: 42.5, OrderStatus: 50, Completed: true}},
+		photos:    []provider.ParkingPhoto{{PictureType: "OVERHEAD", ObjectName: "ov_1.jpg", Timestamp: tNow, OriginFileSize: 100}},
+		maint:     []provider.MaintenanceItem{{Code: "BRAKE_FLUID", RemainingPct: 80}},
+	}
+
+	var mu sync.Mutex
+	var extrasCalls []CloudExtras
+	r := NewRunner(store, cloud, engine.NewSleepSafeScheduler(engine.DefaultConfig()), vault.NewAccountLocker(), Config{
+		Now: func() time.Time { return tNow },
+		OnCloudExtras: func(_ storage.VehicleRecord, ex CloudExtras) {
+			mu.Lock()
+			extrasCalls = append(extrasCalls, ex)
+			mu.Unlock()
+		},
+	})
+
+	// 1. Multi-month backfill.
+	rep, err := r.BackfillHistory(context.Background())
+	if err != nil {
+		t.Fatalf("BackfillHistory: %v", err)
+	}
+	if rep.Vehicles != 1 || rep.TripsSynced != 2 || rep.ChargesSynced != 2 || rep.PublicOrders != 1 || rep.Reconciled != 2 {
+		t.Fatalf("unexpected backfill report: %+v", rep)
+	}
+	if len(store.trips) != 2 || len(store.charges) != 2 {
+		t.Fatalf("expected 2 trips & 2 charges persisted, got trips=%d charges=%d", len(store.trips), len(store.charges))
+	}
+
+	// 2. SyncHistoryOnce triggers OnCloudExtras and downloads OVERHEAD photo ONLY ONCE across 2 syncs.
+	_ = r.SyncHistoryOnce(context.Background())
+	_ = r.SyncHistoryOnce(context.Background())
+	if gotDL := cloud.photoDLCount.Load(); gotDL != 1 {
+		t.Fatalf("expected OVERHEAD photo downloaded exactly once, got %d", gotDL)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(extrasCalls) != 2 {
+		t.Fatalf("expected 2 OnCloudExtras calls, got %d", len(extrasCalls))
+	}
+	if len(extrasCalls[0].OverheadPhotoJPEG) == 0 || len(extrasCalls[1].OverheadPhotoJPEG) != 0 {
+		t.Fatalf("expected photo bytes only on first sync, got len1=%d len2=%d", len(extrasCalls[0].OverheadPhotoJPEG), len(extrasCalls[1].OverheadPhotoJPEG))
+	}
+	if extrasCalls[0].Traffic == nil || extrasCalls[0].Traffic.Surplus != 210 || extrasCalls[0].SentryEvents == nil || extrasCalls[0].SentryEvents.DayCount != 1 {
+		t.Fatalf("expected traffic & sentry extras populated, got %+v", extrasCalls[0])
+	}
+	if extrasCalls[0].HomeChargerMonthKWh == nil || *extrasCalls[0].HomeChargerMonthKWh != 100 {
+		t.Fatalf("expected home charger monthly kWh=100, got %+v", extrasCalls[0].HomeChargerMonthKWh)
 	}
 }

@@ -1,15 +1,18 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mimate/mimate/internal/engine"
 	"github.com/mimate/mimate/internal/query"
+	"github.com/mimate/mimate/internal/storage"
 )
 
 func TestSecurityHeadersAndBearerEnforcement(t *testing.T) {
@@ -86,5 +89,200 @@ func TestLoginRejectsMissingCSRF(t *testing.T) {
 	srv.Handler().ServeHTTP(rw, req)
 	if rw.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for missing CSRF token, got %d", rw.Code)
+	}
+}
+
+type fakeAdminStore struct {
+	geofences map[int64]storage.GeofenceRecord
+	tariffs   map[int64]storage.TariffPlanRecord
+	nextID    int64
+	chargeID  int64
+	chargeFee float64
+	points    bool
+}
+
+func newFakeAdminStore() *fakeAdminStore {
+	return &fakeAdminStore{
+		geofences: make(map[int64]storage.GeofenceRecord),
+		tariffs:   make(map[int64]storage.TariffPlanRecord),
+		nextID:    1,
+	}
+}
+
+func (f *fakeAdminStore) ListGeofences(_ context.Context) ([]storage.GeofenceRecord, error) {
+	var out []storage.GeofenceRecord
+	for _, g := range f.geofences {
+		out = append(out, g)
+	}
+	return out, nil
+}
+func (f *fakeAdminStore) CreateCircleGeofence(_ context.Context, name string, lat, lon, radiusM float64, tariffPlanID *int64) (int64, error) {
+	id := f.nextID
+	f.nextID++
+	f.geofences[id] = storage.GeofenceRecord{ID: id, Name: name, Kind: "circle", CenterLat: lat, CenterLon: lon, RadiusMeters: radiusM, TariffPlanID: tariffPlanID}
+	return id, nil
+}
+func (f *fakeAdminStore) DeleteGeofence(_ context.Context, id int64) error {
+	delete(f.geofences, id)
+	return nil
+}
+func (f *fakeAdminStore) ListTariffPlans(_ context.Context) ([]storage.TariffPlanRecord, error) {
+	var out []storage.TariffPlanRecord
+	for _, p := range f.tariffs {
+		out = append(out, p)
+	}
+	return out, nil
+}
+func (f *fakeAdminStore) CreateTariffPlan(_ context.Context, name, currency, description string) (int64, error) {
+	id := f.nextID
+	f.nextID++
+	f.tariffs[id] = storage.TariffPlanRecord{ID: id, Name: name, Currency: currency, Description: description}
+	return id, nil
+}
+func (f *fakeAdminStore) AddTariffPeriod(_ context.Context, planID int64, label string, dayMask, startMin, endMin int, pricePerKWh float64) (int64, error) {
+	p := f.tariffs[planID]
+	id := f.nextID
+	f.nextID++
+	p.Periods = append(p.Periods, storage.TariffPeriodRecord{ID: id, PlanID: planID, Label: label, DayMask: dayMask, StartMinute: startMin, EndMinute: endMin, PricePerKWh: pricePerKWh})
+	f.tariffs[planID] = p
+	return id, nil
+}
+func (f *fakeAdminStore) DeleteTariffPlan(_ context.Context, id int64) error {
+	delete(f.tariffs, id)
+	return nil
+}
+func (f *fakeAdminStore) UpdateChargeManualCost(_ context.Context, chargeID int64, manualCost float64, pointsUsed bool) error {
+	f.chargeID = chargeID
+	f.chargeFee = manualCost
+	f.points = pointsUsed
+	return nil
+}
+
+func extractCSRF(t *testing.T, html string) string {
+	t.Helper()
+	re := regexp.MustCompile(`name="csrf_token" value="([a-f0-9]+)"`)
+	m := re.FindStringSubmatch(html)
+	if len(m) < 2 {
+		t.Fatalf("csrf_token not found in HTML")
+	}
+	return m[1]
+}
+
+func TestAdminGeofenceTariffManualCostCSRF(t *testing.T) {
+	sched := engine.NewSleepSafeScheduler(engine.DefaultConfig())
+	srv, err := NewServer(Config{
+		AdminUser:     "admin",
+		AdminPassword: "strong-password-123",
+	}, query.NewMockQuerier(), sched)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	admin := newFakeAdminStore()
+	syncCalled := make(chan struct{}, 1)
+	srv.SetAdminStore(admin, func(_ context.Context) {
+		select {
+		case syncCalled <- struct{}{}:
+		default:
+		}
+	})
+	h := srv.Handler()
+
+	// 1. Unauthenticated POST must return 401.
+	rwUnauth := httptest.NewRecorder()
+	reqUnauth := httptest.NewRequest(http.MethodPost, "/admin/geofences", strings.NewReader("name=Home&center_lat=39.9&center_lon=116.3&radius_meters=150"))
+	reqUnauth.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	h.ServeHTTP(rwUnauth, reqUnauth)
+	if rwUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauthenticated admin POST, got %d", rwUnauth.Code)
+	}
+
+	// 2. GET /login -> POST /login -> capture session cookie & index CSRF token.
+	rwLoginGet := httptest.NewRecorder()
+	h.ServeHTTP(rwLoginGet, httptest.NewRequest(http.MethodGet, "/login", nil))
+	loginCSRF := extractCSRF(t, rwLoginGet.Body.String())
+	var preCookie *http.Cookie
+	for _, c := range rwLoginGet.Result().Cookies() {
+		if c.Name == "mimate_csrf" {
+			preCookie = c
+		}
+	}
+	loginForm := url.Values{
+		"csrf_token": {loginCSRF},
+		"username":   {"admin"},
+		"password":   {"strong-password-123"},
+	}
+	reqLogin := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(loginForm.Encode()))
+	reqLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqLogin.AddCookie(preCookie)
+	rwLoginPost := httptest.NewRecorder()
+	h.ServeHTTP(rwLoginPost, reqLogin)
+	if rwLoginPost.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 on login, got %d", rwLoginPost.Code)
+	}
+	var sessCookie *http.Cookie
+	for _, c := range rwLoginPost.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			sessCookie = c
+		}
+	}
+	if sessCookie == nil {
+		t.Fatal("missing session cookie")
+	}
+
+	reqIdx := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqIdx.AddCookie(sessCookie)
+	rwIdx := httptest.NewRecorder()
+	h.ServeHTTP(rwIdx, reqIdx)
+	if rwIdx.Code != http.StatusOK || !strings.Contains(rwIdx.Body.String(), "地理围栏") {
+		t.Fatalf("expected admin index HTML, got %d", rwIdx.Code)
+	}
+	csrf := extractCSRF(t, rwIdx.Body.String())
+
+	postForm := func(path string, vals url.Values) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(vals.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(sessCookie)
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, req)
+		return rw
+	}
+
+	// 3. Invalid CSRF must return 403.
+	if rw := postForm("/admin/geofences", url.Values{"csrf_token": {"bad"}, "name": {"Home"}, "center_lat": {"39.9"}, "center_lon": {"116.3"}, "radius_meters": {"150"}}); rw.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for bad CSRF, got %d", rw.Code)
+	}
+
+	// 4. Create tariff plan -> add period -> create geofence -> update manual charge cost -> trigger sync.
+	if rw := postForm("/admin/tariffs", url.Values{"csrf_token": {csrf}, "name": {"Home TOU"}, "currency": {"CNY"}}); rw.Code != http.StatusSeeOther {
+		t.Fatalf("create tariff failed: %d %s", rw.Code, rw.Body.String())
+	}
+	if len(admin.tariffs) != 1 {
+		t.Fatalf("expected 1 tariff plan, got %d", len(admin.tariffs))
+	}
+	if rw := postForm("/admin/tariffs/1/periods", url.Values{"csrf_token": {csrf}, "label": {"valley"}, "day_mask": {"127"}, "start_time": {"00:00"}, "end_time": {"07:00"}, "price_per_kwh": {"0.30"}}); rw.Code != http.StatusSeeOther {
+		t.Fatalf("add period failed: %d %s", rw.Code, rw.Body.String())
+	}
+	if len(admin.tariffs[1].Periods) != 1 || admin.tariffs[1].Periods[0].EndMinute != 420 {
+		t.Fatalf("unexpected tariff periods: %+v", admin.tariffs[1].Periods)
+	}
+	if rw := postForm("/admin/geofences", url.Values{"csrf_token": {csrf}, "name": {"Home"}, "center_lat": {"39.9"}, "center_lon": {"116.3"}, "radius_meters": {"150"}, "tariff_plan_id": {"1"}}); rw.Code != http.StatusSeeOther {
+		t.Fatalf("create geofence failed: %d %s", rw.Code, rw.Body.String())
+	}
+	if len(admin.geofences) != 1 {
+		t.Fatalf("expected 1 geofence, got %d", len(admin.geofences))
+	}
+	if rw := postForm("/admin/charges/99/cost", url.Values{"csrf_token": {csrf}, "manual_cost": {"48.75"}, "points_used": {"on"}}); rw.Code != http.StatusSeeOther {
+		t.Fatalf("update charge cost failed: %d %s", rw.Code, rw.Body.String())
+	}
+	if admin.chargeID != 99 || admin.chargeFee != 48.75 || !admin.points {
+		t.Fatalf("unexpected manual charge cost state: id=%d fee=%v points=%v", admin.chargeID, admin.chargeFee, admin.points)
+	}
+	if rw := postForm("/admin/sync", url.Values{"csrf_token": {csrf}}); rw.Code != http.StatusSeeOther {
+		t.Fatalf("trigger sync failed: %d", rw.Code)
+	}
+	select {
+	case <-syncCalled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for admin sync trigger")
 	}
 }

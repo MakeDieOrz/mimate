@@ -1,14 +1,17 @@
 package web
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,10 +20,26 @@ import (
 	"github.com/mimate/mimate/internal/engine"
 	"github.com/mimate/mimate/internal/mcp"
 	"github.com/mimate/mimate/internal/query"
+	"github.com/mimate/mimate/internal/storage"
 )
 
 //go:embed templates/*.html
 var templateFS embed.FS
+
+// AdminStore provides mutable CRUD operations for geofences, TOU tariff plans,
+// and manual charging fee overrides behind session + CSRF authentication.
+type AdminStore interface {
+	ListGeofences(ctx context.Context) ([]storage.GeofenceRecord, error)
+	CreateCircleGeofence(ctx context.Context, name string, lat, lon, radiusM float64, tariffPlanID *int64) (int64, error)
+	DeleteGeofence(ctx context.Context, id int64) error
+	ListTariffPlans(ctx context.Context) ([]storage.TariffPlanRecord, error)
+	CreateTariffPlan(ctx context.Context, name, currency, description string) (int64, error)
+	AddTariffPeriod(ctx context.Context, planID int64, label string, dayMask, startMin, endMin int, pricePerKWh float64) (int64, error)
+	DeleteTariffPlan(ctx context.Context, id int64) error
+	UpdateChargeManualCost(ctx context.Context, chargeID int64, manualCost float64, pointsUsed bool) error
+}
+
+var _ AdminStore = (*storage.PGRepo)(nil)
 
 // Config configures the minimal HTMX admin UI and read-only REST API server.
 type Config struct {
@@ -38,11 +57,19 @@ type Server struct {
 	cfg       Config
 	querier   query.Querier
 	scheduler *engine.SleepSafeScheduler
+	admin     AdminStore
+	onSync    func(context.Context)
 	templates *template.Template
 	mux       *http.ServeMux
 
 	mu       sync.Mutex
 	sessions map[string]sessionData
+}
+
+// SetAdminStore enables authenticated CSRF-protected admin management routes.
+func (s *Server) SetAdminStore(admin AdminStore, onSync func(context.Context)) {
+	s.admin = admin
+	s.onSync = onSync
 }
 
 type sessionData struct {
@@ -58,7 +85,23 @@ func NewServer(cfg Config, q query.Querier, sched *engine.SleepSafeScheduler) (*
 	if cfg.GrafanaURL == "" {
 		cfg.GrafanaURL = "http://127.0.0.1:3000"
 	}
-	tpl, err := template.ParseFS(templateFS, "templates/*.html")
+	tpl, err := template.New("").Funcs(template.FuncMap{
+		"fmtMinute": func(m int) string {
+			return fmt.Sprintf("%02d:%02d", m/60, m%60)
+		},
+		"fmtFloat": func(p *float64, prec int) string {
+			if p == nil {
+				return "-"
+			}
+			return strconv.FormatFloat(*p, 'f', prec, 64)
+		},
+		"derefStr": func(p *string) string {
+			if p == nil || *p == "" {
+				return "-"
+			}
+			return *p
+		},
+	}).ParseFS(templateFS, "templates/*.html")
 	if err != nil {
 		return nil, err
 	}
@@ -97,6 +140,16 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /login", s.handleLoginPost)
 	s.mux.HandleFunc("POST /logout", s.handleLogout)
 	s.mux.HandleFunc("GET /", s.handleIndex)
+
+	// Authenticated CSRF-protected admin actions.
+	s.mux.HandleFunc("POST /admin/geofences", s.handleAdminCreateGeofence)
+	s.mux.HandleFunc("POST /admin/geofences/{id}/delete", s.handleAdminDeleteGeofence)
+	s.mux.HandleFunc("POST /admin/tariffs", s.handleAdminCreateTariff)
+	s.mux.HandleFunc("POST /admin/tariffs/{id}/periods", s.handleAdminAddTariffPeriod)
+	s.mux.HandleFunc("POST /admin/tariffs/{id}/delete", s.handleAdminDeleteTariff)
+	s.mux.HandleFunc("POST /admin/charges/{id}/cost", s.handleAdminUpdateChargeCost)
+	s.mux.HandleFunc("POST /admin/vehicles/{id}/wake", s.handleAdminWakeVehicle)
+	s.mux.HandleFunc("POST /admin/sync", s.handleAdminSync)
 
 	// Read-only Bearer-authenticated API.
 	s.mux.HandleFunc("GET /api/v1/vehicles", s.requireBearer(s.cfg.APIToken, s.handleListVehicles))
@@ -206,12 +259,242 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	vehicles, _ := s.querier.ListVehicles(r.Context())
 	health, _ := s.querier.GetSystemHealth(r.Context())
+	charges, _ := s.querier.QueryCharges(r.Context(), query.ChargeFilter{Limit: 20})
+	var geofences []storage.GeofenceRecord
+	var tariffs []storage.TariffPlanRecord
+	if s.admin != nil {
+		geofences, _ = s.admin.ListGeofences(r.Context())
+		tariffs, _ = s.admin.ListTariffPlans(r.Context())
+	}
 	_ = s.templates.ExecuteTemplate(w, "index.html", map[string]interface{}{
-		"CSRFToken":  sess.CSRFToken,
-		"GrafanaURL": s.cfg.GrafanaURL,
-		"Vehicles":   vehicles,
-		"Health":     health,
+		"CSRFToken":   sess.CSRFToken,
+		"GrafanaURL":  s.cfg.GrafanaURL,
+		"Vehicles":    vehicles,
+		"Health":      health,
+		"Charges":     charges,
+		"Geofences":   geofences,
+		"TariffPlans": tariffs,
+		"HasAdmin":    s.admin != nil,
+		"Flash":       r.URL.Query().Get("msg"),
 	})
+}
+
+func (s *Server) requireAdminCSRF(w http.ResponseWriter, r *http.Request) (sessionData, bool) {
+	sess, _, ok := s.currentSession(r)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return sessionData{}, false
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return sessionData{}, false
+	}
+	csrfForm := r.FormValue("csrf_token")
+	if csrfForm == "" || subtle.ConstantTimeCompare([]byte(csrfForm), []byte(sess.CSRFToken)) != 1 {
+		http.Error(w, "invalid CSRF token", http.StatusForbidden)
+		return sessionData{}, false
+	}
+	return sess, true
+}
+
+func redirectMsg(w http.ResponseWriter, r *http.Request, msg string) {
+	http.Redirect(w, r, "/?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
+func (s *Server) handleAdminCreateGeofence(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.admin == nil {
+		http.Error(w, "admin store not configured", http.StatusServiceUnavailable)
+		return
+	}
+	name := strings.TrimSpace(r.FormValue("name"))
+	lat, err1 := strconv.ParseFloat(r.FormValue("center_lat"), 64)
+	lon, err2 := strconv.ParseFloat(r.FormValue("center_lon"), 64)
+	rad, err3 := strconv.ParseFloat(r.FormValue("radius_meters"), 64)
+	if name == "" || err1 != nil || err2 != nil || err3 != nil || rad <= 0 {
+		http.Error(w, "invalid geofence input", http.StatusBadRequest)
+		return
+	}
+	var planID *int64
+	if rawPlan := strings.TrimSpace(r.FormValue("tariff_plan_id")); rawPlan != "" {
+		if id, perr := strconv.ParseInt(rawPlan, 10, 64); perr == nil && id > 0 {
+			planID = &id
+		}
+	}
+	if _, err := s.admin.CreateCircleGeofence(r.Context(), name, lat, lon, rad, planID); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	redirectMsg(w, r, "已添加地理围栏："+name)
+}
+
+func (s *Server) handleAdminDeleteGeofence(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.admin == nil {
+		http.Error(w, "admin store not configured", http.StatusServiceUnavailable)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid geofence id", http.StatusBadRequest)
+		return
+	}
+	if err := s.admin.DeleteGeofence(r.Context(), id); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	redirectMsg(w, r, "已删除地理围栏")
+}
+
+func (s *Server) handleAdminCreateTariff(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.admin == nil {
+		http.Error(w, "admin store not configured", http.StatusServiceUnavailable)
+		return
+	}
+	name := strings.TrimSpace(r.FormValue("name"))
+	currency := strings.TrimSpace(r.FormValue("currency"))
+	desc := strings.TrimSpace(r.FormValue("description"))
+	if _, err := s.admin.CreateTariffPlan(r.Context(), name, currency, desc); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	redirectMsg(w, r, "已创建电价方案："+name)
+}
+
+func (s *Server) handleAdminAddTariffPeriod(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.admin == nil {
+		http.Error(w, "admin store not configured", http.StatusServiceUnavailable)
+		return
+	}
+	planID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || planID <= 0 {
+		http.Error(w, "invalid tariff plan id", http.StatusBadRequest)
+		return
+	}
+	label := strings.TrimSpace(r.FormValue("label"))
+	dayMask, _ := strconv.Atoi(r.FormValue("day_mask"))
+	if dayMask <= 0 || dayMask > 127 {
+		dayMask = 127
+	}
+	startMin, err1 := parseHHMMMinute(r.FormValue("start_time"))
+	endMin, err2 := parseHHMMMinute(r.FormValue("end_time"))
+	price, err3 := strconv.ParseFloat(r.FormValue("price_per_kwh"), 64)
+	if err1 != nil || err2 != nil || err3 != nil || price < 0 {
+		http.Error(w, "invalid tariff period input", http.StatusBadRequest)
+		return
+	}
+	if _, err := s.admin.AddTariffPeriod(r.Context(), planID, label, dayMask, startMin, endMin, price); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	redirectMsg(w, r, "已添加分时电价时段")
+}
+
+func (s *Server) handleAdminDeleteTariff(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.admin == nil {
+		http.Error(w, "admin store not configured", http.StatusServiceUnavailable)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid tariff plan id", http.StatusBadRequest)
+		return
+	}
+	if err := s.admin.DeleteTariffPlan(r.Context(), id); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	redirectMsg(w, r, "已删除电价方案")
+}
+
+func (s *Server) handleAdminUpdateChargeCost(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.admin == nil {
+		http.Error(w, "admin store not configured", http.StatusServiceUnavailable)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	cost, cerr := strconv.ParseFloat(r.FormValue("manual_cost"), 64)
+	if err != nil || id <= 0 || cerr != nil || cost < 0 {
+		http.Error(w, "invalid charge cost input", http.StatusBadRequest)
+		return
+	}
+	pointsRaw := strings.ToLower(strings.TrimSpace(r.FormValue("points_used")))
+	pointsUsed := pointsRaw == "on" || pointsRaw == "true" || pointsRaw == "1"
+	if err := s.admin.UpdateChargeManualCost(r.Context(), id, cost, pointsUsed); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	redirectMsg(w, r, "已更新充电实付金额")
+}
+
+func (s *Server) handleAdminWakeVehicle(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid vehicle id", http.StatusBadRequest)
+		return
+	}
+	if s.scheduler == nil {
+		http.Error(w, "scheduler unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if s.scheduler.WakeHint(id, time.Now().UTC()) {
+		redirectMsg(w, r, "已发送唤醒提示（恢复轮询）")
+		return
+	}
+	redirectMsg(w, r, "车辆当前未处于休眠挂起态")
+}
+
+func (s *Server) handleAdminSync(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.onSync == nil {
+		redirectMsg(w, r, "后台同步任务未启用")
+		return
+	}
+	go s.onSync(context.Background())
+	redirectMsg(w, r, "已触发一次云端历史同步（后台执行）")
+}
+
+func parseHHMMMinute(s string) (int, error) {
+	s = strings.TrimSpace(s)
+	if strings.Contains(s, ":") {
+		parts := strings.SplitN(s, ":", 2)
+		h, err1 := strconv.Atoi(parts[0])
+		m, err2 := strconv.Atoi(parts[1])
+		if err1 != nil || err2 != nil || h < 0 || h > 24 || m < 0 || m >= 60 {
+			return 0, fmt.Errorf("invalid time %q", s)
+		}
+		total := h*60 + m
+		if total > 1440 {
+			return 0, fmt.Errorf("invalid time %q", s)
+		}
+		return total, nil
+	}
+	v, err := strconv.Atoi(s)
+	if err != nil || v < 0 || v > 1440 {
+		return 0, fmt.Errorf("invalid minute %q", s)
+	}
+	return v, nil
 }
 
 func (s *Server) handleListVehicles(w http.ResponseWriter, r *http.Request) {

@@ -46,6 +46,63 @@ var ReadOnlyIIDs = []string{
 	"13.11.5", // Remote boot last timestamp (ms)
 }
 
+// ChargingCandidateIIDs lists the 64 read-only siid=4 battery/charging properties
+// discovered during first-party packet capture for live charging-state calibration.
+var ChargingCandidateIIDs = []string{
+	"4.1.10", "4.1.11", "4.1.12", "4.1.23", "4.1.3", "4.1.6", "4.1.7", "4.1.8",
+	"4.2.1", "4.2.10", "4.2.11", "4.2.12", "4.2.14", "4.2.15", "4.2.16", "4.2.17",
+	"4.2.19", "4.2.2", "4.2.20", "4.2.21", "4.2.29", "4.2.3", "4.2.30", "4.2.32",
+	"4.2.37", "4.2.38", "4.2.4", "4.2.7", "4.2.70", "4.2.71", "4.2.73", "4.2.75",
+	"4.2.76", "4.2.78", "4.2.8", "4.2.83", "4.2.9",
+	"4.3.1", "4.3.11", "4.3.14", "4.3.16", "4.3.17", "4.3.2", "4.3.21", "4.3.3",
+	"4.3.4", "4.3.5", "4.3.6", "4.3.7",
+	"4.4.1", "4.4.11", "4.4.16", "4.4.17", "4.4.18", "4.4.2", "4.4.21", "4.4.22",
+	"4.4.24", "4.4.25", "4.4.26", "4.4.29", "4.4.3", "4.4.4", "4.7.16",
+}
+
+// FetchRawProperties queries arbitrary read-only IIDs via subscriptions with
+// ignoreSessionDurationLimit=false and returns non-nil iid -> value entries.
+func (c *Client) FetchRawProperties(ctx context.Context, sess provider.ServiceSession, vid string, iids []string) (map[string]interface{}, error) {
+	if vid == "" || len(iids) == 0 {
+		return nil, ErrInvalidInput
+	}
+	body := map[string]interface{}{
+		"ignoreSessionDurationLimit": false,
+		"iids":                       iids,
+		"mobileId":                   sess.MobileID,
+		"subId":                      sess.MobileID + "carControl",
+		"topics":                     []string{"naviReportRegular"},
+		"vid":                        vid,
+	}
+	for k, v := range c.deviceHeader {
+		body[k] = v
+	}
+
+	var env struct {
+		Code int `json:"code"`
+		Data struct {
+			Properties []struct {
+				IID   string      `json:"iid"`
+				Value interface{} `json:"value"`
+			} `json:"properties"`
+		} `json:"data"`
+	}
+	if err := c.postMobile(ctx, EndpointSub, sess, body, &env); err != nil {
+		return nil, err
+	}
+	if env.Code != 0 && env.Code != 200 {
+		return nil, fmt.Errorf("%w: subscriptions code %d", ErrInvalidResponse, env.Code)
+	}
+	out := make(map[string]interface{}, len(env.Data.Properties))
+	for _, p := range env.Data.Properties {
+		if p.IID == "" || p.Value == nil {
+			continue
+		}
+		out[p.IID] = p.Value
+	}
+	return out, nil
+}
+
 var gearLabels = map[int]string{
 	0: "P",
 	1: "R",

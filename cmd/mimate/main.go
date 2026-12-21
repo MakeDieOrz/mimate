@@ -90,8 +90,8 @@ Usage:
 Commands:
   serve        Start daemon, minimal HTMX admin UI, read-only API, and optional /mcp
   account      Manage encrypted Xiaomi accounts in PostgreSQL (import-env)
-  sync         Run one-shot cloud history sync & live poll against PostgreSQL
-  probe        Read-only protocol & sleep diagnostics (init-env | login | register-device | vehicles | snapshot | sleep-check | trips | charges | home-charger | ad | maintenance | configs | photos | inbox)
+  sync         Run cloud history sync, live poll, or multi-month --backfill against PostgreSQL
+  probe        Read-only protocol & sleep diagnostics (init-env | login | register-device | vehicles | snapshot | charging-iids | sleep-check | trips | charges | home-charger | ad | maintenance | configs | photos | inbox)
   mcp          Start read-only zero-wake MCP server (--stdio, --mock)
   status       Show latest cached vehicle status (--vehicle-id, --json, --mock)
   trips        Query recorded drives (--vehicle-id, --limit, --json, --mock)
@@ -138,6 +138,8 @@ func cmdServe(ctx context.Context, args []string) error {
 	}
 
 	sched := engine.NewSleepSafeScheduler(engine.DefaultConfig())
+	var adminStore web.AdminStore
+	var onSync func(context.Context)
 	if !*useMock {
 		rwDSN := os.Getenv("MIMATE_DATABASE_URL")
 		if rwDSN != "" {
@@ -145,6 +147,7 @@ func cmdServe(ctx context.Context, args []string) error {
 				if rwPool, perr := storage.OpenPool(ctx, rwDSN); perr == nil {
 					defer rwPool.Close()
 					repo := storage.NewPGRepo(rwPool, kr)
+					adminStore = repo
 					xClient := xiaomi.NewClient()
 					collectorCfg := collector.DefaultConfig()
 					var runner *collector.Runner
@@ -203,11 +206,24 @@ func cmdServe(ctx context.Context, args []string) error {
 							collectorCfg.OnTelemetry = func(v storage.VehicleRecord, snap provider.TelemetrySnapshot, cState, act string) {
 								_ = bridge.PublishTelemetry(publisher.VehicleMeta{ID: v.ID, Name: v.DisplayName, Model: v.Model}, snap, cState, act)
 							}
+							collectorCfg.OnCloudExtras = func(v storage.VehicleRecord, extras collector.CloudExtras) {
+								_ = bridge.PublishCloudExtras(publisher.VehicleMeta{ID: v.ID, Name: v.DisplayName, Model: v.Model}, publisher.CloudExtrasPayload{
+									Maintenance:         extras.Maintenance,
+									Traffic:             extras.Traffic,
+									OTA:                 extras.OTA,
+									SentryEvents:        extras.SentryEvents,
+									HomeChargerMonthKWh: extras.HomeChargerMonthKWh,
+									OverheadPhotoJPEG:   extras.OverheadPhotoJPEG,
+								})
+							}
 							fmt.Fprintf(os.Stderr, "MQTT bridge connected (climate=%v sentry=%v)\n", enableClimate, enableSentry)
 						}
 					}
 
 					runner = collector.NewRunner(repo, xClient, sched, vault.NewAccountLocker(), collectorCfg)
+					onSync = func(sctx context.Context) {
+						_ = runner.SyncHistoryOnce(sctx)
+					}
 					go runner.Run(ctx)
 					fmt.Fprintln(os.Stderr, "mimate collector daemon started (sleep-safe)")
 				} else {
@@ -228,6 +244,9 @@ func cmdServe(ctx context.Context, args []string) error {
 	}, q, sched)
 	if err != nil {
 		return err
+	}
+	if adminStore != nil {
+		srv.SetAdminStore(adminStore, onSync)
 	}
 
 	httpSrv := &http.Server{
@@ -338,6 +357,7 @@ func cmdAccount(ctx context.Context, args []string) error {
 func cmdSync(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
 	once := fs.Bool("once", true, "run a single history sync + live poll pass")
+	backfill := fs.Bool("backfill", false, "run deep multi-month historical cloud backfill")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -360,6 +380,13 @@ func cmdSync(ctx context.Context, args []string) error {
 	repo := storage.NewPGRepo(pool, kr)
 	sched := engine.NewSleepSafeScheduler(engine.DefaultConfig())
 	runner := collector.NewRunner(repo, xiaomi.NewClient(), sched, vault.NewAccountLocker(), collector.DefaultConfig())
+	if *backfill {
+		rep, berr := runner.BackfillHistory(ctx)
+		if berr != nil {
+			return berr
+		}
+		return printJSON(rep)
+	}
 	if !*once {
 		runner.Run(ctx)
 		return nil
@@ -376,7 +403,7 @@ func cmdSync(ctx context.Context, args []string) error {
 
 func cmdProbe(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: mimate probe <init-env|login|register-device|vehicles|snapshot|sleep-check|trips|charges|home-charger|ad|maintenance|configs|photos|inbox> [flags]")
+		return fmt.Errorf("usage: mimate probe <init-env|login|register-device|vehicles|snapshot|charging-iids|sleep-check|trips|charges|home-charger|ad|maintenance|configs|photos|inbox> [flags]")
 	}
 	sub := args[0]
 	subArgs := args[1:]
@@ -553,6 +580,38 @@ func cmdProbe(ctx context.Context, args []string) error {
 			snap.ParkingSpot = spot.Number
 		}
 		return printJSON(snap)
+
+	case "charging-iids":
+		fs := flag.NewFlagSet("probe charging-iids", flag.ContinueOnError)
+		envFile := fs.String("env-file", ".env.probe", "path to local probe env file")
+		vid := fs.String("vid", "", "vehicle vid (auto-selects if account has 1 vehicle)")
+		nonZero := fs.Bool("non-zero", false, "omit zero/empty values (0, 0.0, \"00:00\")")
+		if err := fs.Parse(subArgs); err != nil {
+			return err
+		}
+		sess, envMap, err := probeSessionFromEnv(ctx, client, *envFile)
+		if err != nil {
+			return err
+		}
+		targetVID, err := resolveProbeVID(ctx, client, sess, firstNonEmpty(*vid, envMap["XIAOMI_VID"]))
+		if err != nil {
+			return err
+		}
+		raw, err := client.FetchRawProperties(ctx, sess, targetVID, xiaomi.ChargingCandidateIIDs)
+		if err != nil {
+			return err
+		}
+		if !*nonZero {
+			return printJSON(raw)
+		}
+		filtered := make(map[string]interface{}, len(raw))
+		for k, v := range raw {
+			if isZeroChargingValue(v) {
+				continue
+			}
+			filtered[k] = v
+		}
+		return printJSON(filtered)
 
 	case "sleep-check":
 		fs := flag.NewFlagSet("probe sleep-check", flag.ContinueOnError)
@@ -1257,6 +1316,24 @@ func firstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func isZeroChargingValue(v interface{}) bool {
+	if v == nil {
+		return true
+	}
+	switch t := v.(type) {
+	case float64:
+		return t == 0
+	case json.Number:
+		f, err := t.Float64()
+		return err == nil && f == 0
+	case string:
+		s := strings.TrimSpace(t)
+		return s == "" || s == "0" || s == "0.0" || s == "00:00"
+	default:
+		return false
+	}
 }
 
 func cmdStatus(ctx context.Context, args []string) error {

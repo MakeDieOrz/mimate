@@ -326,3 +326,87 @@ func BuildTelemetryMessages(vehicleID int64, snap provider.TelemetrySnapshot, co
 	}
 	return msgs
 }
+
+// CloudExtrasPayload carries zero-wake cloud-history extras & overhead photo bytes for MQTT publishing.
+type CloudExtrasPayload struct {
+	Maintenance         []provider.MaintenanceItem
+	Traffic             *provider.TrafficQuota
+	OTA                 *provider.OTADetails
+	SentryEvents        *provider.SentryEventTotal
+	HomeChargerMonthKWh *float64
+	OverheadPhotoJPEG   []byte
+}
+
+// BuildCloudExtrasMessages converts cached cloud extras and optional decrypted
+// overhead parking photo bytes into retained Home Assistant MQTT payloads.
+func BuildCloudExtrasMessages(vehicleID int64, extras CloudExtrasPayload) []PublishMessage {
+	base := BaseTopic(vehicleID)
+	addStr := func(msgs *[]PublishMessage, key, val string) {
+		*msgs = append(*msgs, PublishMessage{Topic: base + "/" + key, Retain: true, Payload: []byte(val)})
+	}
+
+	var msgs []PublishMessage
+	if len(extras.Maintenance) > 0 {
+		due := false
+		for _, item := range extras.Maintenance {
+			if item.NeedMaintenance || item.RemainingPct < 5.0 {
+				due = true
+			}
+			var key string
+			switch item.Code {
+			case "BRAKE_FLUID":
+				key = "maint_brake_fluid"
+			case "ENGINE_COOLANT":
+				key = "maint_coolant"
+			case "CABIN_AIR_FILTER":
+				key = "maint_cabin_filter"
+			case "HEPA_CABIN_FILTER":
+				key = "maint_hepa_filter"
+			default:
+				continue
+			}
+			addStr(&msgs, key, fmt.Sprintf("%.1f", item.RemainingPct))
+		}
+		if due {
+			addStr(&msgs, "maintenance_due", "ON")
+		} else {
+			addStr(&msgs, "maintenance_due", "OFF")
+		}
+	}
+	if extras.Traffic != nil {
+		addStr(&msgs, "traffic_surplus_days", fmt.Sprintf("%.0f", extras.Traffic.Surplus))
+	}
+	if extras.OTA != nil && extras.OTA.DisplayVersion != "" {
+		summary := extras.OTA.ShortDescription
+		if runes := []rune(summary); len(runes) > 255 {
+			summary = string(runes[:255])
+		}
+		latest := extras.OTA.DisplayVersion
+		payload := map[string]string{
+			"installed_version": extras.OTA.DisplayVersion,
+			"latest_version":    latest,
+			"release_summary":   summary,
+		}
+		if b, err := json.Marshal(payload); err == nil {
+			msgs = append(msgs, PublishMessage{
+				Topic:   base + "/ota_state",
+				Retain:  true,
+				Payload: b,
+			})
+		}
+	}
+	if extras.SentryEvents != nil {
+		addStr(&msgs, "sentry_events_today", fmt.Sprintf("%d", extras.SentryEvents.DayCount))
+	}
+	if extras.HomeChargerMonthKWh != nil {
+		addStr(&msgs, "home_charger_month_kwh", fmt.Sprintf("%.2f", *extras.HomeChargerMonthKWh))
+	}
+	if len(extras.OverheadPhotoJPEG) > 0 {
+		msgs = append(msgs, PublishMessage{
+			Topic:   base + "/photos/overhead",
+			Retain:  true,
+			Payload: extras.OverheadPhotoJPEG,
+		})
+	}
+	return msgs
+}

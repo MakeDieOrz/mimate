@@ -23,12 +23,24 @@ type CloudClient interface {
 
 var _ CloudClient = (*xiaomi.Client)(nil)
 
+// CloudExtras bundles zero-wake cloud-history extras and optional decrypted
+// overhead parking photo bytes emitted after a history sync pass.
+type CloudExtras struct {
+	Maintenance         []provider.MaintenanceItem
+	Traffic             *provider.TrafficQuota
+	OTA                 *provider.OTADetails
+	SentryEvents        *provider.SentryEventTotal
+	HomeChargerMonthKWh *float64
+	OverheadPhotoJPEG   []byte
+}
+
 // Config controls background polling and cloud-history reconciliation cadences.
 type Config struct {
 	TickInterval        time.Duration
 	HistorySyncInterval time.Duration
 	Now                 func() time.Time
 	OnTelemetry         func(v storage.VehicleRecord, snap provider.TelemetrySnapshot, collectorState, activity string)
+	OnCloudExtras       func(v storage.VehicleRecord, extras CloudExtras)
 }
 
 // DefaultConfig returns battery-friendly default daemon intervals.

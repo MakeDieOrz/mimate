@@ -413,23 +413,46 @@ func (b *MQTTBridge) PublishDiscovery(v VehicleMeta) error {
 	return b.client.Publish(BaseTopic(v.ID)+"/availability", true, []byte("online"))
 }
 
-// PublishTelemetry publishes discovery configs once per vehicle, then emits live state topics.
-func (b *MQTTBridge) PublishTelemetry(v VehicleMeta, snap provider.TelemetrySnapshot, collectorState, activity string) error {
+func (b *MQTTBridge) ensureDiscovered(v VehicleMeta) error {
 	b.mu.Lock()
 	already := b.discovered[v.ID]
 	if !already {
 		b.discovered[v.ID] = true
 	}
 	b.mu.Unlock()
-	if !already {
-		if err := b.PublishDiscovery(v); err != nil {
-			b.mu.Lock()
-			delete(b.discovered, v.ID)
-			b.mu.Unlock()
+	if already {
+		return nil
+	}
+	if err := b.PublishDiscovery(v); err != nil {
+		b.mu.Lock()
+		delete(b.discovered, v.ID)
+		b.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+// PublishTelemetry publishes discovery configs once per vehicle, then emits live state topics.
+func (b *MQTTBridge) PublishTelemetry(v VehicleMeta, snap provider.TelemetrySnapshot, collectorState, activity string) error {
+	if err := b.ensureDiscovered(v); err != nil {
+		return err
+	}
+	for _, msg := range BuildTelemetryMessages(v.ID, snap, collectorState, activity) {
+		if err := b.client.Publish(msg.Topic, msg.Retain, msg.Payload); err != nil {
 			return err
 		}
 	}
-	for _, msg := range BuildTelemetryMessages(v.ID, snap, collectorState, activity) {
+	return nil
+}
+
+// PublishCloudExtras publishes discovery configs once per vehicle, then emits cloud-extras
+// sensors (maintenance, traffic quota, OTA, sentry events, wallbox monthly kWh) and optional
+// decrypted overhead parking photo bytes.
+func (b *MQTTBridge) PublishCloudExtras(v VehicleMeta, extras CloudExtrasPayload) error {
+	if err := b.ensureDiscovered(v); err != nil {
+		return err
+	}
+	for _, msg := range BuildCloudExtrasMessages(v.ID, extras) {
 		if err := b.client.Publish(msg.Topic, msg.Retain, msg.Payload); err != nil {
 			return err
 		}

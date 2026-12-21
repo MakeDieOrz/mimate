@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/mimate/mimate/internal/provider"
 )
 
 func TestWebhookHMACAndAllowlist(t *testing.T) {
@@ -226,5 +229,60 @@ func TestMQTTClient311LoopbackPublishAndCommandDispatch(t *testing.T) {
 	}
 	if len(published) < 25 {
 		t.Fatalf("expected retained discovery publishes, got %d", len(published))
+	}
+}
+
+func TestBuildCloudExtrasMessagesAndPhoto(t *testing.T) {
+	monthKWh := 123.456
+	jpeg := []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02}
+	longSummary := strings.Repeat("更新", 200) // 400 runes -> must clamp to 255 runes
+
+	msgs := BuildCloudExtrasMessages(3, CloudExtrasPayload{
+		Maintenance: []provider.MaintenanceItem{
+			{Code: "BRAKE_FLUID", RemainingPct: 82.4},
+			{Code: "ENGINE_COOLANT", RemainingPct: 91.0},
+			{Code: "CABIN_AIR_FILTER", RemainingPct: 3.5}, // < 5.0 triggers maintenance_due ON
+			{Code: "HEPA_CABIN_FILTER", RemainingPct: 76.2},
+			{Code: "UNKNOWN_ITEM", RemainingPct: 50.0},
+		},
+		Traffic:             &provider.TrafficQuota{Surplus: 185},
+		OTA:                 &provider.OTADetails{DisplayVersion: "1.20.5", ShortDescription: longSummary},
+		SentryEvents:        &provider.SentryEventTotal{TotalCount: 9, DayCount: 2},
+		HomeChargerMonthKWh: &monthKWh,
+		OverheadPhotoJPEG:   jpeg,
+	})
+
+	got := make(map[string][]byte, len(msgs))
+	for _, m := range msgs {
+		if !m.Retain {
+			t.Fatalf("expected retained message for %s", m.Topic)
+		}
+		got[m.Topic] = m.Payload
+	}
+
+	checks := map[string]string{
+		"mimate/vehicles/3/maint_brake_fluid":      "82.4",
+		"mimate/vehicles/3/maint_coolant":          "91.0",
+		"mimate/vehicles/3/maint_cabin_filter":     "3.5",
+		"mimate/vehicles/3/maint_hepa_filter":      "76.2",
+		"mimate/vehicles/3/maintenance_due":        "ON",
+		"mimate/vehicles/3/traffic_surplus_days":   "185",
+		"mimate/vehicles/3/sentry_events_today":    "2",
+		"mimate/vehicles/3/home_charger_month_kwh": "123.46",
+	}
+	for topic, want := range checks {
+		if string(got[topic]) != want {
+			t.Fatalf("%s: got %q want %q", topic, string(got[topic]), want)
+		}
+	}
+	if !bytes.Equal(got["mimate/vehicles/3/photos/overhead"], jpeg) {
+		t.Fatalf("overhead photo JPEG bytes mismatch")
+	}
+	var ota map[string]string
+	if err := json.Unmarshal(got["mimate/vehicles/3/ota_state"], &ota); err != nil {
+		t.Fatalf("ota_state JSON invalid: %v", err)
+	}
+	if ota["installed_version"] != "1.20.5" || len([]rune(ota["release_summary"])) != 255 {
+		t.Fatalf("unexpected ota_state payload: ver=%q len=%d", ota["installed_version"], len([]rune(ota["release_summary"])))
 	}
 }

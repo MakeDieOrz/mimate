@@ -3,12 +3,25 @@ package collector
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/mimate/mimate/internal/engine"
 	"github.com/mimate/mimate/internal/provider"
 	"github.com/mimate/mimate/internal/storage"
 )
+
+var cstZone = time.FixedZone("CST", 8*3600)
+
+// BackfillReport summarizes a multi-month historical cloud backfill run.
+type BackfillReport struct {
+	Vehicles        int `json:"vehicles"`
+	TripsSynced     int `json:"trips_synced"`
+	ChargesSynced   int `json:"charges_synced"`
+	WallboxSessions int `json:"wallbox_sessions"`
+	PublicOrders    int `json:"public_orders"`
+	Reconciled      int `json:"reconciled"`
+}
 
 // SyncHistoryOnce performs an idempotent cloud-history & ecosystem sync across
 // all active accounts: vehicles, home wallbox chargers, public orders, inbox
@@ -24,6 +37,247 @@ func (r *Runner) SyncHistoryOnce(ctx context.Context) error {
 		r.syncAccountHistory(ctx, acct)
 	}
 	return nil
+}
+
+// BackfillHistory performs a deep idempotent multi-month backfill across all
+// active accounts: paginates public supercharging orders, scans historical
+// wallbox windows in 90-day chunks, iterates every available trip month and
+// charging month range, and reconciles the charging ledger.
+func (r *Runner) BackfillHistory(ctx context.Context) (BackfillReport, error) {
+	var report BackfillReport
+	accounts, err := r.store.ListActiveAccounts(ctx)
+	if err != nil {
+		return report, err
+	}
+	now := r.now()
+	todayCST := now.In(cstZone)
+
+	for _, acct := range accounts {
+		// 1. Discover/refresh vehicles.
+		var vehicles []provider.Vehicle
+		if err := r.withSessionRetry(ctx, acct.ID, func(sess provider.ServiceSession) error {
+			var lerr error
+			vehicles, lerr = r.client.ListVehicles(ctx, sess)
+			return lerr
+		}); err != nil {
+			continue
+		}
+		for _, v := range vehicles {
+			_, _ = r.store.UpsertVehicle(ctx, acct.ID, v)
+		}
+
+		// 2. Paginate public supercharging orders (pageSize=20, max 25 pages).
+		_ = r.withSessionRetry(ctx, acct.ID, func(sess provider.ServiceSession) error {
+			for page := 1; page <= 25; page++ {
+				orders, oerr := r.client.ListPublicChargeOrders(ctx, sess, page, 20)
+				if oerr != nil {
+					return oerr
+				}
+				if len(orders) == 0 {
+					break
+				}
+				for _, o := range orders {
+					if uerr := r.store.UpsertPublicChargeOrder(ctx, acct.ID, o); uerr == nil {
+						report.PublicOrders++
+					}
+				}
+				if len(orders) < 20 {
+					break
+				}
+			}
+			return nil
+		})
+
+		// 3. Scan home wallbox history in 90-day windows (up to ~2 years).
+		_ = r.withSessionRetry(ctx, acct.ID, func(sess provider.ServiceSession) error {
+			piles, perr := r.client.ListHomeChargers(ctx, sess)
+			if perr != nil {
+				return perr
+			}
+			for _, p := range piles {
+				var statsPtr *provider.HomeChargerStats
+				if st, serr := r.client.GetHomeChargerStats(ctx, sess, p.EquipmentID, now); serr == nil {
+					statsPtr = &st
+				}
+				boundVID := ""
+				if cars, cerr := r.client.ListHomeChargerVehicles(ctx, sess, p.EquipmentID); cerr == nil && len(cars) > 0 {
+					boundVID = cars[0].VID
+				}
+				chargerID, uerr := r.store.UpsertHomeCharger(ctx, acct.ID, p, statsPtr, boundVID)
+				if uerr != nil {
+					continue
+				}
+				end := now
+				emptyStreak := 0
+				for w := 0; w < 8; w++ {
+					start := end.AddDate(0, 0, -90)
+					hist, herr := r.client.ListHomeChargerHistory(ctx, sess, p.EquipmentID, start, end)
+					if herr != nil {
+						break
+					}
+					if len(hist) == 0 {
+						emptyStreak++
+						if emptyStreak >= 2 {
+							break
+						}
+					} else {
+						emptyStreak = 0
+						for _, h := range hist {
+							if serr := r.store.UpsertHomeChargerSession(ctx, chargerID, h); serr == nil {
+								report.WallboxSessions++
+							}
+						}
+					}
+					end = start
+				}
+			}
+			return nil
+		})
+
+		// 4. Per-vehicle multi-month trip & charge backfill + ledger reconciliation.
+		dbVehicles, verr := r.store.ListEnabledVehicles(ctx, acct.ID)
+		if verr != nil {
+			continue
+		}
+		for _, v := range dbVehicles {
+			started := r.now()
+			report.Vehicles++
+			vTrips := 0
+			vCharges := 0
+			vReconciled := 0
+			var firstErr error
+			recordErr := func(e error) {
+				if e != nil && firstErr == nil {
+					firstErr = e
+				}
+			}
+
+			seenTrips := make(map[string]bool)
+			recordErr(r.withSessionRetry(ctx, acct.ID, func(sess provider.ServiceSession) error {
+				yearMonths, merr := r.client.FetchTripMonths(ctx, sess, v.VID)
+				if merr != nil {
+					return merr
+				}
+				for _, ym := range yearMonths {
+					y, yerr := strconv.Atoi(ym.Year)
+					if yerr != nil || y < 2020 || y > 2100 {
+						continue
+					}
+					for _, ms := range ym.Months {
+						m, mparse := strconv.Atoi(ms)
+						if mparse != nil || m < 1 || m > 12 {
+							continue
+						}
+						// End-of-month date in CST, clamped to today CST.
+						eom := time.Date(y, time.Month(m+1), 0, 23, 59, 59, 0, cstZone)
+						if eom.After(todayCST) {
+							eom = todayCST
+						}
+						trips, terr := r.client.ListTrips(ctx, sess, v.VID, eom.Format("20060102"))
+						if terr != nil {
+							recordErr(terr)
+							continue
+						}
+						for _, t := range trips {
+							if t.ExternalID != "" && seenTrips[t.ExternalID] {
+								continue
+							}
+							if t.ExternalID != "" {
+								seenTrips[t.ExternalID] = true
+							}
+							tripID, needsDetail, uerr := r.store.UpsertTrip(ctx, v.ID, t, nil)
+							if uerr != nil {
+								continue
+							}
+							vTrips++
+							if needsDetail {
+								if detail, derr := r.client.GetTripDetail(ctx, sess, v.VID, t.ExternalID); derr == nil {
+									tripID, _, _ = r.store.UpsertTrip(ctx, v.ID, t, &detail)
+								}
+								if pts, perr := r.client.GetTripTrack(ctx, sess, v.VID, t.ExternalID); perr == nil && len(pts) > 0 {
+									_ = r.store.ReplaceTripPositions(ctx, tripID, v.ID, pts)
+								}
+							}
+						}
+					}
+				}
+				return nil
+			}))
+
+			seenCharges := make(map[string]bool)
+			recordErr(r.withSessionRetry(ctx, acct.ID, func(sess provider.ServiceSession) error {
+				rng, rerr := r.client.FetchChargeMonthRange(ctx, sess, v.VID)
+				if rerr != nil {
+					return rerr
+				}
+				if rng.BeginYear <= 0 || rng.BeginMonth <= 0 || rng.EndYear <= 0 || rng.EndMonth <= 0 {
+					return nil
+				}
+				y, m := rng.BeginYear, rng.BeginMonth
+				for i := 0; i < 120; i++ {
+					if y > rng.EndYear || (y == rng.EndYear && m > rng.EndMonth) {
+						break
+					}
+					monthStr := fmt.Sprintf("%04d%02d", y, m)
+					charges, cerr := r.client.ListCharges(ctx, sess, v.VID, monthStr)
+					if cerr != nil {
+						recordErr(cerr)
+					} else {
+						for _, ch := range charges {
+							if ch.ExternalID != "" && seenCharges[ch.ExternalID] {
+								continue
+							}
+							if ch.ExternalID != "" {
+								seenCharges[ch.ExternalID] = true
+							}
+							if _, uerr := r.store.UpsertChargeSession(ctx, v.ID, ch); uerr == nil {
+								vCharges++
+							}
+						}
+					}
+					m++
+					if m > 12 {
+						m = 1
+						y++
+					}
+				}
+				return nil
+			}))
+
+			if recCnt, rerr := r.store.ReconcileChargingLedger(ctx, v.ID, acct.ID); rerr == nil {
+				vReconciled = recCnt
+			} else {
+				recordErr(rerr)
+			}
+
+			report.TripsSynced += vTrips
+			report.ChargesSynced += vCharges
+			report.Reconciled += vReconciled
+
+			finished := r.now()
+			status := "ok"
+			errMsg := ""
+			totalItems := vTrips + vCharges + vReconciled
+			if firstErr != nil && totalItems == 0 {
+				status = "error"
+				errMsg = truncateErr(firstErr.Error())
+			} else if firstErr != nil {
+				errMsg = truncateErr(firstErr.Error())
+			}
+			vidCopy := v.ID
+			_ = r.store.RecordSyncRun(ctx, storage.SyncRunRecord{
+				VehicleID:    &vidCopy,
+				Stream:       "history_backfill",
+				Status:       status,
+				LatencyMS:    int(finished.Sub(started).Milliseconds()),
+				ItemsSynced:  totalItems,
+				ErrorMessage: errMsg,
+				StartedAt:    started,
+				FinishedAt:   finished,
+			})
+		}
+	}
+	return report, nil
 }
 
 func (r *Runner) syncAccountHistory(ctx context.Context, acct storage.AccountRecord) {
@@ -50,6 +304,7 @@ func (r *Runner) syncAccountHistory(ctx context.Context, acct storage.AccountRec
 	}
 
 	// 2. Account-level home wallbox chargers & history.
+	wallboxMonthKWh := make(map[string]float64)
 	_ = r.withSessionRetry(ctx, acct.ID, func(sess provider.ServiceSession) error {
 		piles, err := r.client.ListHomeChargers(ctx, sess)
 		if err != nil {
@@ -65,6 +320,9 @@ func (r *Runner) syncAccountHistory(ctx context.Context, acct storage.AccountRec
 			boundVID := ""
 			if cars, cerr := r.client.ListHomeChargerVehicles(ctx, sess, p.EquipmentID); cerr == nil && len(cars) > 0 {
 				boundVID = cars[0].VID
+			}
+			if statsPtr != nil {
+				wallboxMonthKWh[boundVID] = statsPtr.MonthKWh
 			}
 			chargerID, uerr := r.store.UpsertHomeCharger(ctx, acct.ID, p, statsPtr, boundVID)
 			if uerr != nil {
@@ -120,11 +378,19 @@ func (r *Runner) syncAccountHistory(ctx context.Context, acct storage.AccountRec
 		if !r.scheduler.ShouldAllow(v.ID, engine.JobHistorySync, r.now()) {
 			continue
 		}
-		r.syncVehicleHistory(ctx, acct.ID, v)
+		var wbKWh *float64
+		if val, ok := wallboxMonthKWh[v.VID]; ok {
+			cp := val
+			wbKWh = &cp
+		} else if val, ok := wallboxMonthKWh[""]; ok {
+			cp := val
+			wbKWh = &cp
+		}
+		r.syncVehicleHistory(ctx, acct.ID, v, wbKWh)
 	}
 }
 
-func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v storage.VehicleRecord) {
+func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v storage.VehicleRecord, homeChargerMonthKWh *float64) {
 	started := r.now()
 	vidPtr := &v.ID
 	synced := 0
@@ -134,6 +400,10 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 			firstErr = err
 		}
 	}
+	extras := CloudExtras{
+		HomeChargerMonthKWh: homeChargerMonthKWh,
+	}
+	hasExtras := homeChargerMonthKWh != nil
 
 	// Hardware configuration dictionary (sync once).
 	if cur, err := r.store.GetSyncCursor(ctx, v.ID, "vehicle_configs_synced"); err == nil && cur == "" {
@@ -200,6 +470,10 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 			return merr
 		}
 		synced += len(items)
+		if len(items) > 0 {
+			extras.Maintenance = items
+			hasExtras = true
+		}
 		return r.store.UpsertMaintenanceItems(ctx, v.ID, items)
 	}))
 
@@ -213,11 +487,31 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 		return r.store.UpsertADSummary(ctx, v.ID, ad)
 	}))
 
+	// Best-effort vehicle cellular traffic quota & sentry event totals for MQTT extras.
+	_ = r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
+		if quota, qerr := r.client.FetchTrafficQuota(ctx, sess, v.VID); qerr == nil {
+			qcp := quota
+			extras.Traffic = &qcp
+			hasExtras = true
+		}
+		if sentry, serr := r.client.FetchSentryEventTotal(ctx, sess, v.VID); serr == nil {
+			scp := sentry
+			extras.SentryEvents = &scp
+			hasExtras = true
+		}
+		return nil
+	})
+
 	// OTA version & change event logging.
 	recordErr(r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
 		ota, oerr := r.client.FetchOTADetails(ctx, sess, v.VID)
 		if oerr != nil {
 			return oerr
+		}
+		if ota.DisplayVersion != "" {
+			ocp := ota
+			extras.OTA = &ocp
+			hasExtras = true
 		}
 		prevVer, _ := r.store.GetSyncCursor(ctx, v.ID, "ota_version")
 		if ota.DisplayVersion != "" && ota.DisplayVersion != prevVer {
@@ -236,6 +530,8 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 	}))
 
 	// Cloud-cached parking photo metadata only (secretKey & signed URL never saved).
+	// If an OnCloudExtras hook is configured and a new OVERHEAD photo appears,
+	// decrypt it once in-memory and push the JPEG bytes downstream.
 	recordErr(r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
 		photos, perr := r.client.FetchParkingPhotos(ctx, sess, v.VID)
 		if perr != nil {
@@ -243,8 +539,26 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 		}
 		cnt, uerr := r.store.UpsertParkingPhotoMeta(ctx, v.ID, photos)
 		synced += cnt
+		if r.cfg.OnCloudExtras != nil {
+			lastObj, _ := r.store.GetSyncCursor(ctx, v.ID, "last_overhead_photo")
+			for _, p := range photos {
+				if p.PictureType != "OVERHEAD" || p.ObjectName == "" || p.ObjectName == lastObj {
+					continue
+				}
+				if jpegBytes, derr := r.client.DownloadAndDecryptParkingPhoto(ctx, p); derr == nil && len(jpegBytes) > 0 {
+					extras.OverheadPhotoJPEG = jpegBytes
+					hasExtras = true
+					_ = r.store.SetSyncCursor(ctx, v.ID, "last_overhead_photo", p.ObjectName)
+				}
+				break
+			}
+		}
 		return uerr
 	}))
+
+	if r.cfg.OnCloudExtras != nil && hasExtras {
+		r.cfg.OnCloudExtras(v, extras)
+	}
 
 	finished := r.now()
 	status := "ok"

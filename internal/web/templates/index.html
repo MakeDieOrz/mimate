@@ -6,18 +6,33 @@
   <title>MiMate · 控制台</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 2rem; }
-    .wrap { max-width: 960px; margin: 0 auto; }
-    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; border-bottom: 1px solid #334155; padding-bottom: 1rem; }
+    .wrap { max-width: 1080px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; border-bottom: 1px solid #334155; padding-bottom: 1rem; gap: 1rem; flex-wrap: wrap; }
+    .actions { display: flex; gap: .5rem; align-items: center; }
     h1 { font-size: 1.4rem; margin: 0; }
+    h2 { font-size: 1.05rem; margin: 0 0 .75rem; color: #f8fafc; }
+    h3 { font-size: .92rem; margin: .8rem 0 .4rem; color: #cbd5e1; }
     .badge { display: inline-block; font-size: .75rem; padding: .2rem .55rem; border-radius: 999px; background: #1e3a8a; color: #bfdbfe; margin-left: .4rem; }
+    .flash { background: #064e3b; border: 1px solid #10b981; color: #d1fae5; padding: .6rem .9rem; border-radius: 8px; margin-bottom: 1rem; font-size: .9rem; }
     .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 1.25rem; margin-bottom: 1rem; }
-    table { width: 100%; border-collapse: collapse; font-size: .9rem; }
-    th, td { text-align: left; padding: .6rem .5rem; border-bottom: 1px solid #334155; }
+    table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+    th, td { text-align: left; padding: .5rem .45rem; border-bottom: 1px solid #334155; vertical-align: middle; }
     th { color: #94a3b8; font-weight: 500; }
-    .btn { background: #334155; color: #f8fafc; border: 0; border-radius: 6px; padding: .45rem .8rem; cursor: pointer; font-size: .85rem; }
+    .btn { background: #334155; color: #f8fafc; border: 0; border-radius: 6px; padding: .4rem .75rem; cursor: pointer; font-size: .82rem; }
     .btn:hover { background: #475569; }
+    .btn-primary { background: #2563eb; }
+    .btn-primary:hover { background: #1d4ed8; }
+    .btn-danger { background: #991b1b; }
+    .btn-danger:hover { background: #7f1d1d; }
     a { color: #60a5fa; text-decoration: none; }
-    .muted { color: #94a3b8; font-size: .85rem; }
+    .muted { color: #94a3b8; font-size: .84rem; }
+    .form-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: .75rem; }
+    .inline-form { display: inline-flex; gap: .35rem; align-items: center; flex-wrap: wrap; }
+    input, select { background: #0f172a; color: #f8fafc; border: 1px solid #475569; border-radius: 6px; padding: .36rem .55rem; font-size: .82rem; }
+    input[type="number"] { width: 92px; }
+    .subcard { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: .85rem; margin-bottom: .75rem; }
+    .row-between { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; }
+    .chk { display: inline-flex; align-items: center; gap: .25rem; font-size: .8rem; color: #cbd5e1; }
   </style>
 </head>
 <body>
@@ -27,17 +42,25 @@
         <h1>MiMate <span class="badge">物理只读</span><span class="badge">休眠保护</span></h1>
         <div class="muted">图形与轨迹分析请使用 <a href="{{.GrafanaURL}}" target="_blank" rel="noopener">Grafana 看板</a></div>
       </div>
-      <form method="POST" action="/logout">
-        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <button class="btn" type="submit">退出登录</button>
-      </form>
+      <div class="actions">
+        <form method="POST" action="/admin/sync">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <button class="btn btn-primary" type="submit">立即同步云端历史</button>
+        </form>
+        <form method="POST" action="/logout">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <button class="btn" type="submit">退出登录</button>
+        </form>
+      </div>
     </header>
+
+    {{if .Flash}}<div class="flash">{{.Flash}}</div>{{end}}
 
     <div class="card">
       <h2>已绑定车辆</h2>
       <table>
         <thead>
-          <tr><th>ID</th><th>名称</th><th>车型</th><th>车牌</th><th>采集态</th><th>推断车态</th><th>来源</th></tr>
+          <tr><th>ID</th><th>名称</th><th>车型</th><th>车牌</th><th>采集态</th><th>推断车态</th><th>来源</th><th>操作</th></tr>
         </thead>
         <tbody>
           {{range .Vehicles}}
@@ -49,9 +72,15 @@
             <td><span class="badge">{{.CollectorState}}</span></td>
             <td>{{.VehicleActivity}}</td>
             <td>{{.OwnershipSource}}</td>
+            <td>
+              <form class="inline-form" method="POST" action="/admin/vehicles/{{.ID}}/wake">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <button class="btn" type="submit">唤醒轮询</button>
+              </form>
+            </td>
           </tr>
           {{else}}
-          <tr><td colspan="7" class="muted">暂无车辆数据（可使用 <code>mimate probe</code> 先完成账号与休眠验证）。</td></tr>
+          <tr><td colspan="8" class="muted">暂无车辆数据（可使用 <code>mimate probe</code> 先完成账号与休眠验证）。</td></tr>
           {{end}}
         </tbody>
       </table>
@@ -67,6 +96,133 @@
         平均耗时：<strong>{{printf "%.1f" .Health.AvgLatencyMS}} ms</strong>
       </p>
     </div>
+
+    {{if .HasAdmin}}
+    <div class="card">
+      <h2>地理围栏（Geofences）</h2>
+      <table>
+        <thead>
+          <tr><th>ID</th><th>名称</th><th>中心坐标 (WGS-84)</th><th>半径 (m)</th><th>绑定电价方案</th><th>操作</th></tr>
+        </thead>
+        <tbody>
+          {{range .Geofences}}
+          <tr>
+            <td>{{.ID}}</td>
+            <td>{{.Name}}</td>
+            <td>{{printf "%.5f" .CenterLat}}, {{printf "%.5f" .CenterLon}}</td>
+            <td>{{printf "%.0f" .RadiusMeters}}</td>
+            <td>{{if .TariffName}}{{.TariffName}}{{else}}<span class="muted">未绑定</span>{{end}}</td>
+            <td>
+              <form class="inline-form" method="POST" action="/admin/geofences/{{.ID}}/delete">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <button class="btn btn-danger" type="submit">删除</button>
+              </form>
+            </td>
+          </tr>
+          {{else}}
+          <tr><td colspan="6" class="muted">暂未配置地理围栏。</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+      <form class="form-row" method="POST" action="/admin/geofences">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input name="name" placeholder="围栏名称（如：家）" required>
+        <input name="center_lat" type="number" step="any" placeholder="纬度 WGS-84" required>
+        <input name="center_lon" type="number" step="any" placeholder="经度 WGS-84" required>
+        <input name="radius_meters" type="number" step="1" value="150" placeholder="半径m" required>
+        <select name="tariff_plan_id">
+          <option value="">不绑定电价</option>
+          {{range .TariffPlans}}
+          <option value="{{.ID}}">{{.Name}} ({{.Currency}})</option>
+          {{end}}
+        </select>
+        <button class="btn btn-primary" type="submit">添加围栏</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>分时电价方案（TOU Tariffs）</h2>
+      {{range .TariffPlans}}
+      <div class="subcard">
+        <div class="row-between">
+          <div><strong>{{.Name}}</strong> <span class="badge">{{.Currency}}</span> <span class="muted">{{.Description}}</span></div>
+          <form class="inline-form" method="POST" action="/admin/tariffs/{{.ID}}/delete">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <button class="btn btn-danger" type="submit">删除方案</button>
+          </form>
+        </div>
+        <table>
+          <thead><tr><th>标签</th><th>星期掩码</th><th>时段</th><th>单价 (/kWh)</th></tr></thead>
+          <tbody>
+            {{range .Periods}}
+            <tr>
+              <td>{{.Label}}</td>
+              <td>{{.DayMask}}</td>
+              <td>{{fmtMinute .StartMinute}} - {{fmtMinute .EndMinute}}</td>
+              <td>{{printf "%.4f" .PricePerKWh}}</td>
+            </tr>
+            {{else}}
+            <tr><td colspan="4" class="muted">暂无时段，请在下方添加。</td></tr>
+            {{end}}
+          </tbody>
+        </table>
+        <form class="form-row" method="POST" action="/admin/tariffs/{{.ID}}/periods">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+          <input name="label" placeholder="如：valley / peak" required>
+          <input name="day_mask" type="number" value="127" min="1" max="127" title="Mon(1)..Sun(64), 127=每天">
+          <input name="start_time" placeholder="00:00" value="00:00" size="6" required>
+          <input name="end_time" placeholder="07:00" value="07:00" size="6" required>
+          <input name="price_per_kwh" type="number" step="0.0001" placeholder="0.30" required>
+          <button class="btn" type="submit">添加时段</button>
+        </form>
+      </div>
+      {{else}}
+      <p class="muted">暂未配置分时电价方案。</p>
+      {{end}}
+      <form class="form-row" method="POST" action="/admin/tariffs">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input name="name" placeholder="方案名称（如：北京居民峰谷）" required>
+        <input name="currency" value="CNY" size="5">
+        <input name="description" placeholder="备注（可选）">
+        <button class="btn btn-primary" type="submit">创建方案</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>最近充电记录 · 实付补录</h2>
+      <table>
+        <thead>
+          <tr><th>ID</th><th>开始时间</th><th>地点 / 围栏</th><th>电量 (kWh)</th><th>来源优先级</th><th>当前费用</th><th>手工修正实付</th></tr>
+        </thead>
+        <tbody>
+          {{range .Charges}}
+          <tr>
+            <td>{{.ID}}</td>
+            <td>{{.StartedAt.Format "2006-01-02 15:04"}}</td>
+            <td>{{derefStr .LocationName}} / {{derefStr .GeofenceName}}</td>
+            <td>{{fmtFloat .EffectiveEnergyKWh 2}}</td>
+            <td><span class="badge">{{.EnergySourcePriority}}</span></td>
+            <td>{{fmtFloat .EffectiveCost 2}} {{.CostCurrency}}{{if .PointsUsed}} · 积分{{end}}</td>
+            <td>
+              <form class="inline-form" method="POST" action="/admin/charges/{{.ID}}/cost">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <input name="manual_cost" type="number" step="0.01" min="0" placeholder="实付金额" required>
+                <label class="chk"><input type="checkbox" name="points_used" {{if .PointsUsed}}checked{{end}}>积分</label>
+                <button class="btn" type="submit">保存</button>
+              </form>
+            </td>
+          </tr>
+          {{else}}
+          <tr><td colspan="7" class="muted">暂无充电记录。</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <div class="card">
+      <p class="muted">管理台写入功能未启用（需配置 <code>MIMATE_DATABASE_URL</code> 与主密钥启动）。</p>
+    </div>
+    {{end}}
   </div>
 </body>
 </html>
