@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mimate/mimate/internal/geo"
 	"github.com/mimate/mimate/internal/provider"
 	"github.com/mimate/mimate/internal/vault"
 )
@@ -94,6 +95,7 @@ type Store interface {
 	GetSyncCursor(ctx context.Context, vehicleID int64, stream string) (string, error)
 	SetSyncCursor(ctx context.Context, vehicleID int64, stream, val string) error
 	RecordSyncRun(ctx context.Context, run SyncRunRecord) error
+	RecalculateEnrichment(ctx context.Context) (EnrichmentReport, error)
 }
 
 // PGRepo implements Store against PostgreSQL with AES-256-GCM encrypted vault fields.
@@ -530,12 +532,18 @@ func (r *PGRepo) RecordParkingObservation(ctx context.Context, vehicleID int64, 
 		sentryAdd = dtSec
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
+		var gid *int64
+		if snap.WGS84Lat != nil && snap.WGS84Lon != nil {
+			if fences, ferr := r.ListGeofences(ctx); ferr == nil {
+				gid = matchGeofenceID(*snap.WGS84Lat, *snap.WGS84Lon, fences)
+			}
+		}
 		_, err = r.pool.Exec(ctx, `
 			INSERT INTO core.parking_sessions (
 				vehicle_id, started_at, start_soc, end_soc, start_range_km, end_range_km,
-				parking_spot, wgs84_lat, wgs84_lon, sentry_active_sec, source
-			) VALUES ($1, $2, $3, $3, $4, $4, NULLIF($5, ''), $6, $7, $8, 'telemetry')`,
-			vehicleID, snap.ObservedAt, snap.SOCPercent, snap.RangeKM, snap.ParkingSpot, snap.WGS84Lat, snap.WGS84Lon, sentryAdd)
+				parking_spot, wgs84_lat, wgs84_lon, geofence_id, sentry_active_sec, source
+			) VALUES ($1, $2, $3, $3, $4, $4, NULLIF($5, ''), $6, $7, $8, $9, 'telemetry')`,
+			vehicleID, snap.ObservedAt, snap.SOCPercent, snap.RangeKM, snap.ParkingSpot, snap.WGS84Lat, snap.WGS84Lon, gid, sentryAdd)
 		return err
 	}
 	if err != nil {
@@ -586,6 +594,7 @@ func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.
 	isNew := errors.Is(err, pgx.ErrNoRows)
 
 	var avgSpd, maxSpd, energyUsed, avgCons, adKM *float64
+	var sProv, sCity, sCode, eProv, eCity, eCode string
 	quality := "official"
 	if detail != nil {
 		avgSpd = detail.AvgSpeedKMH
@@ -602,7 +611,27 @@ func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.
 			}
 			adKM = &sum
 		}
+		var sLat, sLon, eLat, eLon float64
+		if detail.StartLat != nil && detail.StartLon != nil {
+			sLat, sLon = geo.NormalizeCoord(*detail.StartLat, *detail.StartLon, detail.GPSType)
+		}
+		if adm, ok := geo.MatchAdminDivision(sLat, sLon, detail.StartLocation); ok {
+			sProv, sCity, sCode = adm.Province, adm.City, adm.Adcode
+		}
+		if detail.EndLat != nil && detail.EndLon != nil {
+			eLat, eLon = geo.NormalizeCoord(*detail.EndLat, *detail.EndLon, detail.GPSType)
+		}
+		if adm, ok := geo.MatchAdminDivision(eLat, eLon, detail.EndLocation); ok {
+			eProv, eCity, eCode = adm.Province, adm.City, adm.Adcode
+		}
 		quality = "reconciled"
+	} else {
+		if adm, ok := geo.MatchAdminDivision(0, 0, trip.StartLocation); ok {
+			sProv, sCity, sCode = adm.Province, adm.City, adm.Adcode
+		}
+		if adm, ok := geo.MatchAdminDivision(0, 0, trip.EndLocation); ok {
+			eProv, eCity, eCode = adm.Province, adm.City, adm.Adcode
+		}
 	}
 
 	var id int64
@@ -610,8 +639,14 @@ func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.
 		INSERT INTO core.trips (
 			vehicle_id, source, external_id, quality, started_at, ended_at,
 			duration_sec, distance_km, energy_used_kwh, avg_consumption, avg_speed_kmh, max_speed_kmh, assisted_drive_km,
+			start_province, start_city, start_adcode, end_province, end_city, end_adcode,
 			observed_at, received_at, reconciled_at
-		) VALUES ($1, 'cloud_history', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $4, now(), now())
+		) VALUES (
+			$1, 'cloud_history', $2, $3, $4, $5,
+			$6, $7, $8, $9, $10, $11, $12,
+			NULLIF($13, ''), NULLIF($14, ''), NULLIF($15, ''), NULLIF($16, ''), NULLIF($17, ''), NULLIF($18, ''),
+			$4, now(), now()
+		)
 		ON CONFLICT (vehicle_id, external_id) WHERE external_id IS NOT NULL DO UPDATE SET
 			quality = CASE WHEN EXCLUDED.avg_speed_kmh IS NOT NULL THEN 'reconciled' ELSE core.trips.quality END,
 			ended_at = COALESCE(EXCLUDED.ended_at, core.trips.ended_at),
@@ -622,10 +657,17 @@ func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.
 			avg_speed_kmh = COALESCE(EXCLUDED.avg_speed_kmh, core.trips.avg_speed_kmh),
 			max_speed_kmh = COALESCE(EXCLUDED.max_speed_kmh, core.trips.max_speed_kmh),
 			assisted_drive_km = COALESCE(EXCLUDED.assisted_drive_km, core.trips.assisted_drive_km),
+			start_province = COALESCE(NULLIF(EXCLUDED.start_province, ''), core.trips.start_province),
+			start_city = COALESCE(NULLIF(EXCLUDED.start_city, ''), core.trips.start_city),
+			start_adcode = COALESCE(NULLIF(EXCLUDED.start_adcode, ''), core.trips.start_adcode),
+			end_province = COALESCE(NULLIF(EXCLUDED.end_province, ''), core.trips.end_province),
+			end_city = COALESCE(NULLIF(EXCLUDED.end_city, ''), core.trips.end_city),
+			end_adcode = COALESCE(NULLIF(EXCLUDED.end_adcode, ''), core.trips.end_adcode),
 			reconciled_at = now()
 		RETURNING id`,
 		vehicleID, trip.ExternalID, quality, trip.StartedAt, trip.EndedAt,
 		int(trip.DurationSec), trip.DistanceKM, energyUsed, avgCons, avgSpd, maxSpd, adKM,
+		sProv, sCity, sCode, eProv, eCity, eCode,
 	).Scan(&id)
 	return id, isNew || (!hasDetail && detail != nil), err
 }

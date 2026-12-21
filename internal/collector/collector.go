@@ -10,6 +10,7 @@ import (
 	"github.com/mimate/mimate/internal/engine"
 	"github.com/mimate/mimate/internal/provider"
 	"github.com/mimate/mimate/internal/provider/xiaomi"
+	"github.com/mimate/mimate/internal/publisher"
 	"github.com/mimate/mimate/internal/storage"
 	"github.com/mimate/mimate/internal/vault"
 )
@@ -41,6 +42,7 @@ type Config struct {
 	Now                 func() time.Time
 	OnTelemetry         func(v storage.VehicleRecord, snap provider.TelemetrySnapshot, collectorState, activity string)
 	OnCloudExtras       func(v storage.VehicleRecord, extras CloudExtras)
+	OnEvent             func(evt publisher.Event)
 }
 
 // DefaultConfig returns battery-friendly default daemon intervals.
@@ -95,6 +97,18 @@ func (r *Runner) now() time.Time {
 	return r.cfg.Now().UTC()
 }
 
+func (r *Runner) emitEvent(evtType string, vehicleID int64, payload map[string]interface{}) {
+	if r.cfg.OnEvent == nil {
+		return
+	}
+	r.cfg.OnEvent(publisher.Event{
+		Type:      evtType,
+		VehicleID: vehicleID,
+		Timestamp: r.now(),
+		Payload:   payload,
+	})
+}
+
 func (r *Runner) getCachedSession(accountID int64) (provider.ServiceSession, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -140,6 +154,10 @@ func (r *Runner) ensureSession(ctx context.Context, accountID int64, staleToken 
 		if err != nil {
 			if errors.Is(err, xiaomi.ErrReauthRequired) || errors.Is(err, xiaomi.ErrIdentityMismatch) {
 				_ = r.store.MarkAccountStatus(ctx, accountID, "auth_expired", "reauth_required")
+				r.emitEvent("auth_expired", 0, map[string]interface{}{
+					"account_id": accountID,
+					"reason":     "reauth_required",
+				})
 			}
 			return err
 		}

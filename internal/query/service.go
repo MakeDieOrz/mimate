@@ -164,6 +164,61 @@ type SystemHealth struct {
 	LastErrorMessage *string    `json:"last_error_message,omitempty"`
 }
 
+// MaintenanceSummary describes a vehicle consumable status from analytics.v_maintenance.
+type MaintenanceSummary struct {
+	VehicleID       int64     `json:"vehicle_id"`
+	DisplayName     string    `json:"display_name"`
+	Code            string    `json:"code"`
+	Name            string    `json:"name"`
+	RemainingPct    float64   `json:"remaining_pct"`
+	NeedMaintenance bool      `json:"need_maintenance"`
+	WarningTip      string    `json:"warning_tip,omitempty"`
+	ResetMode       string    `json:"reset_mode,omitempty"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+// HomeChargerSummary describes a bound residential wallbox from analytics.v_home_chargers.
+type HomeChargerSummary struct {
+	ID                int64     `json:"id"`
+	Name              string    `json:"name"`
+	Model             string    `json:"model,omitempty"`
+	FirmwareVersion   string    `json:"firmware_version,omitempty"`
+	OnlineStatus      int       `json:"online_status"`
+	SignalLevel       int       `json:"signal_level"`
+	ClockChargeStatus *int      `json:"clock_charge_status,omitempty"`
+	MonthKWh          *float64  `json:"month_kwh,omitempty"`
+	YearKWh           *float64  `json:"year_kwh,omitempty"`
+	BoundVID          string    `json:"bound_vid,omitempty"`
+	UpdatedAt         time.Time `json:"updated_at"`
+}
+
+// ADProgressEntry describes a daily assisted-driving snapshot from analytics.v_ad_progress.
+type ADProgressEntry struct {
+	VehicleID      int64     `json:"vehicle_id"`
+	DisplayName    string    `json:"display_name"`
+	SnapshotDate   time.Time `json:"snapshot_date"`
+	ActiveDays     int       `json:"active_days"`
+	TotalMileageKM float64   `json:"total_mileage_km"`
+	HNOAMileageKM  float64   `json:"hnoa_mileage_km"`
+	CNOAMileageKM  float64   `json:"cnoa_mileage_km"`
+	NOAMileageKM   float64   `json:"noa_mileage_km"`
+	LCCMileageKM   float64   `json:"lcc_mileage_km"`
+	ACCMileageKM   float64   `json:"acc_mileage_km"`
+	ParkingCount   int       `json:"parking_count"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+// VehicleEventSummary describes a deduplicated notification or OTA event from analytics.v_vehicle_events.
+type VehicleEventSummary struct {
+	ID         int64     `json:"id"`
+	VehicleID  *int64    `json:"vehicle_id,omitempty"`
+	Source     string    `json:"source"`
+	Category   string    `json:"category,omitempty"`
+	Title      string    `json:"title,omitempty"`
+	Content    string    `json:"content,omitempty"`
+	OccurredAt time.Time `json:"occurred_at"`
+}
+
 // Querier is the unified read-only query layer shared by Web API, CLI, and MCP.
 type Querier interface {
 	ListVehicles(ctx context.Context) ([]VehicleSummary, error)
@@ -173,6 +228,10 @@ type Querier interface {
 	GetEfficiencyStats(ctx context.Context, vehicleID int64, limit int) ([]EfficiencyStat, error)
 	GetParkingDrain(ctx context.Context, vehicleID int64, days int) ([]DrainSummary, error)
 	GetFootprintSummary(ctx context.Context, vehicleID int64) ([]FootprintEntry, error)
+	GetMaintenance(ctx context.Context, vehicleID int64) ([]MaintenanceSummary, error)
+	ListHomeChargers(ctx context.Context) ([]HomeChargerSummary, error)
+	GetADProgress(ctx context.Context, vehicleID int64, limit int) ([]ADProgressEntry, error)
+	QueryVehicleEvents(ctx context.Context, vehicleID int64, limit int) ([]VehicleEventSummary, error)
 	GetSystemHealth(ctx context.Context) (SystemHealth, error)
 }
 
@@ -399,6 +458,101 @@ func (q *PGQuerier) GetFootprintSummary(ctx context.Context, vehicleID int64) ([
 	return out, rows.Err()
 }
 
+func (q *PGQuerier) GetMaintenance(ctx context.Context, vehicleID int64) ([]MaintenanceSummary, error) {
+	rows, err := q.pool.Query(ctx, `
+		SELECT vehicle_id, display_name, code, name, remaining_pct, need_maintenance, warning_tip, reset_mode, updated_at
+		FROM analytics.v_maintenance
+		WHERE ($1::bigint = 0 OR vehicle_id = $1)
+		ORDER BY vehicle_id, remaining_pct ASC`, vehicleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MaintenanceSummary
+	for rows.Next() {
+		var m MaintenanceSummary
+		if err := rows.Scan(&m.VehicleID, &m.DisplayName, &m.Code, &m.Name, &m.RemainingPct, &m.NeedMaintenance, &m.WarningTip, &m.ResetMode, &m.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (q *PGQuerier) ListHomeChargers(ctx context.Context) ([]HomeChargerSummary, error) {
+	rows, err := q.pool.Query(ctx, `
+		SELECT id, name, model, firmware_version, online_status, signal_level, clock_charge_status, month_kwh, year_kwh, bound_vid, updated_at
+		FROM analytics.v_home_chargers
+		ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []HomeChargerSummary
+	for rows.Next() {
+		var h HomeChargerSummary
+		if err := rows.Scan(&h.ID, &h.Name, &h.Model, &h.FirmwareVersion, &h.OnlineStatus, &h.SignalLevel, &h.ClockChargeStatus, &h.MonthKWh, &h.YearKWh, &h.BoundVID, &h.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+func (q *PGQuerier) GetADProgress(ctx context.Context, vehicleID int64, limit int) ([]ADProgressEntry, error) {
+	if limit <= 0 || limit > 365 {
+		limit = 30
+	}
+	rows, err := q.pool.Query(ctx, `
+		SELECT vehicle_id, display_name, snapshot_date, active_days, total_mileage_km,
+		       hnoa_mileage_km, cnoa_mileage_km, noa_mileage_km, lcc_mileage_km, acc_mileage_km,
+		       parking_count, updated_at
+		FROM analytics.v_ad_progress
+		WHERE ($1::bigint = 0 OR vehicle_id = $1)
+		ORDER BY snapshot_date DESC
+		LIMIT $2`, vehicleID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ADProgressEntry
+	for rows.Next() {
+		var a ADProgressEntry
+		if err := rows.Scan(&a.VehicleID, &a.DisplayName, &a.SnapshotDate, &a.ActiveDays, &a.TotalMileageKM,
+			&a.HNOAMileageKM, &a.CNOAMileageKM, &a.NOAMileageKM, &a.LCCMileageKM, &a.ACCMileageKM,
+			&a.ParkingCount, &a.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (q *PGQuerier) QueryVehicleEvents(ctx context.Context, vehicleID int64, limit int) ([]VehicleEventSummary, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 20
+	}
+	rows, err := q.pool.Query(ctx, `
+		SELECT id, vehicle_id, source, category, title, content, occurred_at
+		FROM analytics.v_vehicle_events
+		WHERE ($1::bigint = 0 OR vehicle_id IS NULL OR vehicle_id = $1)
+		ORDER BY occurred_at DESC
+		LIMIT $2`, vehicleID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []VehicleEventSummary
+	for rows.Next() {
+		var e VehicleEventSummary
+		if err := rows.Scan(&e.ID, &e.VehicleID, &e.Source, &e.Category, &e.Title, &e.Content, &e.OccurredAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 func (q *PGQuerier) GetSystemHealth(ctx context.Context) (SystemHealth, error) {
 	var h SystemHealth
 	err := q.pool.QueryRow(ctx, `
@@ -426,9 +580,13 @@ type MemoryQuerier struct {
 	Trips      []TripSummary
 	Charges    []ChargeSummary
 	Efficiency []EfficiencyStat
-	Drain      []DrainSummary
-	Footprint  []FootprintEntry
-	Health     SystemHealth
+	Drain        []DrainSummary
+	Footprint    []FootprintEntry
+	Maintenance  []MaintenanceSummary
+	HomeChargers []HomeChargerSummary
+	ADProgress   []ADProgressEntry
+	Events       []VehicleEventSummary
+	Health       SystemHealth
 }
 
 // NewMockQuerier builds a realistic read-only sample dataset (zero real user data).
@@ -496,6 +654,18 @@ func NewMockQuerier() *MemoryQuerier {
 		Footprint: []FootprintEntry{
 			{VehicleID: 1, Province: str("Shanghai"), City: "Shanghai", Adcode: str("310000"), VisitCount: 42, FirstVisited: now.AddDate(0, -3, 0), LastVisitedAt: now},
 		},
+		Maintenance: []MaintenanceSummary{
+			{VehicleID: 1, DisplayName: "Demo SU7 Max", Code: "CABIN_AIR_FILTER", Name: "空调滤芯", RemainingPct: 78.5, NeedMaintenance: false, UpdatedAt: now},
+		},
+		HomeChargers: []HomeChargerSummary{
+			{ID: 1, Name: "Demo Home Wallbox", Model: "7kW", OnlineStatus: 1, SignalLevel: 4, MonthKWh: f64(142.5), YearKWh: f64(1680.2), UpdatedAt: now},
+		},
+		ADProgress: []ADProgressEntry{
+			{VehicleID: 1, DisplayName: "Demo SU7 Max", SnapshotDate: now, ActiveDays: 65, TotalMileageKM: 1840.2, HNOAMileageKM: 1120.0, CNOAMileageKM: 320.2, NOAMileageKM: 1440.2, LCCMileageKM: 400.0, ParkingCount: 38, UpdatedAt: now},
+		},
+		Events: []VehicleEventSummary{
+			{ID: 1, VehicleID: func(v int64) *int64 { return &v }(1), Source: "ota", Category: "ota_update", Title: "OTA 1.20.0", Content: "Sample release note", OccurredAt: now.Add(-24 * time.Hour)},
+		},
 		Health: SystemHealth{
 			TotalRunsLast24h: 48, ErrorRunsLast24h: 0, RateLimited24h: 0, AuthExpired24h: 0,
 			AvgLatencyMS: 185.5, LastSyncAt: &now,
@@ -528,6 +698,18 @@ func (m *MemoryQuerier) GetParkingDrain(context.Context, int64, int) ([]DrainSum
 }
 func (m *MemoryQuerier) GetFootprintSummary(context.Context, int64) ([]FootprintEntry, error) {
 	return m.Footprint, nil
+}
+func (m *MemoryQuerier) GetMaintenance(context.Context, int64) ([]MaintenanceSummary, error) {
+	return m.Maintenance, nil
+}
+func (m *MemoryQuerier) ListHomeChargers(context.Context) ([]HomeChargerSummary, error) {
+	return m.HomeChargers, nil
+}
+func (m *MemoryQuerier) GetADProgress(context.Context, int64, int) ([]ADProgressEntry, error) {
+	return m.ADProgress, nil
+}
+func (m *MemoryQuerier) QueryVehicleEvents(context.Context, int64, int) ([]VehicleEventSummary, error) {
+	return m.Events, nil
 }
 func (m *MemoryQuerier) GetSystemHealth(context.Context) (SystemHealth, error) {
 	return m.Health, nil

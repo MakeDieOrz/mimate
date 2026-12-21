@@ -37,6 +37,7 @@ type AdminStore interface {
 	AddTariffPeriod(ctx context.Context, planID int64, label string, dayMask, startMin, endMin int, pricePerKWh float64) (int64, error)
 	DeleteTariffPlan(ctx context.Context, id int64) error
 	UpdateChargeManualCost(ctx context.Context, chargeID int64, manualCost float64, pointsUsed bool) error
+	RecalculateEnrichment(ctx context.Context) (storage.EnrichmentReport, error)
 }
 
 var _ AdminStore = (*storage.PGRepo)(nil)
@@ -150,6 +151,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /admin/charges/{id}/cost", s.handleAdminUpdateChargeCost)
 	s.mux.HandleFunc("POST /admin/vehicles/{id}/wake", s.handleAdminWakeVehicle)
 	s.mux.HandleFunc("POST /admin/sync", s.handleAdminSync)
+	s.mux.HandleFunc("POST /admin/recalculate", s.handleAdminRecalculate)
 
 	// Read-only Bearer-authenticated API.
 	s.mux.HandleFunc("GET /api/v1/vehicles", s.requireBearer(s.cfg.APIToken, s.handleListVehicles))
@@ -157,6 +159,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/trips", s.requireBearer(s.cfg.APIToken, s.handleTrips))
 	s.mux.HandleFunc("GET /api/v1/charges", s.requireBearer(s.cfg.APIToken, s.handleCharges))
 	s.mux.HandleFunc("GET /api/v1/drain", s.requireBearer(s.cfg.APIToken, s.handleDrain))
+	s.mux.HandleFunc("GET /api/v1/maintenance", s.requireBearer(s.cfg.APIToken, s.handleMaintenance))
+	s.mux.HandleFunc("GET /api/v1/home-chargers", s.requireBearer(s.cfg.APIToken, s.handleHomeChargers))
+	s.mux.HandleFunc("GET /api/v1/ad-progress", s.requireBearer(s.cfg.APIToken, s.handleADProgress))
+	s.mux.HandleFunc("GET /api/v1/events", s.requireBearer(s.cfg.APIToken, s.handleEvents))
 	s.mux.HandleFunc("GET /api/v1/health", s.requireBearer(s.cfg.APIToken, s.handleHealth))
 
 	// Sleep-safe wake-hint endpoint (uses dedicated WakeToken or falls back to APIToken only if configured separately).
@@ -475,6 +481,22 @@ func (s *Server) handleAdminSync(w http.ResponseWriter, r *http.Request) {
 	redirectMsg(w, r, "已触发一次云端历史同步（后台执行）")
 }
 
+func (s *Server) handleAdminRecalculate(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.admin == nil {
+		http.Error(w, "admin store not configured", http.StatusServiceUnavailable)
+		return
+	}
+	rep, err := s.admin.RecalculateEnrichment(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	redirectMsg(w, r, fmt.Sprintf("重算完成：行程 %d · 停车 %d · 充电围栏 %d · 电费 %d", rep.TripsEnriched, rep.ParkingEnriched, rep.ChargesGeofenced, rep.ChargesPriced))
+}
+
 func parseHHMMMinute(s string) (int, error) {
 	s = strings.TrimSpace(s)
 	if strings.Contains(s, ":") {
@@ -556,6 +578,47 @@ func (s *Server) handleDrain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, drain)
+}
+
+func (s *Server) handleMaintenance(w http.ResponseWriter, r *http.Request) {
+	vid, _ := strconv.ParseInt(r.URL.Query().Get("vehicle_id"), 10, 64)
+	items, err := s.querier.GetMaintenance(r.Context(), vid)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleHomeChargers(w http.ResponseWriter, r *http.Request) {
+	chargers, err := s.querier.ListHomeChargers(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, chargers)
+}
+
+func (s *Server) handleADProgress(w http.ResponseWriter, r *http.Request) {
+	vid, _ := strconv.ParseInt(r.URL.Query().Get("vehicle_id"), 10, 64)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	entries, err := s.querier.GetADProgress(r.Context(), vid, limit)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, entries)
+}
+
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	vid, _ := strconv.ParseInt(r.URL.Query().Get("vehicle_id"), 10, 64)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	events, err := s.querier.QueryVehicleEvents(r.Context(), vid, limit)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, events)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

@@ -96,9 +96,10 @@ type fakeAdminStore struct {
 	geofences map[int64]storage.GeofenceRecord
 	tariffs   map[int64]storage.TariffPlanRecord
 	nextID    int64
-	chargeID  int64
-	chargeFee float64
-	points    bool
+	chargeID    int64
+	chargeFee   float64
+	points      bool
+	recalcCount int
 }
 
 func newFakeAdminStore() *fakeAdminStore {
@@ -156,6 +157,10 @@ func (f *fakeAdminStore) UpdateChargeManualCost(_ context.Context, chargeID int6
 	f.chargeFee = manualCost
 	f.points = pointsUsed
 	return nil
+}
+func (f *fakeAdminStore) RecalculateEnrichment(_ context.Context) (storage.EnrichmentReport, error) {
+	f.recalcCount++
+	return storage.EnrichmentReport{TripsEnriched: 2, ChargesPriced: 1}, nil
 }
 
 func extractCSRF(t *testing.T, html string) string {
@@ -284,5 +289,45 @@ func TestAdminGeofenceTariffManualCostCSRF(t *testing.T) {
 	case <-syncCalled:
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for admin sync trigger")
+	}
+
+	// 5. CSRF-protected recalculate enrichment endpoint.
+	if rw := postForm("/admin/recalculate", url.Values{"csrf_token": {"bad"}}); rw.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for bad CSRF on recalculate, got %d", rw.Code)
+	}
+	if rw := postForm("/admin/recalculate", url.Values{"csrf_token": {csrf}}); rw.Code != http.StatusSeeOther {
+		t.Fatalf("recalculate failed: %d %s", rw.Code, rw.Body.String())
+	}
+	if admin.recalcCount != 1 {
+		t.Fatalf("expected recalcCount=1, got %d", admin.recalcCount)
+	}
+}
+
+func TestV05ReadOnlyAPIEndpoints(t *testing.T) {
+	srv, err := NewServer(Config{
+		AdminUser:     "admin",
+		AdminPassword: "strong-password-123",
+		APIToken:      "ro-token",
+	}, query.NewMockQuerier(), nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	h := srv.Handler()
+	for _, tc := range []struct {
+		path string
+		want string
+	}{
+		{"/api/v1/maintenance", "CABIN_AIR_FILTER"},
+		{"/api/v1/home-chargers", "Demo Home Wallbox"},
+		{"/api/v1/ad-progress", "total_mileage_km"},
+		{"/api/v1/events", "OTA 1.20.0"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.Header.Set("Authorization", "Bearer ro-token")
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, req)
+		if rw.Code != http.StatusOK || !strings.Contains(rw.Body.String(), tc.want) {
+			t.Fatalf("GET %s: code=%d body=%s", tc.path, rw.Code, rw.Body.String())
+		}
 	}
 }

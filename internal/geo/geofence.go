@@ -51,3 +51,47 @@ func PointInPolygon(lat, lon float64, polygon []Point) bool {
 	}
 	return inside
 }
+
+// GeofenceSpec describes a circle or polygon geofence for matching.
+type GeofenceSpec struct {
+	ID           int64
+	Kind         string // "circle" or "polygon"
+	CenterLat    float64
+	CenterLon    float64
+	RadiusMeters float64
+	Polygon      []Point
+}
+
+// MatchGeofence returns the most specific matching geofence ID for (lat, lon).
+// When multiple geofences overlap, the smallest-radius circle wins; polygons
+// act as a fallback when no circle matches.
+func MatchGeofence(lat, lon float64, fences []GeofenceSpec) (int64, bool) {
+	var bestCircleID int64
+	bestRadius := math.Inf(1)
+	var polygonID int64
+	hasPolygon := false
+
+	for _, f := range fences {
+		switch f.Kind {
+		case "circle", "":
+			if f.RadiusMeters > 0 && PointInCircle(lat, lon, f.CenterLat, f.CenterLon, f.RadiusMeters) {
+				if f.RadiusMeters < bestRadius {
+					bestRadius = f.RadiusMeters
+					bestCircleID = f.ID
+				}
+			}
+		case "polygon":
+			if !hasPolygon && PointInPolygon(lat, lon, f.Polygon) {
+				polygonID = f.ID
+				hasPolygon = true
+			}
+		}
+	}
+	if bestCircleID != 0 {
+		return bestCircleID, true
+	}
+	if hasPolygon {
+		return polygonID, true
+	}
+	return 0, false
+}

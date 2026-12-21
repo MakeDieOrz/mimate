@@ -11,6 +11,7 @@ import (
 	"github.com/mimate/mimate/internal/engine"
 	"github.com/mimate/mimate/internal/provider"
 	"github.com/mimate/mimate/internal/provider/xiaomi"
+	"github.com/mimate/mimate/internal/publisher"
 	"github.com/mimate/mimate/internal/storage"
 	"github.com/mimate/mimate/internal/vault"
 )
@@ -51,6 +52,7 @@ type memStore struct {
 	cursors       map[string]string
 	syncRuns      []storage.SyncRunRecord
 	configsCount  int
+	enrichCount   int
 }
 
 func newMemStore() *memStore {
@@ -333,6 +335,12 @@ func (m *memStore) RecordSyncRun(_ context.Context, run storage.SyncRunRecord) e
 	defer m.mu.Unlock()
 	m.syncRuns = append(m.syncRuns, run)
 	return nil
+}
+func (m *memStore) RecalculateEnrichment(_ context.Context) (storage.EnrichmentReport, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.enrichCount++
+	return storage.EnrichmentReport{}, nil
 }
 
 type fakeCloud struct {
@@ -696,5 +704,76 @@ func TestBackfillHistoryMultiMonthAndCloudExtrasHook(t *testing.T) {
 	}
 	if extrasCalls[0].HomeChargerMonthKWh == nil || *extrasCalls[0].HomeChargerMonthKWh != 100 {
 		t.Fatalf("expected home charger monthly kWh=100, got %+v", extrasCalls[0].HomeChargerMonthKWh)
+	}
+}
+
+func TestCollectorWebhookEventsDedupAndAuthAlert(t *testing.T) {
+	store := newMemStore()
+	_, _ = store.UpsertAccountWithCredentials(context.Background(),
+		storage.AccountRecord{Label: "test", LoginMode: "shared", DeviceID: "dev1"},
+		provider.AccountCredentials{PassToken: "pt", UserID: "u1", DeviceID: "dev1"},
+		&provider.ServiceSession{ServiceToken: "tok", CUserID: "cu"},
+	)
+
+	var mu sync.Mutex
+	var events []publisher.Event
+	onEvent := func(evt publisher.Event) {
+		mu.Lock()
+		events = append(events, evt)
+		mu.Unlock()
+	}
+
+	cloud := &fakeCloud{
+		vehicles: []provider.Vehicle{{VID: "VID1", Name: "Car1"}},
+		maint: []provider.MaintenanceItem{
+			{Code: "CABIN_AIR_FILTER", Name: "空调滤芯", RemainingPct: 3.0, NeedMaintenance: true},
+		},
+	}
+	tNow := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	r := NewRunner(store, cloud, engine.NewSleepSafeScheduler(engine.DefaultConfig()), vault.NewAccountLocker(), Config{
+		Now:     func() time.Time { return tNow },
+		OnEvent: onEvent,
+	})
+
+	// Run twice -> maintenance_due, sentry_event, ota_update must each fire exactly ONCE.
+	_ = r.SyncHistoryOnce(context.Background())
+	_ = r.SyncHistoryOnce(context.Background())
+
+	if store.enrichCount != 2 {
+		t.Fatalf("expected RecalculateEnrichment called after each sync, got %d", store.enrichCount)
+	}
+
+	mu.Lock()
+	counts := map[string]int{}
+	for _, e := range events {
+		counts[e.Type]++
+	}
+	mu.Unlock()
+
+	for _, kind := range []string{"maintenance_due", "sentry_event", "ota_update"} {
+		if counts[kind] != 1 {
+			t.Fatalf("expected event %s count=1 across 2 syncs, got %d (all=%v)", kind, counts[kind], counts)
+		}
+	}
+
+	// Verify auth_expired event on reauth failure (zero secrets in payload).
+	store2 := newMemStore()
+	acct2, _ := store2.UpsertAccountWithCredentials(context.Background(),
+		storage.AccountRecord{Label: "exp", LoginMode: "shared", DeviceID: "dev2"},
+		provider.AccountCredentials{PassToken: "pt-secret", UserID: "u2", DeviceID: "dev2"},
+		nil,
+	)
+	_, _ = store2.UpsertVehicle(context.Background(), acct2, provider.Vehicle{VID: "VID2", Name: "Car2"})
+	var authEvents []publisher.Event
+	r2 := NewRunner(store2, &fakeCloud{renewErr: xiaomi.ErrReauthRequired}, engine.NewSleepSafeScheduler(engine.DefaultConfig()), vault.NewAccountLocker(), Config{
+		Now:     func() time.Time { return tNow },
+		OnEvent: func(e publisher.Event) { authEvents = append(authEvents, e) },
+	})
+	_ = r2.PollOnce(context.Background())
+	if len(authEvents) != 1 || authEvents[0].Type != "auth_expired" {
+		t.Fatalf("expected 1 auth_expired event, got %+v", authEvents)
+	}
+	if _, leak := authEvents[0].Payload["pass_token"]; leak {
+		t.Fatal("secret leaked into auth_expired event payload")
 	}
 }

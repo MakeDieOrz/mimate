@@ -19,7 +19,9 @@ func TestMCPStdioAndToolsCall(t *testing.T) {
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_vehicle_status","arguments":{"vehicle_id":1}}}`,
-		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nonexistent","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_maintenance","arguments":{"vehicle_id":1}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"list_home_chargers","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"nonexistent","arguments":{}}}`,
 	}, "\n") + "\n"
 
 	var out bytes.Buffer
@@ -28,8 +30,8 @@ func TestMCPStdioAndToolsCall(t *testing.T) {
 	}
 
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 4 {
-		t.Fatalf("expected 4 responses (notification skipped), got %d: %s", len(lines), out.String())
+	if len(lines) != 6 {
+		t.Fatalf("expected 6 responses (notification skipped), got %d: %s", len(lines), out.String())
 	}
 
 	var listResp struct {
@@ -40,17 +42,23 @@ func TestMCPStdioAndToolsCall(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[1]), &listResp); err != nil {
 		t.Fatalf("decode tools/list: %v", err)
 	}
-	if len(listResp.Result.Tools) != 8 {
-		t.Fatalf("expected 8 read-only tools, got %d", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 12 {
+		t.Fatalf("expected 12 read-only tools, got %d", len(listResp.Result.Tools))
 	}
 
 	// Ensure no secrets appear in vehicle status tool output.
 	if strings.Contains(strings.ToLower(lines[2]), "passtoken") || strings.Contains(strings.ToLower(lines[2]), "servicetoken") {
 		t.Fatalf("credential leak detected in tool output: %s", lines[2])
 	}
+	if !strings.Contains(lines[3], "CABIN_AIR_FILTER") {
+		t.Fatalf("expected maintenance tool output, got: %s", lines[3])
+	}
+	if !strings.Contains(lines[4], "Demo Home Wallbox") {
+		t.Fatalf("expected home chargers tool output, got: %s", lines[4])
+	}
 	// Ensure unknown tool returns JSON-RPC error.
-	if !strings.Contains(lines[3], `"error"`) {
-		t.Fatalf("expected error for unknown tool, got: %s", lines[3])
+	if !strings.Contains(lines[5], `"error"`) {
+		t.Fatalf("expected error for unknown tool, got: %s", lines[5])
 	}
 }
 

@@ -1,0 +1,67 @@
+package storage
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"github.com/mimate/mimate/internal/billing"
+)
+
+func TestComputeChargeTOUCostCrossMidnightAndMeterScale(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	periods := []TariffPeriodRecord{
+		{Label: "peak", DayMask: 127, StartMinute: 420, EndMinute: 1380, PricePerKWh: 0.90},   // 07:00 - 23:00
+		{Label: "valley", DayMask: 127, StartMinute: 1380, EndMinute: 420, PricePerKWh: 0.30}, // 23:00 - 07:00
+	}
+
+	// 22:00 to 00:00 CST (1h peak + 1h valley), 7 kW constant => 7 kWh peak + 7 kWh valley.
+	start := time.Date(2026, 12, 20, 22, 0, 0, 0, loc)
+	end := time.Date(2026, 12, 21, 0, 0, 0, 0, loc)
+
+	// 1. Live power samples scaled to authoritative wallbox meter (16.0 kWh).
+	samples := []billing.PowerSample{
+		{Timestamp: start, PowerKW: 7.0},
+		{Timestamp: end, PowerKW: 7.0},
+	}
+	bd, ok := ComputeChargeTOUCost(start, end, 7200, 16.0, samples, periods, loc)
+	if !ok || !bd.ScaledToMeter {
+		t.Fatalf("expected scaled breakdown, got ok=%v bd=%+v", ok, bd)
+	}
+	// 8 kWh * 0.90 + 8 kWh * 0.30 = 9.60
+	if math.Abs(bd.TotalCost-9.60) > 0.01 || math.Abs(bd.TotalEnergyKWh-16.0) > 0.01 {
+		t.Fatalf("unexpected live-scaled TOU cost: %+v", bd)
+	}
+
+	// 2. Cloud-history fallback without live power samples (synthetic constant power).
+	bd2, ok := ComputeChargeTOUCost(start, time.Time{}, 7200, 14.0, nil, periods, loc)
+	if !ok {
+		t.Fatal("expected synthetic fallback TOU calculation to succeed")
+	}
+	// 7 kWh * 0.90 + 7 kWh * 0.30 = 8.40
+	if math.Abs(bd2.TotalCost-8.40) > 0.01 || len(bd2.Slices) != 2 {
+		t.Fatalf("unexpected synthetic TOU cost: %+v", bd2)
+	}
+
+	// 3. Zero energy or empty periods returns false.
+	if _, ok := ComputeChargeTOUCost(start, end, 7200, 0, nil, periods, loc); ok {
+		t.Fatal("expected false for zero energy")
+	}
+	if _, ok := ComputeChargeTOUCost(start, end, 7200, 10, nil, nil, loc); ok {
+		t.Fatal("expected false for empty periods")
+	}
+}
+
+func TestMatchGeofenceIDSpecificity(t *testing.T) {
+	fences := []GeofenceRecord{
+		{ID: 10, Kind: "circle", CenterLat: 39.9042, CenterLon: 116.4074, RadiusMeters: 500},
+		{ID: 20, Kind: "circle", CenterLat: 39.9042, CenterLon: 116.4074, RadiusMeters: 80},
+	}
+	got := matchGeofenceID(39.90421, 116.40741, fences)
+	if got == nil || *got != 20 {
+		t.Fatalf("expected inner fence 20, got %v", got)
+	}
+	if got := matchGeofenceID(31.23, 121.47, fences); got != nil {
+		t.Fatalf("expected nil outside fences, got %v", *got)
+	}
+}

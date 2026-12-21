@@ -1,4 +1,4 @@
-# MiMate 架构设计文档（v0.3 Clean-Room）
+# MiMate 架构设计文档（v0.5 Clean-Room）
 
 > **三大核心原则**：**默认只读（Read-Only First）** · **休眠优先（Sleep-Safe First）** · **数据自主（Data Sovereignty）**
 
@@ -60,12 +60,12 @@ MiMate 采用与 TeslaMate 同源的极简架构，不引入 Redis、InfluxDB、
 
 | 包 | 职责 |
 | :--- | :--- |
-| `cmd/mimate` | 单二进制入口分发：`serve` / `account` / `sync` / `probe` / `mcp` / CLI (`status`, `trips`, `charges`, `drain`, `health`, `version`) |
+| `cmd/mimate` | 单二进制入口分发：`serve` / `account` / `sync` / `probe` / `mcp` / CLI (`status`, `trips`, `charges`, `drain`, `maintenance`, `chargers`, `events`, `health`, `version`) |
 | `internal/provider` + `internal/provider/xiaomi` | 协议隔离层（认证、实时遥测、云端历史与生态、停车照片校验解密、Opt-In Tier 1 控制守卫）；上游变动原则上仅修改此层 |
 | `internal/vault` | 主密钥环（`key_id:base64`）、AES-256-GCM 加解密、密钥轮换、单账号续签互斥锁 |
 | `internal/engine` | 解耦的采集器 FSM、全局 Sleep-Safe 调度器（所有轮询/回补任务统一准入） |
 | `internal/collector` | 后台守护进程、single-flight Token 续签、状态区间与哨兵停车耗电累计、双轨历史对账 |
-| `internal/geo` | `GCJ-02` ↔ `WGS-84` 纠偏、Haversine 距离、圆形/多边形地理围栏匹配 |
+| `internal/geo` | `GCJ-02` ↔ `WGS-84` 纠偏、Haversine 距离、圆形/多边形地理围栏最精确匹配与离线中国省市区行政区划匹配 |
 | `internal/billing` | 跨零点峰谷平尖分时电价分段积分与多优先级电量结算 |
 | `internal/storage` | PostgreSQL 连接池、嵌入 SQL 迁移执行器、AES-256-GCM 凭据仓储与三源充电对账 |
 | `internal/query` | 统一只读查询层，严格仅读 `analytics.*` 稳定视图，供 Web API / CLI / MCP 复用 |
@@ -156,10 +156,10 @@ MiMate 采用与 TeslaMate 同源的极简架构，不引入 Redis、InfluxDB、
 | :--- | :--- | :--- |
 | `mimate serve` | 后台采集守护进程 + HTMX 管理台 + 只读 API + 可选 `/mcp` / MQTT | API 只读；Opt-In Tier 1 控制仅经独立守卫暴露给 MQTT |
 | `mimate account import-env` | 加密导入账号凭据与车辆至 PostgreSQL | AES-256-GCM + AAD 绑定，不落明文 |
-| `mimate sync --once` | 单次云端历史对账与实时采样 | 幂等写入 `core.*` |
-| `mimate probe ...` | 本地诊断与协议检查工具 | 100% 只读 |
-| `mimate status/trips/charges/drain/health --json` | 本地/远程只读 CLI | 仅读 `analytics.*` 或 `/api/v1/*` |
-| `mimate mcp --stdio` / `/mcp` | 只读 MCP Server（8 个 Tools） | **Zero-Wake** + **Zero-Secret** |
+| `mimate sync --once / --backfill / --recalculate` | 云端历史对账、多月回补或离线围栏/省市/分时电费重算 | 幂等写入 `core.*` |
+| `mimate probe ...` | 本地诊断与协议检查工具（含 `charging-iids`） | 100% 只读 |
+| `mimate status/trips/charges/drain/maintenance/chargers/events/health --json` | 本地/远程只读 CLI | 仅读 `analytics.*` 或 `/api/v1/*` |
+| `mimate mcp --stdio` / `/mcp` | 只读 MCP Server（12 个 Tools） | **Zero-Wake** + **Zero-Secret** |
 
 ---
 
@@ -192,8 +192,8 @@ MiMate 采用与 TeslaMate 同源的极简架构，不引入 Redis、InfluxDB、
 
 ## 8. 迭代路线图
 
-- **v0.1–v0.3（当前已完成）**：净室架构、三 Schema 数据库与稳定视图、加密仓储、Sleep-Safe 后台采集与三源充电对账引擎、停车环视照片校验解密、Opt-In Tier 1 空调/哨兵守卫、纯 Go MQTT 3.1.1 HA 自动发现桥接、10 张预置 Grafana 看板、CLI `--json` 与只读 MCP Server。
-- **v0.4**：实车长周期休眠保护参数调优；插枪充电实时功率/电压/电流字段补齐。
-- **v0.5**：管理台地理围栏与峰谷电价可视化配置、离线省市区足迹匹配完善。
-- **v0.6+**：独立可选 Tier 2 哨兵实时摄像头模块（需完成端到端加密合规验证与自动超时断开保护）。
+- **v0.1–v0.3（已完成）**：净室架构、三 Schema 数据库与稳定视图、加密仓储、Sleep-Safe 后台采集与三源充电对账引擎、停车环视照片校验解密、Opt-In Tier 1 空调/哨兵守卫、纯 Go MQTT 3.1.1 HA 自动发现桥接、10 张预置 Grafana 看板、CLI `--json` 与只读 MCP Server。
+- **v0.4（已完成）**：多月历史回补（`sync --backfill`）、HA MQTT 云端扩展与零唤醒俯视停车图推送、`probe charging-iids` 实时充电属性探测、Session + CSRF 管理台围栏/电价/实付补录 CRUD。
+- **v0.5（当前已完成）**：离线中国省市区行政区划匹配（覆盖全部 34 个省级行政区）、行程/停车/充电自动围栏归类与跨零点峰谷电价重算（`sync --recalculate` 与管理台一键重算）、HMAC-SHA256 Webhook 告警事件接线（`auth_expired` / `ota_update` / `maintenance_due` / `sentry_event` 去重），以及扩展至 12 个只读零唤醒 MCP Tools 与对应 REST API / CLI 命令。
+- **v0.6+**：实车插枪后锁定实时充电功率/电压/电流/ETA IID；独立可选 Tier 2 哨兵实时摄像头模块（需完成端到端加密合规验证与自动超时断开保护）。
 - **v1.0**：完整备份恢复、多车辆体验完善、稳定版 `analytics` 视图 v1 契约与可重现构建签名。

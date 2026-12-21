@@ -68,6 +68,12 @@ func main() {
 		err = cmdCharges(ctx, args)
 	case "drain":
 		err = cmdDrain(ctx, args)
+	case "maintenance":
+		err = cmdMaintenance(ctx, args)
+	case "chargers":
+		err = cmdChargers(ctx, args)
+	case "events":
+		err = cmdEvents(ctx, args)
 	case "health":
 		err = cmdHealth(ctx, args)
 	default:
@@ -90,13 +96,16 @@ Usage:
 Commands:
   serve        Start daemon, minimal HTMX admin UI, read-only API, and optional /mcp
   account      Manage encrypted Xiaomi accounts in PostgreSQL (import-env)
-  sync         Run cloud history sync, live poll, or multi-month --backfill against PostgreSQL
+  sync         Run cloud history sync, live poll, --backfill, or --recalculate against PostgreSQL
   probe        Read-only protocol & sleep diagnostics (init-env | login | register-device | vehicles | snapshot | charging-iids | sleep-check | trips | charges | home-charger | ad | maintenance | configs | photos | inbox)
   mcp          Start read-only zero-wake MCP server (--stdio, --mock)
   status       Show latest cached vehicle status (--vehicle-id, --json, --mock)
   trips        Query recorded drives (--vehicle-id, --limit, --json, --mock)
   charges      Query charging sessions & TOU costs (--vehicle-id, --geofence, --limit, --json, --mock)
   drain        Show parking vampire drain & sleep ratio (--vehicle-id, --days, --json, --mock)
+  maintenance  Show consumable remaining life & warnings (--vehicle-id, --json, --mock)
+  chargers     List bound residential wallbox chargers (--json, --mock)
+  events       Query vehicle inbox & OTA change events (--vehicle-id, --limit, --json, --mock)
   health       Show 24h collector/sync health (--json, --mock)
   version      Print version
 `, Version)
@@ -151,6 +160,33 @@ func cmdServe(ctx context.Context, args []string) error {
 					xClient := xiaomi.NewClient()
 					collectorCfg := collector.DefaultConfig()
 					var runner *collector.Runner
+
+					if whURL := strings.TrimSpace(os.Getenv("MIMATE_WEBHOOK_URL")); whURL != "" {
+						var allowed []string
+						for _, h := range strings.Split(os.Getenv("MIMATE_WEBHOOK_ALLOWED_HOSTS"), ",") {
+							if h = strings.TrimSpace(h); h != "" {
+								allowed = append(allowed, h)
+							}
+						}
+						whPub, werr := publisher.NewWebhookPublisher(publisher.WebhookConfig{
+							URL:          whURL,
+							Secret:       os.Getenv("MIMATE_WEBHOOK_SECRET"),
+							AllowedHosts: allowed,
+							Timeout:      10 * time.Second,
+						})
+						if werr != nil {
+							fmt.Fprintf(os.Stderr, "warning: webhook disabled (%v)\n", werr)
+						} else {
+							collectorCfg.OnEvent = func(evt publisher.Event) {
+								go func() {
+									wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+									defer cancel()
+									_ = whPub.Publish(wctx, evt)
+								}()
+							}
+							fmt.Fprintln(os.Stderr, "webhook event alerts enabled (HMAC-SHA256)")
+						}
+					}
 
 					mqttBroker := firstNonEmpty(os.Getenv("MQTT_BROKER"), os.Getenv("MQTT_HOST"))
 					if mqttBroker != "" {
@@ -358,6 +394,7 @@ func cmdSync(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
 	once := fs.Bool("once", true, "run a single history sync + live poll pass")
 	backfill := fs.Bool("backfill", false, "run deep multi-month historical cloud backfill")
+	recalc := fs.Bool("recalculate", false, "recalculate geofences, offline CN divisions, and TOU charging costs")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -378,6 +415,13 @@ func cmdSync(ctx context.Context, args []string) error {
 		return err
 	}
 	repo := storage.NewPGRepo(pool, kr)
+	if *recalc {
+		rep, rerr := repo.RecalculateEnrichment(ctx)
+		if rerr != nil {
+			return rerr
+		}
+		return printJSON(rep)
+	}
 	sched := engine.NewSleepSafeScheduler(engine.DefaultConfig())
 	runner := collector.NewRunner(repo, xiaomi.NewClient(), sched, vault.NewAccountLocker(), collector.DefaultConfig())
 	if *backfill {
@@ -1440,6 +1484,78 @@ func cmdDrain(ctx context.Context, args []string) error {
 		return printJSON(drain)
 	}
 	fmt.Printf("Parking sessions: %d\n", len(drain))
+	return nil
+}
+
+func cmdMaintenance(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("maintenance", flag.ContinueOnError)
+	vid := fs.Int64("vehicle-id", 0, "vehicle ID")
+	useJSON := fs.Bool("json", true, "output JSON")
+	useMock := fs.Bool("mock", false, "use mock dataset")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	q, cleanup, err := openReadOnlyQuerier(ctx, *useMock)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	items, err := q.GetMaintenance(ctx, *vid)
+	if err != nil {
+		return err
+	}
+	if *useJSON {
+		return printJSON(items)
+	}
+	fmt.Printf("Maintenance items: %d\n", len(items))
+	return nil
+}
+
+func cmdChargers(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("chargers", flag.ContinueOnError)
+	useJSON := fs.Bool("json", true, "output JSON")
+	useMock := fs.Bool("mock", false, "use mock dataset")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	q, cleanup, err := openReadOnlyQuerier(ctx, *useMock)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	chargers, err := q.ListHomeChargers(ctx)
+	if err != nil {
+		return err
+	}
+	if *useJSON {
+		return printJSON(chargers)
+	}
+	fmt.Printf("Home chargers: %d\n", len(chargers))
+	return nil
+}
+
+func cmdEvents(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("events", flag.ContinueOnError)
+	vid := fs.Int64("vehicle-id", 0, "vehicle ID")
+	limit := fs.Int("limit", 20, "limit")
+	useJSON := fs.Bool("json", true, "output JSON")
+	useMock := fs.Bool("mock", false, "use mock dataset")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	q, cleanup, err := openReadOnlyQuerier(ctx, *useMock)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	events, err := q.QueryVehicleEvents(ctx, *vid, *limit)
+	if err != nil {
+		return err
+	}
+	if *useJSON {
+		return printJSON(events)
+	}
+	fmt.Printf("Events: %d\n", len(events))
 	return nil
 }
 

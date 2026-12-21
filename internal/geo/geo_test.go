@@ -60,3 +60,54 @@ func TestGeofenceCircleAndPolygon(t *testing.T) {
 		t.Fatal("expected point outside square")
 	}
 }
+
+func TestMatchGeofenceSpecificity(t *testing.T) {
+	fences := []GeofenceSpec{
+		{ID: 1, Kind: "circle", CenterLat: 39.9087, CenterLon: 116.3975, RadiusMeters: 1000},
+		{ID: 2, Kind: "circle", CenterLat: 39.9087, CenterLon: 116.3975, RadiusMeters: 120},
+		{ID: 3, Kind: "polygon", Polygon: []Point{
+			{Lat: 31.0, Lon: 121.0}, {Lat: 31.0, Lon: 121.2},
+			{Lat: 31.2, Lon: 121.2}, {Lat: 31.2, Lon: 121.0},
+		}},
+	}
+	if id, ok := MatchGeofence(39.90872, 116.39752, fences); !ok || id != 2 {
+		t.Fatalf("expected smallest circle id=2, got id=%d ok=%v", id, ok)
+	}
+	if id, ok := MatchGeofence(39.9130, 116.3975, fences); !ok || id != 1 {
+		t.Fatalf("expected outer circle id=1, got id=%d ok=%v", id, ok)
+	}
+	if id, ok := MatchGeofence(31.1, 121.1, fences); !ok || id != 3 {
+		t.Fatalf("expected polygon fallback id=3, got id=%d ok=%v", id, ok)
+	}
+	if _, ok := MatchGeofence(25.0, 100.0, fences); ok {
+		t.Fatal("expected no match outside all geofences")
+	}
+}
+
+func TestMatchAdminDivisionByCoordsAndHint(t *testing.T) {
+	cases := []struct {
+		name     string
+		lat, lon float64
+		hint     string
+		wantCity string
+		wantProv string
+		wantOK   bool
+	}{
+		{"beijing_coords", 39.91, 116.40, "", "北京市", "北京市", true},
+		{"shanghai_coords", 31.23, 121.48, "", "上海市", "上海市", true},
+		{"hangzhou_coords", 30.28, 120.16, "", "杭州市", "浙江省", true},
+		{"shenzhen_coords", 22.55, 114.06, "", "深圳市", "广东省", true},
+		{"chengdu_coords", 30.58, 104.07, "", "成都市", "四川省", true},
+		{"hint_only", 0, 0, "广东省深圳市南山区科技园", "深圳市", "广东省", true},
+		{"overseas_miss", 37.7749, -122.4194, "", "", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := MatchAdminDivision(tc.lat, tc.lon, tc.hint)
+		if ok != tc.wantOK {
+			t.Fatalf("%s: got ok=%v want %v (%+v)", tc.name, ok, tc.wantOK, got)
+		}
+		if ok && (got.City != tc.wantCity || got.Province != tc.wantProv) {
+			t.Fatalf("%s: got %s/%s want %s/%s", tc.name, got.Province, got.City, tc.wantProv, tc.wantCity)
+		}
+	}
+}

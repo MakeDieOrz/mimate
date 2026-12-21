@@ -43,6 +43,12 @@
         <div class="muted">图形与轨迹分析请使用 <a href="{{.GrafanaURL}}" target="_blank" rel="noopener">Grafana 看板</a></div>
       </div>
       <div class="actions">
+        {{if .HasAdmin}}
+        <form method="POST" action="/admin/recalculate">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <button class="btn" type="submit">重算围栏与电费</button>
+        </form>
+        {{end}}
         <form method="POST" action="/admin/sync">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <button class="btn btn-primary" type="submit">立即同步云端历史</button>

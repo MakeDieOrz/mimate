@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mimate/mimate/internal/engine"
@@ -36,6 +37,7 @@ func (r *Runner) SyncHistoryOnce(ctx context.Context) error {
 	for _, acct := range accounts {
 		r.syncAccountHistory(ctx, acct)
 	}
+	_, _ = r.store.RecalculateEnrichment(ctx)
 	return nil
 }
 
@@ -277,6 +279,7 @@ func (r *Runner) BackfillHistory(ctx context.Context) (BackfillReport, error) {
 			})
 		}
 	}
+	_, _ = r.store.RecalculateEnrichment(ctx)
 	return report, nil
 }
 
@@ -473,6 +476,19 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 		if len(items) > 0 {
 			extras.Maintenance = items
 			hasExtras = true
+			for _, it := range items {
+				if it.NeedMaintenance || it.RemainingPct < 5.0 {
+					curKey := "maint_alert_" + it.Code
+					if prev, _ := r.store.GetSyncCursor(ctx, v.ID, curKey); prev != "1" {
+						r.emitEvent("maintenance_due", v.ID, map[string]interface{}{
+							"code":          it.Code,
+							"name":          it.Name,
+							"remaining_pct": it.RemainingPct,
+						})
+						_ = r.store.SetSyncCursor(ctx, v.ID, curKey, "1")
+					}
+				}
+			}
 		}
 		return r.store.UpsertMaintenanceItems(ctx, v.ID, items)
 	}))
@@ -498,6 +514,21 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 			scp := sentry
 			extras.SentryEvents = &scp
 			hasExtras = true
+			if scp.DayCount > 0 {
+				today := r.now().In(cstZone).Format("2006-01-02")
+				prev, _ := r.store.GetSyncCursor(ctx, v.ID, "sentry_day_count")
+				prevCount := 0
+				if pDate, pVal, ok := strings.Cut(prev, ":"); ok && pDate == today {
+					prevCount, _ = strconv.Atoi(pVal)
+				}
+				if scp.DayCount > prevCount {
+					r.emitEvent("sentry_event", v.ID, map[string]interface{}{
+						"day_count":   scp.DayCount,
+						"total_count": scp.TotalCount,
+					})
+					_ = r.store.SetSyncCursor(ctx, v.ID, "sentry_day_count", fmt.Sprintf("%s:%d", today, scp.DayCount))
+				}
+			}
 		}
 		return nil
 	})
@@ -524,6 +555,10 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 			}
 			_, _ = r.store.UpsertVehicleEvents(ctx, vidPtr, "ota", []storage.VehicleEventRecord{ev})
 			_ = r.store.SetSyncCursor(ctx, v.ID, "ota_version", ota.DisplayVersion)
+			r.emitEvent("ota_update", v.ID, map[string]interface{}{
+				"version": ota.DisplayVersion,
+				"summary": ota.ShortDescription,
+			})
 			synced++
 		}
 		return nil

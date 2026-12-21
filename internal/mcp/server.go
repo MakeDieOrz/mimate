@@ -16,7 +16,7 @@ import (
 const (
 	ProtocolVersion = "2024-11-05"
 	ServerName      = "mimate"
-	ServerVersion   = "0.1.0"
+	ServerVersion   = "0.5.0"
 )
 
 // Server exposes strictly read-only, zero-wake MCP tools backed by query.Querier.
@@ -129,6 +129,41 @@ func defaultTools() []toolDef {
 			InputSchema: map[string]interface{}{
 				"type":       "object",
 				"properties": map[string]interface{}{"vehicle_id": vehicleIDProp},
+			},
+		},
+		{
+			Name:        "get_maintenance",
+			Description: "Get vehicle consumable remaining life percentages and maintenance warnings (read-only, zero-wake).",
+			InputSchema: map[string]interface{}{
+				"type":       "object",
+				"properties": map[string]interface{}{"vehicle_id": vehicleIDProp},
+			},
+		},
+		{
+			Name:        "list_home_chargers",
+			Description: "List bound residential wallbox chargers and monthly/yearly metered energy totals.",
+			InputSchema: map[string]interface{}{"type": "object", "properties": map[string]interface{}{}},
+		},
+		{
+			Name:        "get_ad_progress",
+			Description: "Get daily assisted-driving cumulative mileage snapshots (HNOA/CNOA/LCC/ACC/parking).",
+			InputSchema: map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"vehicle_id": vehicleIDProp,
+					"limit":      map[string]interface{}{"type": "integer", "description": "Maximum number of snapshots (default 30)."},
+				},
+			},
+		},
+		{
+			Name:        "query_vehicle_events",
+			Description: "Query deduplicated vehicle inbox notifications and OTA version change events.",
+			InputSchema: map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"vehicle_id": vehicleIDProp,
+					"limit":      map[string]interface{}{"type": "integer", "description": "Maximum number of events (default 20, max 200)."},
+				},
 			},
 		},
 		{
@@ -278,6 +313,14 @@ func (s *Server) callTool(ctx context.Context, rawParams json.RawMessage) (inter
 		data, err = s.querier.GetParkingDrain(ctx, args.VehicleID, args.Days)
 	case "get_footprint_summary":
 		data, err = s.querier.GetFootprintSummary(ctx, args.VehicleID)
+	case "get_maintenance":
+		data, err = s.querier.GetMaintenance(ctx, args.VehicleID)
+	case "list_home_chargers":
+		data, err = s.querier.ListHomeChargers(ctx)
+	case "get_ad_progress":
+		data, err = s.querier.GetADProgress(ctx, args.VehicleID, args.Limit)
+	case "query_vehicle_events":
+		data, err = s.querier.QueryVehicleEvents(ctx, args.VehicleID, args.Limit)
 	case "get_system_health":
 		data, err = s.querier.GetSystemHealth(ctx)
 	default:
