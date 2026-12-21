@@ -1,0 +1,15 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+secrets/
+docs/PROTOCOL_SPEC.md
+probe-logs/
+probe-photos/
+pgdata/
+grafana-data/
+bin/
+*.surgearchive*
+*.pcap*
+coverage.txt

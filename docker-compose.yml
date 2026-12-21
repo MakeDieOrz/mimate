@@ -27,6 +27,7 @@ services:
       - mimate-internal
 
   mimate:
+    image: ${MIMATE_IMAGE:-ghcr.io/makedieorz/mimate:latest}
     build: .
     container_name: mimate
     restart: unless-stopped
