@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -22,7 +21,6 @@ import (
 	"github.com/mimate/mimate/internal/mcp"
 	"github.com/mimate/mimate/internal/provider"
 	"github.com/mimate/mimate/internal/provider/xiaomi"
-	"github.com/mimate/mimate/internal/publisher"
 	"github.com/mimate/mimate/internal/query"
 	"github.com/mimate/mimate/internal/storage"
 	"github.com/mimate/mimate/internal/vault"
@@ -159,11 +157,18 @@ func cmdServe(ctx context.Context, args []string) error {
 		q = query.NewPGQuerier(roPool)
 	}
 
-	sched := engine.NewSleepSafeScheduler(engine.ConfigFromEnv())
+	baseEnv := storage.RuntimeSettingsFromEnv()
+	sched := engine.NewSleepSafeScheduler(engine.ConfigFromValues(
+		baseEnv.QuietHours,
+		baseEnv.SafeFallbackMinutes,
+		baseEnv.IdleToSleepMinutes,
+		baseEnv.SleepPendingMinutes,
+	))
 	var adminStore web.AdminStore
 	var onboarder web.AccountOnboarder
 	var onSync func(context.Context)
-	var testNotifier func(context.Context) error
+	var rt *runtimeManager
+	initialGrafanaURL := baseEnv.GrafanaURL
 	if !*useMock {
 		rwDSN := os.Getenv("MIMATE_DATABASE_URL")
 		if rwDSN != "" {
@@ -173,142 +178,28 @@ func cmdServe(ctx context.Context, args []string) error {
 					repo := storage.NewPGRepo(rwPool, kr)
 					adminStore = repo
 					xClient := xiaomi.NewClient()
+					rt = newRuntimeManager(ctx, sched, xClient, repo, baseEnv)
+					defer rt.Close()
+
+					effective := baseEnv
+					if loaded, lerr := repo.LoadRuntimeSettings(ctx, baseEnv); lerr != nil {
+						fmt.Fprintf(os.Stderr, "warning: could not load DB settings (%v); using env defaults\n", lerr)
+					} else {
+						effective = loaded
+					}
+					initialGrafanaURL = effective.GrafanaURL
+					for _, w := range rt.Apply(effective) {
+						fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+					}
+
 					collectorCfg := collector.DefaultConfig()
-					var runner *collector.Runner
+					collectorCfg.OnEvent = rt.OnEvent
+					collectorCfg.OnTelemetry = rt.OnTelemetry
+					collectorCfg.OnCloudExtras = rt.OnCloudExtras
+					collectorCfg.OnAuthStatus = rt.OnAuthStatus
 
-					var pubs []publisher.Publisher
-					if whURL := strings.TrimSpace(os.Getenv("MIMATE_WEBHOOK_URL")); whURL != "" {
-						whPub, werr := publisher.NewWebhookPublisher(publisher.WebhookConfig{
-							URL:          whURL,
-							Secret:       os.Getenv("MIMATE_WEBHOOK_SECRET"),
-							AllowedHosts: splitCSV(os.Getenv("MIMATE_WEBHOOK_ALLOWED_HOSTS")),
-							Timeout:      10 * time.Second,
-						})
-						if werr != nil {
-							fmt.Fprintf(os.Stderr, "warning: webhook disabled (%v)\n", werr)
-						} else {
-							pubs = append(pubs, whPub)
-							fmt.Fprintln(os.Stderr, "webhook event alerts enabled (HMAC-SHA256)")
-						}
-					}
-					if barkURL := strings.TrimSpace(os.Getenv("MIMATE_BARK_URL")); barkURL != "" {
-						barkPub, berr := publisher.NewBarkPublisher(publisher.BarkConfig{
-							URL:                 barkURL,
-							Group:               os.Getenv("MIMATE_BARK_GROUP"),
-							Sound:               os.Getenv("MIMATE_BARK_SOUND"),
-							Icon:                os.Getenv("MIMATE_BARK_ICON"),
-							TimeSensitiveEvents: splitCSV(os.Getenv("MIMATE_BARK_TIME_SENSITIVE")),
-							AllowedHosts:        splitCSV(os.Getenv("MIMATE_BARK_ALLOWED_HOSTS")),
-							Timeout:             10 * time.Second,
-						})
-						if berr != nil {
-							fmt.Fprintf(os.Stderr, "warning: bark disabled (%v)\n", berr)
-						} else {
-							pubs = append(pubs, barkPub)
-							fmt.Fprintln(os.Stderr, "bark iOS alerts enabled")
-						}
-					}
-					if multiPub := publisher.NewMultiPublisher(pubs...); multiPub.Len() > 0 {
-						collectorCfg.OnEvent = func(evt publisher.Event) {
-							go func() {
-								pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-								defer cancel()
-								_ = multiPub.Publish(pctx, evt)
-							}()
-						}
-						testNotifier = func(nctx context.Context) error {
-							return multiPub.Publish(nctx, publisher.Event{
-								Type:      "test_notification",
-								Timestamp: time.Now().UTC(),
-								Payload:   map[string]interface{}{"source": "admin_ui"},
-							})
-						}
-					}
-
-					mqttBroker := firstNonEmpty(os.Getenv("MQTT_BROKER"), os.Getenv("MQTT_HOST"))
-					if mqttBroker != "" {
-						enableClimate := strings.EqualFold(os.Getenv("MIMATE_ENABLE_CLIMATE_CONTROL"), "true")
-						enableSentry := strings.EqualFold(os.Getenv("MIMATE_ENABLE_SENTRY_CONTROL"), "true")
-						enableCharging := strings.EqualFold(os.Getenv("MIMATE_ENABLE_CHARGING_CONTROL"), "true")
-						guard := xiaomi.NewControlGuard(xClient, xiaomi.ControlPolicy{
-							EnableClimate:  enableClimate,
-							EnableSentry:   enableSentry,
-							EnableCharging: enableCharging,
-						})
-						opts := publisher.DiscoveryOptions{
-							EnableClimateControl:  enableClimate,
-							EnableSentryControl:   enableSentry,
-							EnableChargingControl: enableCharging,
-						}
-						cmdHandler := func(cctx context.Context, cmd publisher.Command) error {
-							if runner == nil {
-								return nil
-							}
-							onVal := strings.EqualFold(cmd.Value, "ON") || strings.EqualFold(cmd.Value, "true") || cmd.Value == "1" || strings.EqualFold(cmd.Value, "auto")
-							return runner.ExecuteVehicleControl(cctx, cmd.VehicleID, "ha_ctrl_"+cmd.Target, func(sess provider.ServiceSession, vid string) error {
-								switch cmd.Target {
-								case "mode":
-									return guard.SetACPower(cctx, sess, vid, onVal)
-								case "temp":
-									temp, terr := strconv.ParseFloat(cmd.Value, 64)
-									if terr != nil {
-										return terr
-									}
-									_, err := guard.SetTargetTemp(cctx, sess, vid, temp)
-									return err
-								case "defrost":
-									return guard.SetDefrost(cctx, sess, vid, onVal)
-								case "max_heat":
-									return guard.SetMaxHeat(cctx, sess, vid, onVal)
-								case "max_cool":
-									return guard.SetMaxCool(cctx, sess, vid, onVal)
-								case "sentry":
-									return guard.SetSentryMode(cctx, sess, vid, onVal)
-								case "charge_power":
-									return guard.SetChargingPower(cctx, sess, vid, onVal)
-								case "charge_current":
-									amps, aerr := strconv.Atoi(strings.TrimSpace(cmd.Value))
-									if aerr != nil {
-										return aerr
-									}
-									_, err := guard.SetChargingCurrentA(cctx, sess, vid, amps)
-									return err
-								default:
-									return xiaomi.ErrControlForbidden
-								}
-							})
-						}
-						bridge := publisher.NewMQTTBridge(publisher.MQTTConfig{
-							Broker:   mqttBroker,
-							Username: os.Getenv("MQTT_USERNAME"),
-							Password: os.Getenv("MQTT_PASSWORD"),
-							UseTLS:   strings.EqualFold(os.Getenv("MQTT_TLS"), "true"),
-						}, opts, cmdHandler)
-						if berr := bridge.Start(ctx); berr != nil {
-							fmt.Fprintf(os.Stderr, "warning: MQTT bridge disabled (%v)\n", berr)
-						} else {
-							defer bridge.Close()
-							collectorCfg.OnTelemetry = func(v storage.VehicleRecord, snap provider.TelemetrySnapshot, cState, act string) {
-								_ = bridge.PublishTelemetry(publisher.VehicleMeta{ID: v.ID, Name: v.DisplayName, Model: v.Model}, snap, cState, act)
-							}
-							collectorCfg.OnCloudExtras = func(v storage.VehicleRecord, extras collector.CloudExtras) {
-								_ = bridge.PublishCloudExtras(publisher.VehicleMeta{ID: v.ID, Name: v.DisplayName, Model: v.Model}, publisher.CloudExtrasPayload{
-									Maintenance:         extras.Maintenance,
-									Traffic:             extras.Traffic,
-									OTA:                 extras.OTA,
-									SentryEvents:        extras.SentryEvents,
-									HomeChargerMonthKWh: extras.HomeChargerMonthKWh,
-									OverheadPhotoJPEG:   extras.OverheadPhotoJPEG,
-								})
-							}
-							collectorCfg.OnAuthStatus = func(v storage.VehicleRecord, authOK bool) {
-								_ = bridge.PublishAuthStatus(publisher.VehicleMeta{ID: v.ID, Name: v.DisplayName, Model: v.Model}, authOK)
-							}
-							fmt.Fprintf(os.Stderr, "MQTT bridge connected (climate=%v sentry=%v charging=%v)\n", enableClimate, enableSentry, enableCharging)
-						}
-					}
-
-					runner = collector.NewRunner(repo, xClient, sched, vault.NewAccountLocker(), collectorCfg)
+					runner := collector.NewRunner(repo, xClient, sched, vault.NewAccountLocker(), collectorCfg)
+					rt.SetRunner(runner)
 					onboarder = collector.NewOnboarder(xClient, repo, func(bctx context.Context) {
 						_, _ = runner.BackfillHistory(bctx)
 						_ = runner.PollOnce(bctx)
@@ -332,7 +223,7 @@ func cmdServe(ctx context.Context, args []string) error {
 		APIToken:      os.Getenv("MIMATE_API_TOKEN"),
 		WakeToken:     os.Getenv("MIMATE_WAKE_TOKEN"),
 		EnableHTTPMCP: strings.EqualFold(os.Getenv("MIMATE_ENABLE_HTTP_MCP"), "true"),
-		GrafanaURL:    envOr("MIMATE_GRAFANA_URL", "http://127.0.0.1:3000"),
+		GrafanaURL:    initialGrafanaURL,
 	}, q, sched)
 	if err != nil {
 		return err
@@ -343,8 +234,11 @@ func cmdServe(ctx context.Context, args []string) error {
 	if onboarder != nil {
 		srv.SetAccountOnboarder(onboarder)
 	}
-	if testNotifier != nil {
-		srv.SetTestNotifier(testNotifier)
+	if rt != nil {
+		rt.SetServer(srv)
+		srv.SetSettingsManager(rt)
+		srv.SetTestNotifier(rt.TestNotify)
+		srv.SetHasNotifier(rt.HasNotifier)
 	}
 
 	httpSrv := &http.Server{

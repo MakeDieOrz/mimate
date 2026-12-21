@@ -140,3 +140,31 @@ func TestParseQuietHoursAndIdleQuietSuspend(t *testing.T) {
 		t.Fatal("Charging must remain allowed during quiet hours")
 	}
 }
+
+func TestSchedulerUpdateConfigHotReload(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	quietTime := time.Date(2026, 12, 21, 2, 0, 0, 0, loc)
+	sched := NewSleepSafeScheduler(ConfigFromValues("", 0, 5, 12))
+
+	// Initially quiet hours disabled -> parked Idle polls are allowed once interval elapses.
+	sched.RecordObservation(1, quietTime, Observation{Gear: "P"})
+	if !sched.ShouldAllow(1, JobTelemetryLive, quietTime.Add(2*time.Minute)) {
+		t.Fatal("expected polling allowed before quiet hours enabled")
+	}
+
+	// Enable quiet hours covering 00:00-06:00 via hot-reload.
+	sched.UpdateConfig(ConfigFromValues("00:00-06:00", 0, 5, 12))
+	if sched.ShouldAllow(1, JobTelemetryLive, quietTime.Add(2*time.Minute)) {
+		t.Fatal("expected parked Idle vehicle to suspend immediately after hot-reloading quiet hours")
+	}
+	if st, _ := sched.Snapshot(1, quietTime.Add(2*time.Minute)); st != StateSuspended {
+		t.Fatalf("expected Suspended state after quiet-hours hot reload, got %s", st)
+	}
+
+	// Wake back to Idle, disable quiet hours with fallback enabled -> polls allowed again.
+	sched.WakeHint(1, quietTime.Add(3*time.Minute))
+	sched.UpdateConfig(ConfigFromValues("", 30, 5, 12))
+	if !sched.ShouldAllow(1, JobTelemetryLive, quietTime.Add(4*time.Minute)) {
+		t.Fatal("expected polling allowed after disabling quiet hours via UpdateConfig")
+	}
+}

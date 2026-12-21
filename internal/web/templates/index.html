@@ -186,6 +186,105 @@
       {{end}}
     </div>
 
+    {{if .HasSettings}}
+    <div class="card">
+      <h2>系统设置（Settings · 保存即热生效，无需重启容器）</h2>
+      <p class="muted" style="margin-top:-.35rem;">敏感凭据（Bark URL / Webhook Secret / MQTT 密码）使用 AES-256-GCM 加密存库；密码框留空表示保持原值。</p>
+      <form method="POST" action="/admin/settings">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+        <div class="subcard">
+          <h3>基础设置</h3>
+          <div class="form-row">
+            <label class="chk">Grafana 地址
+              <input name="grafana_url" value="{{.Settings.GrafanaURL}}" placeholder="http://192.168.1.10:3000" size="30">
+            </label>
+          </div>
+        </div>
+
+        <div class="subcard">
+          <h3>休眠保护与夜间免打扰（Sleep-Safe · CST）</h3>
+          <div class="form-row">
+            <label class="chk">夜间免打扰
+              <input name="quiet_hours" value="{{.Settings.QuietHours}}" placeholder="00:00-06:00（留空关闭）" size="18">
+            </label>
+            <label class="chk">休眠兜底探测(分钟)
+              <input name="safe_fallback_minutes" type="number" min="0" value="{{.Settings.SafeFallbackMinutes}}" title="0=彻底不主动探测">
+            </label>
+            <label class="chk">静置转等待(分钟)
+              <input name="idle_to_sleep_minutes" type="number" min="1" value="{{.Settings.IdleToSleepMinutes}}">
+            </label>
+            <label class="chk">等待休眠窗口(分钟)
+              <input name="sleep_pending_minutes" type="number" min="1" value="{{.Settings.SleepPendingMinutes}}">
+            </label>
+          </div>
+        </div>
+
+        <div class="subcard">
+          <h3>Bark iOS 推送 &amp; Webhook 告警</h3>
+          <div class="form-row">
+            <label class="chk">Bark URL
+              <input name="bark_url" type="password" value="" autocomplete="new-password" placeholder="https://api.day.app/<device_key>" size="30">
+            </label>
+            {{if .Settings.HasBarkURL}}<span class="badge">已配置</span>{{else}}<span class="muted">未配置</span>{{end}}
+            <label class="chk"><input type="checkbox" name="clear_bark_url">清空</label>
+            <label class="chk">分组 <input name="bark_group" value="{{.Settings.BarkGroup}}" size="8"></label>
+            <label class="chk">铃声 <input name="bark_sound" value="{{.Settings.BarkSound}}" size="8" placeholder="可选"></label>
+          </div>
+          <div class="form-row">
+            <label class="chk">重要告警事件
+              <input name="bark_time_sensitive" value="{{.Settings.BarkTimeSensitive}}" size="24" placeholder="auth_expired,sentry_event">
+            </label>
+            <label class="chk">Bark 自建域名白名单
+              <input name="bark_allowed_hosts" value="{{.Settings.BarkAllowedHosts}}" size="20" placeholder="可选，逗号分隔">
+            </label>
+          </div>
+          <div class="form-row">
+            <label class="chk">Webhook URL
+              <input name="webhook_url" value="{{.Settings.WebhookURL}}" placeholder="https://hooks.example.com/mimate" size="30">
+            </label>
+            <label class="chk">Secret
+              <input name="webhook_secret" type="password" value="" autocomplete="new-password" placeholder="留空保持原值" size="16">
+            </label>
+            {{if .Settings.HasWebhookSecret}}<span class="badge">已配置</span>{{else}}<span class="muted">未配置</span>{{end}}
+            <label class="chk"><input type="checkbox" name="clear_webhook_secret">清空</label>
+            <label class="chk">域名白名单
+              <input name="webhook_allowed_hosts" value="{{.Settings.WebhookAllowedHosts}}" size="18" placeholder="可选，逗号分隔">
+            </label>
+          </div>
+        </div>
+
+        <div class="subcard">
+          <h3>Home Assistant MQTT &amp; Tier 1 可选控制开关</h3>
+          <div class="form-row">
+            <label class="chk">Broker
+              <input name="mqtt_broker" value="{{.Settings.MQTTBroker}}" placeholder="tcp://192.168.1.10:1883" size="26">
+            </label>
+            <label class="chk">用户名
+              <input name="mqtt_username" value="{{.Settings.MQTTUsername}}" size="12" autocomplete="off">
+            </label>
+            <label class="chk">密码
+              <input name="mqtt_password" type="password" value="" autocomplete="new-password" placeholder="留空保持原值" size="14">
+            </label>
+            {{if .Settings.HasMQTTPassword}}<span class="badge">已配置</span>{{else}}<span class="muted">未配置</span>{{end}}
+            <label class="chk"><input type="checkbox" name="clear_mqtt_password">清空</label>
+            <label class="chk"><input type="checkbox" name="mqtt_tls" {{if .Settings.MQTTTLS}}checked{{end}}>启用 TLS</label>
+          </div>
+          <div class="form-row">
+            <label class="chk"><input type="checkbox" name="enable_climate_control" {{if .Settings.EnableClimateControl}}checked{{end}}>允许空调控制</label>
+            <label class="chk"><input type="checkbox" name="enable_sentry_control" {{if .Settings.EnableSentryControl}}checked{{end}}>允许哨兵开关</label>
+            <label class="chk"><input type="checkbox" name="enable_charging_control" {{if .Settings.EnableChargingControl}}checked{{end}}>允许交流充电启停/调流</label>
+            <span class="muted">（门锁、后备箱、车窗、解锁充电枪永久禁止）</span>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <button class="btn btn-primary" type="submit">保存并热生效</button>
+        </div>
+      </form>
+    </div>
+    {{end}}
+
     <div class="card">
       <h2>地理围栏（Geofences）</h2>
       <table>

@@ -49,6 +49,12 @@ type AccountOnboarder interface {
 	ImportCredentials(ctx context.Context, label, loginMode, userID, passToken, deviceID, mobileID, cUserID string) (vehiclesAdded int, err error)
 }
 
+// SettingsManager loads redacted runtime settings and persists/hot-applies updates.
+type SettingsManager interface {
+	LoadSettings(ctx context.Context) (storage.RuntimeSettings, error)
+	SaveAndApplySettings(ctx context.Context, upd storage.RuntimeSettingsUpdate) ([]string, error)
+}
+
 var _ AdminStore = (*storage.PGRepo)(nil)
 
 // Config configures the minimal HTMX admin UI and read-only REST API server.
@@ -69,8 +75,10 @@ type Server struct {
 	scheduler    *engine.SleepSafeScheduler
 	admin        AdminStore
 	onboarder    AccountOnboarder
+	settingsMgr  SettingsManager
 	onSync       func(context.Context)
 	onTestNotify func(context.Context) error
+	hasNotifier  func() bool
 	templates    *template.Template
 	mux          *http.ServeMux
 
@@ -89,9 +97,43 @@ func (s *Server) SetAccountOnboarder(ob AccountOnboarder) {
 	s.onboarder = ob
 }
 
+// SetSettingsManager enables hot-reloaded CSRF-protected runtime settings in the admin UI.
+func (s *Server) SetSettingsManager(sm SettingsManager) {
+	s.settingsMgr = sm
+}
+
 // SetTestNotifier registers an optional callback for the CSRF-protected test alert button.
 func (s *Server) SetTestNotifier(fn func(context.Context) error) {
 	s.onTestNotify = fn
+}
+
+// SetHasNotifier registers a dynamic check for whether any alert channel is active.
+func (s *Server) SetHasNotifier(fn func() bool) {
+	s.hasNotifier = fn
+}
+
+// SetGrafanaURL updates the Grafana dashboard link thread-safely.
+func (s *Server) SetGrafanaURL(u string) {
+	u = strings.TrimSpace(u)
+	if u == "" {
+		return
+	}
+	s.mu.Lock()
+	s.cfg.GrafanaURL = u
+	s.mu.Unlock()
+}
+
+func (s *Server) grafanaURL() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.GrafanaURL
+}
+
+func (s *Server) notifierActive() bool {
+	if s.hasNotifier != nil {
+		return s.hasNotifier()
+	}
+	return s.onTestNotify != nil
 }
 
 type sessionData struct {
@@ -179,6 +221,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /admin/accounts/login-start", s.handleAdminAccountLoginStart)
 	s.mux.HandleFunc("POST /admin/accounts/login-verify", s.handleAdminAccountLoginVerify)
 	s.mux.HandleFunc("POST /admin/accounts/import", s.handleAdminAccountImport)
+	s.mux.HandleFunc("POST /admin/settings", s.handleAdminSaveSettings)
 
 	// Read-only Bearer-authenticated API.
 	s.mux.HandleFunc("GET /api/v1/vehicles", s.requireBearer(s.cfg.APIToken, s.handleListVehicles))
@@ -301,19 +344,28 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		geofences, _ = s.admin.ListGeofences(r.Context())
 		tariffs, _ = s.admin.ListTariffPlans(r.Context())
 	}
+	var settings storage.RuntimeSettings
+	hasSettings := false
+	if s.settingsMgr != nil {
+		hasSettings = true
+		loaded, _ := s.settingsMgr.LoadSettings(r.Context())
+		settings = loaded.Redacted()
+	}
 	_ = s.templates.ExecuteTemplate(w, "index.html", map[string]interface{}{
-		"CSRFToken":   sess.CSRFToken,
-		"GrafanaURL":  s.cfg.GrafanaURL,
-		"Vehicles":    vehicles,
-		"Accounts":    accounts,
-		"Health":      health,
-		"Charges":     charges,
-		"Geofences":   geofences,
-		"TariffPlans": tariffs,
+		"CSRFToken":      sess.CSRFToken,
+		"GrafanaURL":     s.grafanaURL(),
+		"Vehicles":       vehicles,
+		"Accounts":       accounts,
+		"Health":         health,
+		"Charges":        charges,
+		"Geofences":      geofences,
+		"TariffPlans":    tariffs,
 		"HasAdmin":       s.admin != nil,
 		"HasOnboarder":   s.onboarder != nil,
+		"HasSettings":    hasSettings,
+		"Settings":       settings,
 		"PendingLoginID": sess.PendingLoginID,
-		"HasNotifier":    s.onTestNotify != nil,
+		"HasNotifier":    s.notifierActive(),
 		"Flash":          r.URL.Query().Get("msg"),
 	})
 }
@@ -665,6 +717,101 @@ func (s *Server) handleAdminAccountImport(w http.ResponseWriter, r *http.Request
 	}
 	s.setSessionPendingLogin(r, "")
 	redirectMsg(w, r, fmt.Sprintf("凭据已加密入库，发现 %d 辆车（后台正在回补历史数据）", count))
+}
+
+func formBool(v string) bool {
+	v = strings.ToLower(strings.TrimSpace(v))
+	return v == "on" || v == "true" || v == "1" || v == "yes"
+}
+
+func (s *Server) handleAdminSaveSettings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.settingsMgr == nil {
+		http.Error(w, "settings manager not configured", http.StatusServiceUnavailable)
+		return
+	}
+
+	quietHours := strings.TrimSpace(r.FormValue("quiet_hours"))
+	if quietHours != "" {
+		if _, _, ok := engine.ParseQuietHours(quietHours); !ok {
+			redirectMsg(w, r, "保存失败：夜间免打扰格式无效，请使用 HH:MM-HH:MM（如 00:00-06:00）")
+			return
+		}
+	}
+
+	safeFallback := 0
+	if raw := strings.TrimSpace(r.FormValue("safe_fallback_minutes")); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v < 0 {
+			redirectMsg(w, r, "保存失败：休眠兜底探测间隔必须为 ≥ 0 的整数分钟")
+			return
+		}
+		safeFallback = v
+	}
+	idleToSleep := 5
+	if raw := strings.TrimSpace(r.FormValue("idle_to_sleep_minutes")); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v <= 0 {
+			redirectMsg(w, r, "保存失败：静置进入等待休眠时间必须为 > 0 的整数分钟")
+			return
+		}
+		idleToSleep = v
+	}
+	sleepPending := 12
+	if raw := strings.TrimSpace(r.FormValue("sleep_pending_minutes")); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v <= 0 {
+			redirectMsg(w, r, "保存失败：等待休眠保护窗口必须为 > 0 的整数分钟")
+			return
+		}
+		sleepPending = v
+	}
+
+	grafanaURL := strings.TrimSpace(r.FormValue("grafana_url"))
+	if grafanaURL == "" {
+		grafanaURL = s.grafanaURL()
+	}
+
+	upd := storage.RuntimeSettingsUpdate{
+		Settings: storage.RuntimeSettings{
+			GrafanaURL:            grafanaURL,
+			QuietHours:            quietHours,
+			SafeFallbackMinutes:   safeFallback,
+			IdleToSleepMinutes:    idleToSleep,
+			SleepPendingMinutes:   sleepPending,
+			BarkURL:               strings.TrimSpace(r.FormValue("bark_url")),
+			BarkGroup:             strings.TrimSpace(r.FormValue("bark_group")),
+			BarkSound:             strings.TrimSpace(r.FormValue("bark_sound")),
+			BarkTimeSensitive:     strings.TrimSpace(r.FormValue("bark_time_sensitive")),
+			BarkAllowedHosts:      strings.TrimSpace(r.FormValue("bark_allowed_hosts")),
+			WebhookURL:            strings.TrimSpace(r.FormValue("webhook_url")),
+			WebhookSecret:         r.FormValue("webhook_secret"),
+			WebhookAllowedHosts:   strings.TrimSpace(r.FormValue("webhook_allowed_hosts")),
+			MQTTBroker:            strings.TrimSpace(r.FormValue("mqtt_broker")),
+			MQTTUsername:          strings.TrimSpace(r.FormValue("mqtt_username")),
+			MQTTPassword:          r.FormValue("mqtt_password"),
+			MQTTTLS:               formBool(r.FormValue("mqtt_tls")),
+			EnableClimateControl:  formBool(r.FormValue("enable_climate_control")),
+			EnableSentryControl:   formBool(r.FormValue("enable_sentry_control")),
+			EnableChargingControl: formBool(r.FormValue("enable_charging_control")),
+		},
+		ClearBarkURL:       formBool(r.FormValue("clear_bark_url")),
+		ClearWebhookSecret: formBool(r.FormValue("clear_webhook_secret")),
+		ClearMQTTPassword:  formBool(r.FormValue("clear_mqtt_password")),
+	}
+
+	warnings, err := s.settingsMgr.SaveAndApplySettings(r.Context(), upd)
+	if err != nil {
+		redirectMsg(w, r, "保存系统设置失败："+err.Error())
+		return
+	}
+	if len(warnings) > 0 {
+		redirectMsg(w, r, "系统设置已保存并热生效（提示："+strings.Join(warnings, "；")+"）")
+		return
+	}
+	redirectMsg(w, r, "系统设置已加密保存并即时热生效（无需重启容器）")
 }
 
 func parseHHMMMinute(s string) (int, error) {

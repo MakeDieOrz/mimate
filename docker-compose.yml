@@ -1,8 +1,10 @@
-# MiMate v0.9.0 zero-clone, zero-script 3-container deployment:
+# MiMate v0.10.0 — TeslaMate-style minimal 3-container deployment:
 #   - postgres : internal network only; RO role mimate_grafana_ro is auto-created by mimate on startup
-#   - mimate   : non-root, read-only rootfs, cap_drop ALL, in-browser SMS account login
+#   - mimate   : non-root, read-only rootfs, cap_drop ALL, Web UI SMS login & hot-reloaded Settings
 #   - grafana  : pre-baked image with all 10 read-only dashboards & datasource provisioning
-# No git clone, no init-roles.sh, and no host file mounts required.
+#
+# All optional runtime settings (Bark, Webhook, MQTT, Quiet Hours, Tier 1 switches, Grafana URL)
+# are configured in the Web Admin UI 「系统设置 (Settings)」 — encrypted in PostgreSQL, zero restart needed.
 
 services:
   postgres:
@@ -48,28 +50,6 @@ services:
       MIMATE_ADMIN_USER: ${MIMATE_ADMIN_USER:-admin}
       MIMATE_ADMIN_PASSWORD: ${MIMATE_ADMIN_PASSWORD:?Set strong MIMATE_ADMIN_PASSWORD in .env}
       MIMATE_GRAFANA_URL: ${MIMATE_GRAFANA_URL:-http://127.0.0.1:3000}
-      MIMATE_API_TOKEN: ${MIMATE_API_TOKEN:-}
-      MIMATE_WAKE_TOKEN: ${MIMATE_WAKE_TOKEN:-}
-      MIMATE_ENABLE_HTTP_MCP: ${MIMATE_ENABLE_HTTP_MCP:-false}
-      MQTT_BROKER: ${MQTT_BROKER:-}
-      MQTT_USERNAME: ${MQTT_USERNAME:-}
-      MQTT_PASSWORD: ${MQTT_PASSWORD:-}
-      MQTT_TLS: ${MQTT_TLS:-false}
-      MIMATE_ENABLE_CLIMATE_CONTROL: ${MIMATE_ENABLE_CLIMATE_CONTROL:-false}
-      MIMATE_ENABLE_SENTRY_CONTROL: ${MIMATE_ENABLE_SENTRY_CONTROL:-false}
-      MIMATE_ENABLE_CHARGING_CONTROL: ${MIMATE_ENABLE_CHARGING_CONTROL:-false}
-      MIMATE_WEBHOOK_URL: ${MIMATE_WEBHOOK_URL:-}
-      MIMATE_WEBHOOK_SECRET: ${MIMATE_WEBHOOK_SECRET:-}
-      MIMATE_WEBHOOK_ALLOWED_HOSTS: ${MIMATE_WEBHOOK_ALLOWED_HOSTS:-}
-      MIMATE_BARK_URL: ${MIMATE_BARK_URL:-}
-      MIMATE_BARK_GROUP: ${MIMATE_BARK_GROUP:-MiMate}
-      MIMATE_BARK_SOUND: ${MIMATE_BARK_SOUND:-}
-      MIMATE_BARK_TIME_SENSITIVE: ${MIMATE_BARK_TIME_SENSITIVE:-auth_expired,sentry_event}
-      MIMATE_BARK_ALLOWED_HOSTS: ${MIMATE_BARK_ALLOWED_HOSTS:-}
-      MIMATE_QUIET_HOURS: ${MIMATE_QUIET_HOURS:-}
-      MIMATE_SAFE_FALLBACK_MINUTES: ${MIMATE_SAFE_FALLBACK_MINUTES:-0}
-      MIMATE_IDLE_TO_SLEEP_MINUTES: ${MIMATE_IDLE_TO_SLEEP_MINUTES:-5}
-      MIMATE_SLEEP_PENDING_MINUTES: ${MIMATE_SLEEP_PENDING_MINUTES:-12}
     depends_on:
       postgres:
         condition: service_healthy

@@ -28,7 +28,7 @@
 
 ## 快速开始 / Quick Start (Docker Compose)
 
-> **当前版本**：`v0.9.0`（支持 **零 `git clone` / 零 `.sh` / 零 SSH** 一份 `docker-compose.yml` 直接部署：内置自动建只读数据库角色、预烘培 10 张看板的 Grafana 镜像，以及管理台网页免抓包短信登录；双架构 `linux/amd64` + `linux/arm64` 镜像：`ghcr.io/makedieorz/mimate` 与 `ghcr.io/makedieorz/mimate-grafana`。）
+> **当前版本**：`v0.10.0`（TeslaMate 风格极简部署：仅需必填 4 个密码/密钥环境变量，零 `git clone` / 零 `.sh` / 零 SSH。所有可选运行参数 —— Bark、Webhook、MQTT、夜间免打扰、Tier 1 开关与 Grafana 地址 —— 均在管理台网页「系统设置」内加密保存并即时热生效，无需重启容器。双架构 `linux/amd64` + `linux/arm64` 镜像：`ghcr.io/makedieorz/mimate` 与 `ghcr.io/makedieorz/mimate-grafana`。）
 
 1. 在 NAS Docker UI（如绿联 UGOS Pro / 群晖 Container Manager / Portainer）直接粘贴仓库的 [docker-compose.yml](docker-compose.yml)（或使用 `.env` + `docker compose pull && docker compose up -d`）：
    - 自动创建 `pgdata` 与 `grafana-data` 命名卷，无需挂载 `init-roles.sh` 或 `grafana/` 目录；
@@ -38,7 +38,7 @@
    printf 'k1:%s\n' "$(openssl rand -base64 32)"
    ```
 3. 启动后直接打开浏览器：
-   - **MiMate 管理台**：`http://<NAS_IP>:4000` → 在「账号健康状态」卡片里**直接用短信验证码免抓包登录小米账号**（自动注册虚拟设备、加密入库并后台回补历史数据）；
+   - **MiMate 管理台**：`http://<NAS_IP>:4000` → 在「账号健康状态」卡片里**直接用短信验证码免抓包登录小米账号**（自动注册虚拟设备、加密入库并后台回补历史数据）；在「系统设置」卡片按需配置 Bark、Webhook、MQTT、夜间免打扰与 Tier 1 开关（保存即热生效，敏感凭据 AES-256-GCM 加密存库）；
    - **Grafana 看板**：`http://<NAS_IP>:3000` → 开箱即看全部 10 张预置看板。
 
 ---

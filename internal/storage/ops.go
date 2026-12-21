@@ -10,15 +10,16 @@ import (
 	"github.com/mimate/mimate/internal/vault"
 )
 
-// VaultRotateReport summarizes a keyring re-encryption pass over vault.account_credentials.
+// VaultRotateReport summarizes a keyring re-encryption pass over vault.account_credentials
+// and vault.app_secrets.
 type VaultRotateReport struct {
 	CurrentKeyID     string `json:"current_key_id"`
 	TotalCredentials int    `json:"total_credentials"`
 	Rotated          int    `json:"rotated"`
 }
 
-// RotateVaultCredentials re-encrypts any stored credentials encrypted under an older
-// key ID using the active key in r.kr inside a single atomic database transaction.
+// RotateVaultCredentials re-encrypts any stored credentials and encrypted app settings
+// encrypted under an older key ID using the active key in r.kr inside a single atomic transaction.
 func (r *PGRepo) RotateVaultCredentials(ctx context.Context) (VaultRotateReport, error) {
 	if r.kr == nil {
 		return VaultRotateReport{}, vault.ErrNoKeys
@@ -76,6 +77,51 @@ func (r *PGRepo) RotateVaultCredentials(ctx context.Context) (VaultRotateReport,
 		}
 		rep.Rotated++
 	}
+
+	srows, err := tx.Query(ctx, `
+		SELECT key, key_id, alg, nonce, ciphertext
+		FROM vault.app_secrets
+		ORDER BY key`)
+	if err != nil {
+		return rep, err
+	}
+	type secretRow struct {
+		key string
+		env vault.Envelope
+	}
+	var secretItems []secretRow
+	for srows.Next() {
+		var sr secretRow
+		if err := srows.Scan(&sr.key, &sr.env.KeyID, &sr.env.Alg, &sr.env.Nonce, &sr.env.Ciphertext); err != nil {
+			srows.Close()
+			return rep, err
+		}
+		secretItems = append(secretItems, sr)
+	}
+	srows.Close()
+	if err := srows.Err(); err != nil {
+		return rep, err
+	}
+
+	rep.TotalCredentials += len(secretItems)
+	for _, sr := range secretItems {
+		updated, rotated, rerr := r.kr.Rotate(sr.env, appSecretAAD(sr.key))
+		if rerr != nil {
+			return rep, fmt.Errorf("storage: rotate app secret %q: %w", sr.key, rerr)
+		}
+		if !rotated {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE vault.app_secrets
+			SET key_id = $2, alg = $3, nonce = $4, ciphertext = $5, rotated_at = now(), updated_at = now()
+			WHERE key = $1`,
+			sr.key, updated.KeyID, updated.Alg, updated.Nonce, updated.Ciphertext); err != nil {
+			return rep, err
+		}
+		rep.Rotated++
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return rep, err
 	}

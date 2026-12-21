@@ -32,6 +32,17 @@ func NewSleepSafeScheduler(cfg Config) *SleepSafeScheduler {
 	}
 }
 
+// UpdateConfig hot-reloads the sleep-safe FSM configuration for both future and
+// already-tracked vehicles without resetting their current states.
+func (s *SleepSafeScheduler) UpdateConfig(cfg Config) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cfg = cfg
+	for _, f := range s.fsms {
+		f.cfg = cfg
+	}
+}
+
 func (s *SleepSafeScheduler) getLocked(vehicleID int64, now time.Time) *FSM {
 	f, ok := s.fsms[vehicleID]
 	if !ok {

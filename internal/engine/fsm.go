@@ -108,26 +108,44 @@ func ParseQuietHours(spec string) (startHour, endHour int, ok bool) {
 	return sh, eh, true
 }
 
-// ConfigFromEnv builds an FSM Config from DefaultConfig() overridden by optional
-// MIMATE_QUIET_HOURS, MIMATE_SAFE_FALLBACK_MINUTES, MIMATE_IDLE_TO_SLEEP_MINUTES,
-// and MIMATE_SLEEP_PENDING_MINUTES environment variables.
-func ConfigFromEnv() Config {
+// ConfigFromValues builds an FSM Config from DefaultConfig() overridden by typed
+// runtime settings values (always using FixedZone CST for scratch container safety).
+func ConfigFromValues(quietHours string, safeFallbackMin, idleToSleepMin, sleepPendingMin int) Config {
 	cfg := DefaultConfig()
-	if sh, eh, ok := ParseQuietHours(os.Getenv("MIMATE_QUIET_HOURS")); ok {
+	if sh, eh, ok := ParseQuietHours(quietHours); ok {
 		cfg.QuietHoursEnabled = true
 		cfg.QuietStartHour = sh
 		cfg.QuietEndHour = eh
 	}
-	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("MIMATE_SAFE_FALLBACK_MINUTES"))); err == nil && v >= 0 {
-		cfg.SafeFallbackPollEvery = time.Duration(v) * time.Minute
+	if safeFallbackMin >= 0 {
+		cfg.SafeFallbackPollEvery = time.Duration(safeFallbackMin) * time.Minute
 	}
-	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("MIMATE_IDLE_TO_SLEEP_MINUTES"))); err == nil && v > 0 {
-		cfg.IdleToSleepPending = time.Duration(v) * time.Minute
+	if idleToSleepMin > 0 {
+		cfg.IdleToSleepPending = time.Duration(idleToSleepMin) * time.Minute
 	}
-	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("MIMATE_SLEEP_PENDING_MINUTES"))); err == nil && v > 0 {
-		cfg.SleepPendingWindow = time.Duration(v) * time.Minute
+	if sleepPendingMin > 0 {
+		cfg.SleepPendingWindow = time.Duration(sleepPendingMin) * time.Minute
 	}
 	return cfg
+}
+
+// ConfigFromEnv builds an FSM Config from DefaultConfig() overridden by optional
+// MIMATE_QUIET_HOURS, MIMATE_SAFE_FALLBACK_MINUTES, MIMATE_IDLE_TO_SLEEP_MINUTES,
+// and MIMATE_SLEEP_PENDING_MINUTES environment variables.
+func ConfigFromEnv() Config {
+	safeFallback := -1
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("MIMATE_SAFE_FALLBACK_MINUTES"))); err == nil && v >= 0 {
+		safeFallback = v
+	}
+	idleToSleep := 0
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("MIMATE_IDLE_TO_SLEEP_MINUTES"))); err == nil && v > 0 {
+		idleToSleep = v
+	}
+	sleepPending := 0
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("MIMATE_SLEEP_PENDING_MINUTES"))); err == nil && v > 0 {
+		sleepPending = v
+	}
+	return ConfigFromValues(os.Getenv("MIMATE_QUIET_HOURS"), safeFallback, idleToSleep, sleepPending)
 }
 
 // FSM tracks decoupled collector state and vehicle activity for one vehicle.

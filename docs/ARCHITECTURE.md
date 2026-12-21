@@ -1,4 +1,4 @@
-# MiMate 架构设计文档（v0.9 Clean-Room）
+# MiMate 架构设计文档（v0.10 Clean-Room）
 
 > **三大核心原则**：**默认只读（Read-Only First）** · **休眠优先（Sleep-Safe First）** · **数据自主（Data Sovereignty）**
 
@@ -6,7 +6,7 @@
 
 ## 1. 整体架构（三容器极简编排）
 
-MiMate 采用与 TeslaMate 同源的极简架构，不引入 Redis、InfluxDB、TimescaleDB、独立前端构建链或消息队列。核心由 3 个容器构成，外部 MQTT Broker 与 Home Assistant 为按需接入的可选组件：
+MiMate 采用与 TeslaMate 同源的极简架构，不引入 Redis、InfluxDB、TimescaleDB、独立前端构建链或消息队列。核心由 3 个容器构成，外部 MQTT Broker 与 Home Assistant 为按需接入的可选组件；所有可选运行参数均存储在 PostgreSQL（`core.app_settings` 与 AES-256-GCM 加密的 `vault.app_secrets`），由管理台「系统设置」支持零重启热生效（`mimate vault rotate` 会一并轮换 `vault.app_secrets`）。
 
 ```text
                         ┌──────────────────────────────────┐

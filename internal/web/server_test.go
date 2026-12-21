@@ -484,3 +484,157 @@ func TestAdminAccountOnboardingSMSAndImportCSRF(t *testing.T) {
 		t.Fatalf("expected importedUID=u999, got %q", ob.importedUID)
 	}
 }
+
+type fakeSettingsManager struct {
+	cur     storage.RuntimeSettings
+	lastUpd storage.RuntimeSettingsUpdate
+	calls   int
+	setURL  func(string)
+}
+
+func (f *fakeSettingsManager) LoadSettings(_ context.Context) (storage.RuntimeSettings, error) {
+	return f.cur.Redacted(), nil
+}
+
+func (f *fakeSettingsManager) SaveAndApplySettings(_ context.Context, upd storage.RuntimeSettingsUpdate) ([]string, error) {
+	f.calls++
+	f.lastUpd = upd
+	f.cur = upd.Settings
+	if f.setURL != nil && upd.Settings.GrafanaURL != "" {
+		f.setURL(upd.Settings.GrafanaURL)
+	}
+	if upd.ClearBarkURL {
+		f.cur.BarkURL = ""
+	}
+	if upd.ClearWebhookSecret {
+		f.cur.WebhookSecret = ""
+	}
+	if upd.ClearMQTTPassword {
+		f.cur.MQTTPassword = ""
+	}
+	f.cur.HasBarkURL = f.cur.BarkURL != ""
+	f.cur.HasWebhookSecret = f.cur.WebhookSecret != ""
+	f.cur.HasMQTTPassword = f.cur.MQTTPassword != ""
+	return nil, nil
+}
+
+func TestAdminSettingsCSRFAndHotApply(t *testing.T) {
+	srv, err := NewServer(Config{
+		AdminUser:     "admin",
+		AdminPassword: "strong-password-123",
+		GrafanaURL:    "http://old-grafana:3000",
+	}, query.NewMockQuerier(), engine.NewSleepSafeScheduler(engine.DefaultConfig()))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	fsm := &fakeSettingsManager{
+		cur: storage.RuntimeSettings{
+			GrafanaURL:          "http://old-grafana:3000",
+			IdleToSleepMinutes:  5,
+			SleepPendingMinutes: 12,
+			BarkURL:             "https://api.day.app/bark-secret-key",
+			WebhookSecret:       "wh-super-secret",
+			MQTTPassword:        "mqtt-super-pass",
+			HasBarkURL:          true,
+			HasWebhookSecret:    true,
+			HasMQTTPassword:     true,
+		},
+		setURL: srv.SetGrafanaURL,
+	}
+	srv.SetAdminStore(newFakeAdminStore(), nil)
+	srv.SetSettingsManager(fsm)
+	h := srv.Handler()
+
+	// Unauthenticated POST must return 401.
+	rwUnauth := httptest.NewRecorder()
+	h.ServeHTTP(rwUnauth, httptest.NewRequest(http.MethodPost, "/admin/settings", nil))
+	if rwUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without session, got %d", rwUnauth.Code)
+	}
+
+	// Authenticate.
+	rwLG := httptest.NewRecorder()
+	h.ServeHTTP(rwLG, httptest.NewRequest(http.MethodGet, "/login", nil))
+	loginCSRF := extractCSRF(t, rwLG.Body.String())
+	var preCookie *http.Cookie
+	for _, c := range rwLG.Result().Cookies() {
+		if c.Name == "mimate_csrf" {
+			preCookie = c
+		}
+	}
+	reqLogin := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{
+		"csrf_token": {loginCSRF}, "username": {"admin"}, "password": {"strong-password-123"},
+	}.Encode()))
+	reqLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqLogin.AddCookie(preCookie)
+	rwLP := httptest.NewRecorder()
+	h.ServeHTTP(rwLP, reqLogin)
+	var sessCookie *http.Cookie
+	for _, c := range rwLP.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			sessCookie = c
+		}
+	}
+
+	getIndex := func() string {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.AddCookie(sessCookie)
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, req)
+		return rw.Body.String()
+	}
+	body := getIndex()
+	// Secrets MUST NEVER be echoed in rendered HTML.
+	for _, secret := range []string{"bark-secret-key", "wh-super-secret", "mqtt-super-pass"} {
+		if strings.Contains(body, secret) {
+			t.Fatalf("rendered admin HTML leaked secret %q", secret)
+		}
+	}
+	csrf := extractCSRF(t, body)
+
+	postForm := func(vals url.Values) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/admin/settings", strings.NewReader(vals.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(sessCookie)
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, req)
+		return rw
+	}
+
+	// Bad CSRF rejected with 403.
+	if rw := postForm(url.Values{"csrf_token": {"bad"}}); rw.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for invalid CSRF, got %d", rw.Code)
+	}
+
+	// Valid settings update hot-applies Grafana URL and flags without exposing secrets.
+	rw := postForm(url.Values{
+		"csrf_token":              {csrf},
+		"grafana_url":             {"http://nas.local:3000"},
+		"quiet_hours":             {"00:00-06:00"},
+		"safe_fallback_minutes":   {"0"},
+		"idle_to_sleep_minutes":   {"4"},
+		"sleep_pending_minutes":   {"10"},
+		"mqtt_broker":             {"tcp://mqtt.local:1883"},
+		"enable_climate_control":  {"on"},
+		"enable_charging_control": {"on"},
+		"bark_url":                {"https://api.day.app/new-bark-secret"},
+		"webhook_secret":          {"new-wh-secret"},
+		"mqtt_password":           {"new-mqtt-pass"},
+	})
+	if rw.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 on valid settings POST, got %d", rw.Code)
+	}
+	if fsm.calls != 1 || fsm.lastUpd.Settings.QuietHours != "00:00-06:00" || !fsm.lastUpd.Settings.EnableClimateControl || !fsm.lastUpd.Settings.EnableChargingControl {
+		t.Fatalf("unexpected settings update: calls=%d upd=%+v", fsm.calls, fsm.lastUpd)
+	}
+
+	after := getIndex()
+	if !strings.Contains(after, "http://nas.local:3000") {
+		t.Fatal("expected updated Grafana URL reflected immediately in GET /")
+	}
+	for _, secret := range []string{"new-bark-secret", "new-wh-secret", "new-mqtt-pass"} {
+		if strings.Contains(after, secret) {
+			t.Fatalf("rendered HTML leaked updated secret %q", secret)
+		}
+	}
+}
