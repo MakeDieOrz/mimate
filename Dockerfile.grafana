@@ -6,7 +6,7 @@ LABEL org.opencontainers.image.title="MiMate Grafana" \
       org.opencontainers.image.licenses="MIT"
 
 ENV GF_USERS_DEFAULT_LANGUAGE=zh-Hans \
-    GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/zh-CN/01-overview.json
+    GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/etc/grafana/dashboards/zh-CN/01-overview.json
 
 COPY --chown=472:472 grafana/provisioning /etc/grafana/provisioning
-COPY --chown=472:472 grafana/dashboards /var/lib/grafana/dashboards
+COPY --chown=472:472 grafana/dashboards /etc/grafana/dashboards

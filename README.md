@@ -28,7 +28,7 @@
 
 ## 快速开始 / Quick Start (Docker Compose)
 
-> **当前版本**：`v0.11.0`（双语 `zh-CN` / `en` Grafana 看板 + 免 Key OpenStreetMap 轨迹底图 + 页间导航与钻取跳转；同时发布 `:0.11.0` / `:v0.11.0` / `:latest` 双架构 `linux/amd64` + `linux/arm64` 镜像：`ghcr.io/makedieorz/mimate` 与 `ghcr.io/makedieorz/mimate-grafana`。）
+> **当前版本**：`v0.11.1`（双语 `zh-CN` / `en` Grafana 看板 + 免 Key OpenStreetMap 轨迹底图 + 页间导航与钻取跳转；看板内置于 `/etc/grafana/dashboards`，避免被持久化卷遮蔽；同时发布 `:0.11.1` / `:v0.11.1` / `:latest` 双架构 `linux/amd64` + `linux/arm64` 镜像：`ghcr.io/makedieorz/mimate` 与 `ghcr.io/makedieorz/mimate-grafana`。）
 
 1. 在 NAS Docker UI（如绿联 UGOS Pro / 群晖 Container Manager / Portainer）直接粘贴仓库的 [docker-compose.yml](docker-compose.yml)（或使用 `.env` + `docker compose pull && docker compose up -d`）：
    - 自动创建 `pgdata` 与 `grafana-data` 命名卷，无需挂载 `init-roles.sh` 或 `grafana/` 目录；

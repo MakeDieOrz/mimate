@@ -109,3 +109,32 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 		}
 	}
 }
+
+func TestGrafanaDashboardsOutsideDataVolume(t *testing.T) {
+	dfBytes, err := os.ReadFile(filepath.Join("..", "..", "Dockerfile.grafana"))
+	if err != nil {
+		t.Fatalf("read Dockerfile.grafana: %v", err)
+	}
+	df := string(dfBytes)
+	if strings.Contains(df, "/var/lib/grafana/dashboards") {
+		t.Fatal("Dockerfile.grafana must NOT place dashboards inside /var/lib/grafana (shadowed by grafana-data volume)")
+	}
+	if !strings.Contains(df, "/etc/grafana/dashboards") {
+		t.Fatal("Dockerfile.grafana must copy dashboards to /etc/grafana/dashboards")
+	}
+
+	provBytes, err := os.ReadFile(filepath.Join("..", "..", "grafana", "provisioning", "dashboards", "dashboards.yaml"))
+	if err != nil {
+		t.Fatalf("read dashboards.yaml: %v", err)
+	}
+	prov := string(provBytes)
+	if strings.Contains(prov, "/var/lib/grafana/dashboards") {
+		t.Fatal("dashboards.yaml must NOT reference /var/lib/grafana/dashboards")
+	}
+	if !strings.Contains(prov, "/etc/grafana/dashboards/zh-CN") || !strings.Contains(prov, "/etc/grafana/dashboards/en") {
+		t.Fatal("dashboards.yaml must provision both /etc/grafana/dashboards/zh-CN and /etc/grafana/dashboards/en")
+	}
+	if strings.Contains(prov, "disableDeletion: true") {
+		t.Fatal("dashboards.yaml should set disableDeletion: false for clean upgrades")
+	}
+}
