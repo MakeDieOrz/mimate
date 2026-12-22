@@ -83,6 +83,17 @@ func RunMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 			return err
 		}
 	}
+	// Fresh databases created at v0.15.1+ never contain legacy GCJ-02 cloud_history
+	// tracks; mark the one-time repair complete immediately so newly inserted WGS-84
+	// coordinates are never double-shifted on the first enrichment run.
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO core.app_settings (key, value, updated_at)
+		SELECT 'repair_v151_gcj02_tracks_done', '1', now()
+		WHERE NOT EXISTS (SELECT 1 FROM core.trip_positions WHERE source = 'cloud_history' LIMIT 1)
+		  AND NOT EXISTS (SELECT 1 FROM core.charging_sessions WHERE source = 'cloud_history' AND wgs84_lat IS NOT NULL LIMIT 1)
+		ON CONFLICT (key) DO NOTHING`); err != nil {
+		return fmt.Errorf("storage: init fresh gcj02 repair guard: %w", err)
+	}
 	return nil
 }
 

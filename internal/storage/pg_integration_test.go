@@ -166,8 +166,8 @@ func TestPostgresIntegrationAuditSuite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first RecalculateOfflineEnrichment: %v", err)
 	}
-	if rep1.TripsEnriched != 1 || rep1.ChargesGeofenced != 1 || rep1.Errors != 0 {
-		t.Fatalf("Audit #01 failed: expected TripsEnriched=1 ChargesGeofenced=1 Errors=0, got %+v", rep1)
+	if rep1.TripsEnriched != 1 || rep1.ChargesGeofenced != 1 || rep1.ChargesPriced != 1 || rep1.Errors != 0 {
+		t.Fatalf("Audit #01 failed: expected TripsEnriched=1 ChargesGeofenced=1 ChargesPriced=1 Errors=0, got %+v", rep1)
 	}
 	var endDistrict string
 	if err := pool.QueryRow(ctx, `SELECT COALESCE(end_district, '') FROM core.trips WHERE id = $1`, tripID).Scan(&endDistrict); err != nil {
@@ -202,16 +202,22 @@ func TestPostgresIntegrationAuditSuite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTariffPlans: %v", err)
 	}
-	bundle, err := BuildExportBundleWithOptions(ctx, query.NewPGQuerier(pool), geos, plans, ExportOptions{})
+	bundle, err := BuildExportBundle(ctx, query.NewPGQuerier(pool), geos, plans)
 	if err != nil {
-		t.Fatalf("BuildExportBundleWithOptions: %v", err)
+		t.Fatalf("BuildExportBundle: %v", err)
 	}
 	if bundle.ExportScope == nil || !bundle.ExportScope.ConfigIncluded || len(bundle.TariffPlans) != 1 || len(bundle.TariffPlans[0].AnnualTiers) != 2 {
 		t.Fatalf("unexpected export bundle scope/tariffs: scope=%+v tariffs=%+v", bundle.ExportScope, bundle.TariffPlans)
 	}
 
-	if _, err := pool.Exec(ctx, `DELETE FROM core.geofences; DELETE FROM core.tariff_plans; UPDATE core.charging_sessions SET geofence_id = NULL, estimated_cost = NULL WHERE id = $1`, chargeID); err != nil {
-		t.Fatalf("wipe config tables: %v", err)
+	if _, err := pool.Exec(ctx, `UPDATE core.charging_sessions SET geofence_id = NULL, estimated_cost = NULL WHERE id = $1`, chargeID); err != nil {
+		t.Fatalf("reset charging session: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM core.geofences`); err != nil {
+		t.Fatalf("wipe geofences: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM core.tariff_plans`); err != nil {
+		t.Fatalf("wipe tariff_plans: %v", err)
 	}
 	impRep, err := ImportExportBundleWithOptions(ctx, repo, bundle, ImportOptions{ConflictPolicy: "error"})
 	if err != nil {
