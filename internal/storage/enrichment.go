@@ -257,15 +257,17 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 		gid := c.geofenceID
 		lat, lon := c.lat, c.lon
 		if (lat == nil || lon == nil) && len(fences) > 0 {
+			winStart := c.startedAt.Add(-30 * time.Minute)
+			winEnd := c.startedAt.Add(30 * time.Minute)
 			var tLat, tLon float64
 			if err := r.pool.QueryRow(ctx, `
 				SELECT wgs84_lat, wgs84_lon
 				FROM core.telemetry_samples
 				WHERE vehicle_id = $1
 				  AND wgs84_lat IS NOT NULL AND wgs84_lon IS NOT NULL
-				  AND observed_at BETWEEN $2 - INTERVAL '30 minutes' AND $2 + INTERVAL '30 minutes'
-				ORDER BY ABS(EXTRACT(EPOCH FROM (observed_at - $2)))
-				LIMIT 1`, c.vehicleID, c.startedAt).Scan(&tLat, &tLon); err == nil {
+				  AND observed_at BETWEEN $2 AND $3
+				ORDER BY ABS(EXTRACT(EPOCH FROM (observed_at - $4::timestamptz)))
+				LIMIT 1`, c.vehicleID, winStart, winEnd, c.startedAt).Scan(&tLat, &tLon); err == nil {
 				lat, lon = &tLat, &tLon
 			}
 		}
@@ -331,5 +333,74 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 		}
 	}
 
+	r.reconcileParkingSessions(ctx)
+
 	return rep, nil
+}
+
+// reconcileParkingSessions splits/closes parking rows that spanned a charging session,
+// refreshes sleep_ratio from overlapping SleepPending/Suspended intervals, and fills
+// energy_lost_kwh when battery capacity is known and SOC decreased.
+func (r *PGRepo) reconcileParkingSessions(ctx context.Context) {
+	// 1. Close any parking session that overlapped a charging session starting after it.
+	_, _ = r.pool.Exec(ctx, `
+		UPDATE core.parking_sessions p
+		SET ended_at = ch.first_charge_at,
+		    duration_sec = GREATEST(EXTRACT(EPOCH FROM (ch.first_charge_at - p.started_at))::int, 0),
+		    end_soc = COALESCE(
+		        (SELECT s.soc_percent FROM core.telemetry_samples s
+		         WHERE s.vehicle_id = p.vehicle_id AND s.observed_at BETWEEN p.started_at AND ch.first_charge_at AND s.soc_percent IS NOT NULL
+		         ORDER BY s.observed_at DESC LIMIT 1),
+		        p.start_soc
+		    ),
+		    end_range_km = COALESCE(
+		        (SELECT s.range_km FROM core.telemetry_samples s
+		         WHERE s.vehicle_id = p.vehicle_id AND s.observed_at BETWEEN p.started_at AND ch.first_charge_at AND s.range_km IS NOT NULL
+		         ORDER BY s.observed_at DESC LIMIT 1),
+		        p.start_range_km
+		    )
+		FROM (
+		    SELECT p2.id AS parking_id, MIN(c.started_at) AS first_charge_at
+		    FROM core.parking_sessions p2
+		    JOIN core.charging_sessions c
+		      ON c.vehicle_id = p2.vehicle_id
+		     AND c.started_at > p2.started_at
+		     AND (p2.ended_at IS NULL OR c.started_at < p2.ended_at)
+		    GROUP BY p2.id
+		) ch
+		WHERE p.id = ch.parking_id`)
+
+	// 2. Compute sleep_ratio from overlapping Suspended/SleepPending state intervals.
+	_, _ = r.pool.Exec(ctx, `
+		UPDATE core.parking_sessions p
+		SET sleep_ratio = LEAST(GREATEST(
+		    COALESCE(sl.sleep_sec, 0)::double precision / NULLIF(GREATEST(COALESCE(p.duration_sec, EXTRACT(EPOCH FROM (COALESCE(p.ended_at, now()) - p.started_at))::int), 1), 0),
+		    0.0
+		), 1.0)
+		FROM (
+		    SELECT p2.id AS parking_id,
+		           SUM(GREATEST(EXTRACT(EPOCH FROM (
+		               LEAST(COALESCE(i.ended_at, now()), COALESCE(p2.ended_at, now())) -
+		               GREATEST(i.started_at, p2.started_at)
+		           )), 0)) AS sleep_sec
+		    FROM core.parking_sessions p2
+		    JOIN core.vehicle_state_intervals i
+		      ON i.vehicle_id = p2.vehicle_id
+		     AND i.collector_state IN ('Suspended', 'SleepPending')
+		     AND i.started_at < COALESCE(p2.ended_at, now())
+		     AND COALESCE(i.ended_at, now()) > p2.started_at
+		    GROUP BY p2.id
+		) sl
+		WHERE p.id = sl.parking_id`)
+
+	// 3. Estimate energy_lost_kwh when battery capacity is configured and SOC decreased.
+	_, _ = r.pool.Exec(ctx, `
+		UPDATE core.parking_sessions p
+		SET energy_lost_kwh = ROUND((((p.start_soc - p.end_soc) / 100.0) * v.battery_capacity_kwh)::numeric, 2)
+		FROM core.vehicles v
+		WHERE v.id = p.vehicle_id
+		  AND v.battery_capacity_kwh > 0
+		  AND p.start_soc IS NOT NULL
+		  AND p.end_soc IS NOT NULL
+		  AND p.end_soc < p.start_soc`)
 }

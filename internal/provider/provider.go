@@ -10,20 +10,22 @@ import (
 type AccountCredentials struct {
 	PassToken       string
 	UserID          string
-	DeviceID        string // Passport account deviceId (16-char on iOS, YSFTV... on shared/Android)
+	DeviceID        string // Passport account deviceId (16-char alnum on native SDK, YSFTV... on legacy shared)
 	MobileID        string // Optional ICCC gateway mobileId (36-char UUID on iOS; defaults to DeviceID)
+	DeviceProfile   string // "android", "ios", or "ipad" (defaults to "android")
 	ExpectedCUserID string
 }
 
 // ServiceSession holds short-lived EV API session material derived via STS exchange.
 // Never log this struct directly.
 type ServiceSession struct {
-	ServiceToken string
-	CUserID      string
-	MobileID     string
-	Ssecurity    string
-	PH           string
-	SLH          string
+	ServiceToken  string
+	CUserID       string
+	MobileID      string
+	DeviceProfile string
+	Ssecurity     string
+	PH            string
+	SLH           string
 }
 
 // LoginChallenge represents a pending SMS verification step during account login.

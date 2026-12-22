@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -833,5 +834,21 @@ func TestCollectorLiveChargingObservationAndEvents(t *testing.T) {
 	}
 	if len(evts) != 2 || evts[0] != "charging_started" || evts[1] != "charging_completed" {
 		t.Fatalf("expected [charging_started charging_completed], got %v", evts)
+	}
+}
+
+func TestUnauthorizedClassifiesAuthExpiredWithHTTP401(t *testing.T) {
+	obs := classifyPollError(xiaomi.ErrUnauthorized)
+	if !obs.AuthExpired {
+		t.Fatalf("expected ErrUnauthorized to set AuthExpired=true, got %+v", obs)
+	}
+	if st := syncStatusForError(xiaomi.ErrUnauthorized); st != "auth_expired" {
+		t.Fatalf("expected status=auth_expired, got %q", st)
+	}
+	if code := extractHTTPStatus(xiaomi.ErrUnauthorized); code != 401 {
+		t.Fatalf("expected HTTP 401, got %d", code)
+	}
+	if code := extractHTTPStatus(errors.New("xiaomi: upstream HTTP 429 too many requests")); code != 429 {
+		t.Fatalf("expected HTTP 429, got %d", code)
 	}
 }

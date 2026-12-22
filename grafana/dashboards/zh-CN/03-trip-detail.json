@@ -3,83 +3,71 @@
   "graphTooltip": 1,
   "links": [
     {
-      "asDropdown": true,
-      "icon": "external link",
-      "includeVars": true,
-      "keepTime": false,
-      "tags": [
-        "mimate-zh"
-      ],
-      "targetBlank": false,
-      "title": "📂 全部看板",
-      "type": "dashboards"
-    },
-    {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🚗 总览",
       "type": "link",
-      "url": "/d/mimate-01-overview"
+      "url": "/d/mimate-01-overview?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🛣️ 行程",
       "type": "link",
-      "url": "/d/mimate-02-drives"
+      "url": "/d/mimate-02-drives?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "⚡ 充电",
       "type": "link",
-      "url": "/d/mimate-04-charging"
+      "url": "/d/mimate-04-charging?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "📊 能耗智驾",
+      "title": "📊 能耗",
       "type": "link",
-      "url": "/d/mimate-06-efficiency"
+      "url": "/d/mimate-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🔋 电池胎压",
+      "title": "🔋 电池",
       "type": "link",
-      "url": "/d/mimate-07-battery"
+      "url": "/d/mimate-07-battery?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🌙 停车掉电",
+      "title": "🌙 掉电",
       "type": "link",
-      "url": "/d/mimate-08-parking-drain"
+      "url": "/d/mimate-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🗺️ 足迹",
       "type": "link",
-      "url": "/d/mimate-09-footprint"
+      "url": "/d/mimate-09-footprint?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🩺 健康",
@@ -91,9 +79,9 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 English",
+      "title": "🌐 EN",
       "type": "link",
-      "url": "/d/mimate-en-03-trip-detail"
+      "url": "/d/mimate-en-03-trip-detail?var-vehicle_id=${vehicle_id}"
     }
   ],
   "panels": [
@@ -124,7 +112,8 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "lengthkm"
+          "noValue": "-",
+          "unit": " km"
         }
       },
       "gridPos": {
@@ -170,7 +159,7 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "dtdurations"
+          "noValue": "-"
         }
       },
       "gridPos": {
@@ -197,7 +186,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT duration_sec FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "rawSql": "SELECT CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\" FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
           "refId": "A"
         }
       ],
@@ -215,6 +204,7 @@
           "color": {
             "mode": "thresholds"
           },
+          "noValue": "-",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -235,7 +225,8 @@
                 "value": 24
               }
             ]
-          }
+          },
+          "unit": " kWh/100km"
         }
       },
       "gridPos": {
@@ -246,7 +237,7 @@
       },
       "id": 4,
       "options": {
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center",
         "orientation": "auto",
@@ -281,6 +272,7 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
+          "noValue": "-",
           "unit": "velocitykmh"
         }
       },
@@ -329,12 +321,12 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "时长"
+              "options": "ID"
             },
             "properties": [
               {
-                "id": "unit",
-                "value": "dtdurations"
+                "id": "custom.width",
+                "value": 64
               }
             ]
           },
@@ -346,7 +338,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "lengthkm"
+                "value": " km"
               }
             ]
           },
@@ -358,7 +350,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "kwatth"
+                "value": " kWh"
               }
             ]
           }
@@ -381,7 +373,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", display_name AS \"车辆\", started_at AS \"开始时间\", ended_at AS \"结束时间\", duration_sec AS \"时长\", distance_km AS \"里程(km)\", energy_used_kwh AS \"耗电(kWh)\", avg_consumption AS \"电耗(kWh/100km)\", assisted_drive_km AS \"智驾(km)\", start_soc AS \"出发SOC(%)\", end_soc AS \"到达SOC(%)\", quality AS \"质量\" FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "rawSql": "SELECT id AS \"ID\", display_name AS \"车辆\", started_at AS \"开始时间\", ended_at AS \"结束时间\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"时长\", distance_km AS \"里程(km)\", energy_used_kwh AS \"耗电(kWh)\", avg_consumption AS \"电耗(kWh/100km)\", assisted_drive_km AS \"智驾(km)\", start_soc AS \"出发SOC(%)\", end_soc AS \"到达SOC(%)\", CASE quality WHEN 'reconciled' THEN '已对账' WHEN 'official' THEN '官方记录' WHEN 'live' THEN '实时采集' WHEN 'estimated' THEN '估算' ELSE COALESCE(quality, '-') END AS \"质量\" FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
           "refId": "A"
         }
       ],
@@ -418,11 +410,15 @@
         "layers": [
           {
             "config": {
-              "color": {
-                "fixed": "blue"
-              },
-              "size": {
-                "fixed": 3
+              "showLegend": false,
+              "style": {
+                "color": {
+                  "fixed": "blue"
+                },
+                "opacity": 0.85,
+                "size": {
+                  "fixed": 3
+                }
               }
             },
             "location": {
@@ -435,12 +431,20 @@
           },
           {
             "config": {
-              "color": {
-                "field": "车速(km/h)",
-                "fixed": "green"
-              },
-              "size": {
-                "fixed": 6
+              "showLegend": false,
+              "style": {
+                "color": {
+                  "field": "车速(km/h)",
+                  "fixed": "green"
+                },
+                "opacity": 0.9,
+                "size": {
+                  "fixed": 6
+                },
+                "symbol": {
+                  "fixed": "img/icons/marker/circle.svg",
+                  "mode": "fixed"
+                }
               }
             },
             "location": {
@@ -458,8 +462,11 @@
         "view": {
           "allLayers": true,
           "id": "fit",
-          "maxZoom": 15,
-          "padding": 10
+          "lastOnly": false,
+          "lat": 35,
+          "lon": 105,
+          "padding": 10,
+          "zoom": 15
         }
       },
       "targets": [
@@ -477,7 +484,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "双 Y 轴展示行驶过程中的车速与电量变化曲线",
+      "description": "云端回补轨迹仅包含经纬度坐标；MiMate 实时轮询行程才会绘制车速与 SOC 曲线",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -547,11 +554,11 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT observed_at AS time, speed_kmh AS \"车速(km/h)\", soc_percent AS \"电量(%)\" FROM analytics.v_drive_positions WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN trip_id = '${trip_id:raw}'::bigint ELSE trip_id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) ORDER BY observed_at;",
+          "rawSql": "SELECT observed_at AS time, speed_kmh AS \"车速(km/h)\", soc_percent AS \"电量(%)\" FROM analytics.v_drive_positions WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN trip_id = '${trip_id:raw}'::bigint ELSE trip_id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) AND (speed_kmh IS NOT NULL OR soc_percent IS NOT NULL) ORDER BY observed_at;",
           "refId": "A"
         }
       ],
-      "title": "车速 (左轴) 与 SOC 电量 (右轴)",
+      "title": "车速 (左轴) 与 SOC 电量 (右轴) · 仅实时采集",
       "type": "timeseries"
     }
   ],

@@ -3,83 +3,71 @@
   "graphTooltip": 1,
   "links": [
     {
-      "asDropdown": true,
-      "icon": "external link",
-      "includeVars": true,
-      "keepTime": false,
-      "tags": [
-        "mimate-en"
-      ],
-      "targetBlank": false,
-      "title": "📂 Dashboards",
-      "type": "dashboards"
-    },
-    {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🚗 Overview",
       "type": "link",
-      "url": "/d/mimate-en-01-overview"
+      "url": "/d/mimate-en-01-overview?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🛣️ Drives",
       "type": "link",
-      "url": "/d/mimate-en-02-drives"
+      "url": "/d/mimate-en-02-drives?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "⚡ Charging",
       "type": "link",
-      "url": "/d/mimate-en-04-charging"
+      "url": "/d/mimate-en-04-charging?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "📊 Efficiency",
       "type": "link",
-      "url": "/d/mimate-en-06-efficiency"
+      "url": "/d/mimate-en-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🔋 Battery",
       "type": "link",
-      "url": "/d/mimate-en-07-battery"
+      "url": "/d/mimate-en-07-battery?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🌙 Drain",
       "type": "link",
-      "url": "/d/mimate-en-08-parking-drain"
+      "url": "/d/mimate-en-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🗺️ Footprint",
       "type": "link",
-      "url": "/d/mimate-en-09-footprint"
+      "url": "/d/mimate-en-09-footprint?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🩺 Health",
@@ -91,9 +79,9 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 简体中文",
+      "title": "🌐 中文",
       "type": "link",
-      "url": "/d/mimate-10-system-health"
+      "url": "/d/mimate-10-system-health?var-vehicle_id=${vehicle_id}"
     }
   ],
   "panels": [
@@ -123,7 +111,8 @@
           "color": {
             "fixedColor": "blue",
             "mode": "fixed"
-          }
+          },
+          "noValue": "-"
         }
       },
       "gridPos": {
@@ -170,6 +159,7 @@
           },
           "max": 100,
           "min": 0,
+          "noValue": "-",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -198,7 +188,7 @@
       },
       "id": 3,
       "options": {
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center",
         "orientation": "auto",
@@ -232,6 +222,7 @@
           "color": {
             "mode": "thresholds"
           },
+          "noValue": "-",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -259,7 +250,7 @@
       },
       "id": 4,
       "options": {
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center",
         "orientation": "auto",
@@ -294,6 +285,7 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
+          "noValue": "-",
           "unit": "ms"
         }
       },
@@ -419,6 +411,78 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "Started At"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 155
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Stream"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Status"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "HTTP"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 65
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Latency (ms)"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 85
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Items"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "Latency (ms)"
             },
             "properties": [
@@ -447,7 +511,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT started_at AS \"Started At\", vehicle_id AS \"Vehicle ID\", stream AS \"Stream\", COALESCE(status, '-') AS \"Status\", http_status AS \"HTTP\", latency_ms AS \"Latency (ms)\", items_synced AS \"Items\", COALESCE(NULLIF(error_message, ''), '-') AS \"Error\" FROM analytics.v_system_health ORDER BY started_at DESC LIMIT 100;",
+          "rawSql": "SELECT started_at AS \"Started At\", COALESCE(stream, '-') AS \"Stream\", COALESCE(status, '-') AS \"Status\", COALESCE(http_status::text, '-') AS \"HTTP\", latency_ms AS \"Latency (ms)\", items_synced AS \"Items\", COALESCE(NULLIF(error_message, ''), '-') AS \"Error\" FROM analytics.v_system_health ORDER BY started_at DESC LIMIT 100;",
           "refId": "A"
         }
       ],

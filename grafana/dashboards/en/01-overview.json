@@ -3,83 +3,71 @@
   "graphTooltip": 1,
   "links": [
     {
-      "asDropdown": true,
-      "icon": "external link",
-      "includeVars": true,
-      "keepTime": false,
-      "tags": [
-        "mimate-en"
-      ],
-      "targetBlank": false,
-      "title": "📂 Dashboards",
-      "type": "dashboards"
-    },
-    {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🚗 Overview",
       "type": "link",
-      "url": "/d/mimate-en-01-overview"
+      "url": "/d/mimate-en-01-overview?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🛣️ Drives",
       "type": "link",
-      "url": "/d/mimate-en-02-drives"
+      "url": "/d/mimate-en-02-drives?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "⚡ Charging",
       "type": "link",
-      "url": "/d/mimate-en-04-charging"
+      "url": "/d/mimate-en-04-charging?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "📊 Efficiency",
       "type": "link",
-      "url": "/d/mimate-en-06-efficiency"
+      "url": "/d/mimate-en-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🔋 Battery",
       "type": "link",
-      "url": "/d/mimate-en-07-battery"
+      "url": "/d/mimate-en-07-battery?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🌙 Drain",
       "type": "link",
-      "url": "/d/mimate-en-08-parking-drain"
+      "url": "/d/mimate-en-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🗺️ Footprint",
       "type": "link",
-      "url": "/d/mimate-en-09-footprint"
+      "url": "/d/mimate-en-09-footprint?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🩺 Health",
@@ -91,9 +79,9 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 简体中文",
+      "title": "🌐 中文",
       "type": "link",
-      "url": "/d/mimate-01-overview"
+      "url": "/d/mimate-01-overview?var-vehicle_id=${vehicle_id}"
     }
   ],
   "panels": [
@@ -190,7 +178,8 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "lengthkm"
+          "noValue": "-",
+          "unit": " km"
         }
       },
       "gridPos": {
@@ -236,7 +225,8 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "lengthkm"
+          "noValue": "-",
+          "unit": " km"
         }
       },
       "gridPos": {
@@ -282,7 +272,8 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "lengthkm"
+          "noValue": "-",
+          "unit": " km"
         }
       },
       "gridPos": {
@@ -328,6 +319,7 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
+          "noValue": "-",
           "unit": "celsius"
         }
       },
@@ -373,7 +365,8 @@
           "color": {
             "fixedColor": "blue",
             "mode": "fixed"
-          }
+          },
+          "noValue": "-"
         }
       },
       "gridPos": {
@@ -387,15 +380,15 @@
         "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center",
-        "orientation": "auto",
+        "orientation": "vertical",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
           ],
-          "fields": "",
+          "fields": "/.*/",
           "values": false
         },
-        "textMode": "auto"
+        "textMode": "value_and_name"
       },
       "targets": [
         {
@@ -437,11 +430,19 @@
         "layers": [
           {
             "config": {
-              "color": {
-                "fixed": "blue"
-              },
-              "size": {
-                "fixed": 10
+              "showLegend": false,
+              "style": {
+                "color": {
+                  "fixed": "blue"
+                },
+                "opacity": 0.9,
+                "size": {
+                  "fixed": 10
+                },
+                "symbol": {
+                  "fixed": "img/icons/marker/circle.svg",
+                  "mode": "fixed"
+                }
               }
             },
             "location": {
@@ -459,8 +460,11 @@
         "view": {
           "allLayers": true,
           "id": "fit",
-          "maxZoom": 15,
-          "padding": 10
+          "lastOnly": false,
+          "lat": 35,
+          "lon": 105,
+          "padding": 10,
+          "zoom": 15
         }
       },
       "targets": [
@@ -482,7 +486,21 @@
       "fieldConfig": {
         "defaults": {
           "filterable": true
-        }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Updated At"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 165
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 4,
@@ -501,7 +519,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", display_name AS \"Name\", model AS \"Model\", plate AS \"Plate\", COALESCE(collector_state, 'Unknown') AS \"Collector State\", COALESCE(vehicle_activity, 'Unknown') AS \"Activity\", updated_at AS \"Updated At\" FROM analytics.v_vehicles WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY id;",
+          "rawSql": "SELECT display_name AS \"Name\", model AS \"Model\", plate AS \"Plate\", COALESCE(collector_state, 'Unknown') AS \"Collector State\", COALESCE(vehicle_activity, 'Unknown') AS \"Activity\", updated_at AS \"Updated At\" FROM analytics.v_vehicles WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY id;",
           "refId": "A"
         }
       ],
@@ -629,7 +647,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "kwatth"
+                "value": " kWh"
               }
             ]
           },
@@ -641,7 +659,31 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "kwatth"
+                "value": " kWh"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Name"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Model"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
               }
             ]
           }

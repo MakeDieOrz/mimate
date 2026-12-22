@@ -3,83 +3,71 @@
   "graphTooltip": 1,
   "links": [
     {
-      "asDropdown": true,
-      "icon": "external link",
-      "includeVars": true,
-      "keepTime": false,
-      "tags": [
-        "mimate-zh"
-      ],
-      "targetBlank": false,
-      "title": "📂 全部看板",
-      "type": "dashboards"
-    },
-    {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🚗 总览",
       "type": "link",
-      "url": "/d/mimate-01-overview"
+      "url": "/d/mimate-01-overview?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🛣️ 行程",
       "type": "link",
-      "url": "/d/mimate-02-drives"
+      "url": "/d/mimate-02-drives?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "⚡ 充电",
       "type": "link",
-      "url": "/d/mimate-04-charging"
+      "url": "/d/mimate-04-charging?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "📊 能耗智驾",
+      "title": "📊 能耗",
       "type": "link",
-      "url": "/d/mimate-06-efficiency"
+      "url": "/d/mimate-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🔋 电池胎压",
+      "title": "🔋 电池",
       "type": "link",
-      "url": "/d/mimate-07-battery"
+      "url": "/d/mimate-07-battery?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🌙 停车掉电",
+      "title": "🌙 掉电",
       "type": "link",
-      "url": "/d/mimate-08-parking-drain"
+      "url": "/d/mimate-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🗺️ 足迹",
       "type": "link",
-      "url": "/d/mimate-09-footprint"
+      "url": "/d/mimate-09-footprint?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🩺 健康",
@@ -91,9 +79,9 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 English",
+      "title": "🌐 EN",
       "type": "link",
-      "url": "/d/mimate-en-01-overview"
+      "url": "/d/mimate-en-01-overview?var-vehicle_id=${vehicle_id}"
     }
   ],
   "panels": [
@@ -190,7 +178,8 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "lengthkm"
+          "noValue": "-",
+          "unit": " km"
         }
       },
       "gridPos": {
@@ -236,7 +225,8 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "lengthkm"
+          "noValue": "-",
+          "unit": " km"
         }
       },
       "gridPos": {
@@ -282,7 +272,8 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "lengthkm"
+          "noValue": "-",
+          "unit": " km"
         }
       },
       "gridPos": {
@@ -328,6 +319,7 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
+          "noValue": "-",
           "unit": "celsius"
         }
       },
@@ -373,7 +365,8 @@
           "color": {
             "fixedColor": "blue",
             "mode": "fixed"
-          }
+          },
+          "noValue": "-"
         }
       },
       "gridPos": {
@@ -387,15 +380,15 @@
         "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center",
-        "orientation": "auto",
+        "orientation": "vertical",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
           ],
-          "fields": "",
+          "fields": "/.*/",
           "values": false
         },
-        "textMode": "auto"
+        "textMode": "value_and_name"
       },
       "targets": [
         {
@@ -437,11 +430,19 @@
         "layers": [
           {
             "config": {
-              "color": {
-                "fixed": "blue"
-              },
-              "size": {
-                "fixed": 10
+              "showLegend": false,
+              "style": {
+                "color": {
+                  "fixed": "blue"
+                },
+                "opacity": 0.9,
+                "size": {
+                  "fixed": 10
+                },
+                "symbol": {
+                  "fixed": "img/icons/marker/circle.svg",
+                  "mode": "fixed"
+                }
               }
             },
             "location": {
@@ -459,8 +460,11 @@
         "view": {
           "allLayers": true,
           "id": "fit",
-          "maxZoom": 15,
-          "padding": 10
+          "lastOnly": false,
+          "lat": 35,
+          "lon": 105,
+          "padding": 10,
+          "zoom": 15
         }
       },
       "targets": [
@@ -482,7 +486,21 @@
       "fieldConfig": {
         "defaults": {
           "filterable": true
-        }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "更新时间"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 165
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 4,
@@ -501,7 +519,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", display_name AS \"名称\", model AS \"车型\", plate AS \"车牌\", CASE collector_state WHEN 'Driving' THEN '行驶中' WHEN 'Charging' THEN '充电中' WHEN 'Idle' THEN '静置观察' WHEN 'SleepPending' THEN '等待休眠' WHEN 'Suspended' THEN '休眠挂起' WHEN 'Offline' THEN '离线退避' WHEN 'AuthExpired' THEN '鉴权失效' WHEN 'RateLimited' THEN '限流退避' ELSE COALESCE(collector_state, '未知') END AS \"采集策略\", CASE vehicle_activity WHEN 'Driving' THEN '行驶' WHEN 'Charging' THEN '充电' WHEN 'Parked' THEN '停放' ELSE COALESCE(vehicle_activity, '未知') END AS \"推断车态\", updated_at AS \"更新时间\" FROM analytics.v_vehicles WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY id;",
+          "rawSql": "SELECT display_name AS \"名称\", model AS \"车型\", plate AS \"车牌\", CASE collector_state WHEN 'Driving' THEN '行驶中' WHEN 'Charging' THEN '充电中' WHEN 'Idle' THEN '静置观察' WHEN 'SleepPending' THEN '等待休眠' WHEN 'Suspended' THEN '休眠挂起' WHEN 'Offline' THEN '离线退避' WHEN 'AuthExpired' THEN '鉴权失效' WHEN 'RateLimited' THEN '限流退避' ELSE COALESCE(collector_state, '未知') END AS \"采集策略\", CASE vehicle_activity WHEN 'Driving' THEN '行驶' WHEN 'Charging' THEN '充电' WHEN 'Parked' THEN '停放' ELSE COALESCE(vehicle_activity, '未知') END AS \"推断车态\", updated_at AS \"更新时间\" FROM analytics.v_vehicles WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY id;",
           "refId": "A"
         }
       ],
@@ -629,7 +647,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "kwatth"
+                "value": " kWh"
               }
             ]
           },
@@ -641,7 +659,31 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "kwatth"
+                "value": " kWh"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "名称"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "型号"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 150
               }
             ]
           }

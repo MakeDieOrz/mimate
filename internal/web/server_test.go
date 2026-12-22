@@ -398,14 +398,17 @@ func TestV05ReadOnlyAPIEndpoints(t *testing.T) {
 }
 
 type fakeOnboarder struct {
-	startedUser string
-	verifiedCID string
-	verifiedSMS string
-	importedUID string
+	startedUser    string
+	startedProfile string
+	verifiedCID    string
+	verifiedSMS    string
+	importedUID    string
+	importedProf   string
 }
 
-func (f *fakeOnboarder) StartSMSLogin(_ context.Context, username, _, _, _ string) (string, bool, int, error) {
+func (f *fakeOnboarder) StartSMSLogin(_ context.Context, username, _, _, _, deviceProfile string) (string, bool, int, error) {
 	f.startedUser = username
+	f.startedProfile = deviceProfile
 	return "cid_abc123", true, 0, nil
 }
 func (f *fakeOnboarder) VerifySMSLogin(_ context.Context, challengeID, smsCode string) (int, error) {
@@ -413,8 +416,9 @@ func (f *fakeOnboarder) VerifySMSLogin(_ context.Context, challengeID, smsCode s
 	f.verifiedSMS = smsCode
 	return 1, nil
 }
-func (f *fakeOnboarder) ImportCredentials(_ context.Context, _, _, userID, _, _, _, _ string) (int, error) {
+func (f *fakeOnboarder) ImportCredentials(_ context.Context, _, _, deviceProfile, userID, _, _, _, _ string) (int, error) {
 	f.importedUID = userID
+	f.importedProf = deviceProfile
 	return 2, nil
 }
 
@@ -434,6 +438,9 @@ func TestAdminAccountOnboardingSMSAndImportCSRF(t *testing.T) {
 	// Login to obtain session cookie & CSRF.
 	rwLG := httptest.NewRecorder()
 	h.ServeHTTP(rwLG, httptest.NewRequest(http.MethodGet, "/login", nil))
+	if !strings.Contains(rwLG.Body.String(), "/assets/app.css?v="+srv.assetVer) || !strings.Contains(rwLG.Body.String(), "/assets/app.js?v="+srv.assetVer) {
+		t.Fatalf("expected cache-busted asset URLs with ?v=%s in login.html", srv.assetVer)
+	}
 	loginCSRF := extractCSRF(t, rwLG.Body.String())
 	var preCookie *http.Cookie
 	for _, c := range rwLG.Result().Cookies() {
@@ -471,7 +478,14 @@ func TestAdminAccountOnboardingSMSAndImportCSRF(t *testing.T) {
 		return rw
 	}
 
-	csrf := extractCSRF(t, getIndex())
+	indexHTML := getIndex()
+	if !strings.Contains(indexHTML, "/assets/app.css?v="+srv.assetVer) || !strings.Contains(indexHTML, "/assets/theme.js?v="+srv.assetVer) {
+		t.Fatalf("expected cache-busted asset URLs with ?v=%s in index.html", srv.assetVer)
+	}
+	if strings.Contains(indexHTML, `fieldset class="field form-grid-wide group"`) {
+		t.Fatal("regression: fieldset must not carry .field class inside .form-grid (causes overlap)")
+	}
+	csrf := extractCSRF(t, indexHTML)
 
 	// Reject bad CSRF.
 	if rw := postForm("/admin/accounts/login-start", url.Values{"csrf_token": {"bad"}, "username": {"u"}, "password": {"p"}}); rw.Code != http.StatusForbidden {
@@ -479,11 +493,11 @@ func TestAdminAccountOnboardingSMSAndImportCSRF(t *testing.T) {
 	}
 
 	// Step 1: start SMS login -> session gains PendingLoginID and UI shows SMS verify form.
-	if rw := postForm("/admin/accounts/login-start", url.Values{"csrf_token": {csrf}, "username": {"13800138000"}, "password": {"pw"}, "label": {"Car"}, "login_mode": {"master"}}); rw.Code != http.StatusSeeOther {
+	if rw := postForm("/admin/accounts/login-start", url.Values{"csrf_token": {csrf}, "username": {"13800138000"}, "password": {"pw"}, "label": {"Car"}, "login_mode": {"master"}, "device_profile": {"ipad"}}); rw.Code != http.StatusSeeOther {
 		t.Fatalf("login-start failed: %d", rw.Code)
 	}
-	if ob.startedUser != "13800138000" {
-		t.Fatalf("expected startedUser recorded, got %q", ob.startedUser)
+	if ob.startedUser != "13800138000" || ob.startedProfile != "ipad" {
+		t.Fatalf("expected startedUser/profile recorded, got %q/%q", ob.startedUser, ob.startedProfile)
 	}
 	if !strings.Contains(getIndex(), "cid_abc123") {
 		t.Fatal("expected pending challenge id rendered in index HTML")
@@ -498,11 +512,11 @@ func TestAdminAccountOnboardingSMSAndImportCSRF(t *testing.T) {
 	}
 
 	// Step 3: direct credential import.
-	if rw := postForm("/admin/accounts/import", url.Values{"csrf_token": {csrf}, "user_id": {"u999"}, "pass_token": {"pt_xyz"}}); rw.Code != http.StatusSeeOther {
+	if rw := postForm("/admin/accounts/import", url.Values{"csrf_token": {csrf}, "user_id": {"u999"}, "pass_token": {"pt_xyz"}, "device_profile": {"ios"}}); rw.Code != http.StatusSeeOther {
 		t.Fatalf("accounts/import failed: %d", rw.Code)
 	}
-	if ob.importedUID != "u999" {
-		t.Fatalf("expected importedUID=u999, got %q", ob.importedUID)
+	if ob.importedUID != "u999" || ob.importedProf != "ios" {
+		t.Fatalf("expected importedUID=u999 profile=ios, got %q/%q", ob.importedUID, ob.importedProf)
 	}
 }
 

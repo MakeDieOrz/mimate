@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <script src="/assets/theme.js"></script>
-  <link rel="stylesheet" href="/assets/app.css">
-  <script src="/assets/app.js" defer></script>
+  <script src="/assets/theme.js?v={{.AssetVer}}"></script>
+  <link rel="stylesheet" href="/assets/app.css?v={{.AssetVer}}">
+  <script src="/assets/app.js?v={{.AssetVer}}" defer></script>
   <title>MiMate · 控制台</title>
 </head>
 <body {{if .PendingLoginID}}data-default-tab="tab-accounts"{{end}}>
@@ -113,9 +113,9 @@
                   <th scope="row">{{.DisplayName}} <span class="muted num">#{{.ID}}</span></th>
                   <td data-label="车型">{{.Model}}</td>
                   <td data-label="车牌">{{.Plate}}</td>
-                  <td data-label="采集策略"><span class="badge">{{.CollectorState}}</span></td>
-                  <td data-label="推断车态">{{.VehicleActivity}}</td>
-                  <td data-label="来源">{{.OwnershipSource}}</td>
+                  <td data-label="采集策略"><span class="badge">{{zhCollectorState .CollectorState}}</span></td>
+                  <td data-label="推断车态">{{zhActivity .VehicleActivity}}</td>
+                  <td data-label="来源">{{zhOwnership .OwnershipSource}}</td>
                   <td data-label="操作">
                     <div class="inline-form">
                       <form method="POST" action="/admin/vehicles/{{.ID}}/wake">
@@ -195,7 +195,7 @@
                 {{range .Accounts}}
                 <tr>
                   <th scope="row">{{.Label}} <span class="muted num">#{{.ID}}</span></th>
-                  <td data-label="登录模式">{{if eq .LoginMode "master"}}主账号大号{{else}}共享小号{{end}}</td>
+                  <td data-label="登录模式" class="nowrap">{{if eq .LoginMode "master"}}主账号大号{{else}}共享小号{{end}}</td>
                   <td data-label="状态">
                     {{if eq .Status "active"}}<span class="badge badge-ok">正常</span>{{else if eq .Status "auth_expired"}}<span class="badge badge-warn">鉴权失效</span>{{else}}<span class="badge badge-muted">{{.Status}}</span>{{end}}
                   </td>
@@ -260,7 +260,7 @@
                     </div>
                     <div id="acct-pass-err" class="field-error"><span role="img" aria-label="错误">❌</span> 请输入密码。</div>
                   </div>
-                  <fieldset class="field form-grid-wide group">
+                  <fieldset class="group form-grid-wide">
                     <legend>登录模式</legend>
                     <div class="choice-row">
                       <label class="check-label">
@@ -272,6 +272,24 @@
                         主账号大号（可拉取家充桩与完整账单）
                       </label>
                     </div>
+                  </fieldset>
+                  <fieldset class="group form-grid-wide">
+                    <legend>虚拟设备类型（统一头体画像，防多端冲突）</legend>
+                    <div class="choice-row">
+                      <label class="check-label">
+                        <input type="radio" name="device_profile" value="android" checked>
+                        Android（默认推荐）
+                      </label>
+                      <label class="check-label">
+                        <input type="radio" name="device_profile" value="ios">
+                        iOS（iPhone）
+                      </label>
+                      <label class="check-label">
+                        <input type="radio" name="device_profile" value="ipad">
+                        iPad（平板）
+                      </label>
+                    </div>
+                    <p class="field-hint">登录与虚拟设备注册全程使用固定 16 位 deviceId、原生 App UA 和一致的平台头体参数，避免触发账号全端掉线。</p>
                   </fieldset>
                 </div>
                 <div class="form-actions">
@@ -293,8 +311,17 @@
                     <div class="field">
                       <label for="imp-mode">登录模式</label>
                       <select id="imp-mode" name="login_mode">
-                        <option value="shared">shared（共享小号）</option>
-                        <option value="master">master（主账号）</option>
+                        <option value="shared">共享小号（shared）</option>
+                        <option value="master">主账号大号（master）</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="imp-profile">设备类型</label>
+                      <select id="imp-profile" name="device_profile">
+                        <option value="">自动识别（36位 UUID 按 iOS）</option>
+                        <option value="android">Android</option>
+                        <option value="ios">iOS（iPhone）</option>
+                        <option value="ipad">iPad（平板）</option>
                       </select>
                     </div>
                     <div class="field">
@@ -310,8 +337,9 @@
                       <input id="imp-dev" name="device_id" type="text" autocorrect="off" autocapitalize="none" spellcheck="false">
                     </div>
                     <div class="field">
-                      <label for="imp-mob">mobileId（可留空自动注册）</label>
+                      <label for="imp-mob">mobileId（填入真机值可复用槽位）</label>
                       <input id="imp-mob" name="mobile_id" type="text" autocorrect="off" autocapitalize="none" spellcheck="false">
+                      <p class="field-hint">同时填写 <code>deviceId</code> 与真机 <code>mobileId</code> 时会跳过 <code>loginDevice</code>，直接复用该手机槽位。</p>
                     </div>
                     <div class="field">
                       <label for="imp-cuid">cUserId（可选）</label>
@@ -549,7 +577,7 @@
                   <th scope="row" class="num">#{{.ID}} · {{.StartedAt.Format "2006-01-02 15:04"}}</th>
                   <td data-label="地点 / 围栏">{{derefStr .LocationName}} / {{derefStr .GeofenceName}}</td>
                   <td data-label="电量 (kWh)" class="num">{{fmtFloat .EffectiveEnergyKWh 2}}</td>
-                  <td data-label="来源"><span class="badge">{{.EnergySourcePriority}}</span></td>
+                  <td data-label="来源"><span class="badge">{{zhEnergySource .EnergySourcePriority}}</span></td>
                   <td data-label="当前费用" class="num">{{fmtFloat .EffectiveCost 2}} {{.CostCurrency}}{{if .PointsUsed}} <span class="badge badge-muted">积分</span>{{end}}</td>
                   <td data-label="手工修正实付">
                     <form class="inline-form" method="POST" action="/admin/charges/{{.ID}}/cost">
@@ -608,8 +636,8 @@
               <legend>基础设置</legend>
               <div class="field">
                 <label for="cfg-grafana">Grafana 看板访问地址</label>
-                <p id="cfg-grafana-hint" class="field-hint">用于顶部「Grafana 看板 ↗」快捷跳转，如 http://192.168.1.10:3000</p>
                 <input id="cfg-grafana" name="grafana_url" type="url" value="{{.Settings.GrafanaURL}}" placeholder="http://192.168.1.10:3000" aria-describedby="cfg-grafana-hint">
+                <p id="cfg-grafana-hint" class="field-hint">用于顶部「Grafana 看板 ↗」快捷跳转，如 http://192.168.1.10:3000</p>
               </div>
             </fieldset>
 
@@ -618,13 +646,13 @@
               <div class="form-grid">
                 <div class="field">
                   <label for="cfg-quiet">夜间免打扰时段</label>
-                  <p id="cfg-quiet-hint" class="field-hint">格式 HH:MM-HH:MM（如 00:00-06:00），留空关闭</p>
                   <input id="cfg-quiet" name="quiet_hours" type="text" value="{{.Settings.QuietHours}}" placeholder="00:00-06:00" aria-describedby="cfg-quiet-hint">
+                  <p id="cfg-quiet-hint" class="field-hint">格式 HH:MM-HH:MM（如 00:00-06:00），留空关闭</p>
                 </div>
                 <div class="field">
                   <label for="cfg-fallback">休眠兜底探测间隔 (分钟)</label>
-                  <p id="cfg-fb-hint" class="field-hint">0 = 彻底不主动探测（最省电）</p>
                   <input id="cfg-fallback" name="safe_fallback_minutes" type="number" min="0" value="{{.Settings.SafeFallbackMinutes}}" aria-describedby="cfg-fb-hint">
+                  <p id="cfg-fb-hint" class="field-hint">0 = 彻底不主动探测（最省电）</p>
                 </div>
                 <div class="field">
                   <label for="cfg-idle">静置转等待休眠 (分钟)</label>
@@ -645,11 +673,11 @@
                     Bark URL
                     {{if .Settings.HasBarkURL}}<span class="badge badge-ok"><span aria-hidden="true">✓</span>已配置</span>{{else}}<span class="badge badge-muted">未配置</span>{{end}}
                   </label>
-                  <p id="cfg-bark-hint" class="field-hint">留空保持原值，格式如 https://api.day.app/&lt;device_key&gt;</p>
                   <div class="input-group">
                     <input id="cfg-bark-url" name="bark_url" type="password" value="" autocomplete="new-password" placeholder="留空保持原值" aria-describedby="cfg-bark-hint">
                     <button type="button" class="btn btn-sm" data-toggle-password="cfg-bark-url" aria-pressed="false" aria-label="显示 Bark URL">显示</button>
                   </div>
+                  <p id="cfg-bark-hint" class="field-hint">留空保持原值，格式如 https://api.day.app/&lt;device_key&gt;</p>
                   <label class="check-label"><input type="checkbox" name="clear_bark_url">清空已保存的 Bark URL</label>
                 </div>
                 <div class="field">

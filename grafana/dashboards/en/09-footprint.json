@@ -3,83 +3,71 @@
   "graphTooltip": 1,
   "links": [
     {
-      "asDropdown": true,
-      "icon": "external link",
-      "includeVars": true,
-      "keepTime": false,
-      "tags": [
-        "mimate-en"
-      ],
-      "targetBlank": false,
-      "title": "📂 Dashboards",
-      "type": "dashboards"
-    },
-    {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🚗 Overview",
       "type": "link",
-      "url": "/d/mimate-en-01-overview"
+      "url": "/d/mimate-en-01-overview?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🛣️ Drives",
       "type": "link",
-      "url": "/d/mimate-en-02-drives"
+      "url": "/d/mimate-en-02-drives?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "⚡ Charging",
       "type": "link",
-      "url": "/d/mimate-en-04-charging"
+      "url": "/d/mimate-en-04-charging?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "📊 Efficiency",
       "type": "link",
-      "url": "/d/mimate-en-06-efficiency"
+      "url": "/d/mimate-en-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🔋 Battery",
       "type": "link",
-      "url": "/d/mimate-en-07-battery"
+      "url": "/d/mimate-en-07-battery?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🌙 Drain",
       "type": "link",
-      "url": "/d/mimate-en-08-parking-drain"
+      "url": "/d/mimate-en-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🗺️ Footprint",
       "type": "link",
-      "url": "/d/mimate-en-09-footprint"
+      "url": "/d/mimate-en-09-footprint?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🩺 Health",
@@ -91,9 +79,9 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 简体中文",
+      "title": "🌐 中文",
       "type": "link",
-      "url": "/d/mimate-09-footprint"
+      "url": "/d/mimate-09-footprint?var-vehicle_id=${vehicle_id}"
     }
   ],
   "panels": [
@@ -123,7 +111,8 @@
           "color": {
             "fixedColor": "blue",
             "mode": "fixed"
-          }
+          },
+          "noValue": "-"
         }
       },
       "gridPos": {
@@ -168,7 +157,8 @@
           "color": {
             "fixedColor": "blue",
             "mode": "fixed"
-          }
+          },
+          "noValue": "-"
         }
       },
       "gridPos": {
@@ -232,11 +222,19 @@
         "layers": [
           {
             "config": {
-              "color": {
-                "fixed": "blue"
-              },
-              "size": {
-                "fixed": 10
+              "showLegend": false,
+              "style": {
+                "color": {
+                  "fixed": "blue"
+                },
+                "opacity": 0.9,
+                "size": {
+                  "fixed": 10
+                },
+                "symbol": {
+                  "fixed": "img/icons/marker/circle.svg",
+                  "mode": "fixed"
+                }
               }
             },
             "location": {
@@ -254,8 +252,11 @@
         "view": {
           "allLayers": true,
           "id": "fit",
-          "maxZoom": 15,
-          "padding": 10
+          "lastOnly": false,
+          "lat": 35,
+          "lon": 105,
+          "padding": 10,
+          "zoom": 15
         }
       },
       "targets": [
@@ -279,7 +280,10 @@
           "color": {
             "mode": "palette-classic"
           },
-          "min": 0
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 1
+          }
         }
       },
       "gridPos": {
@@ -290,38 +294,86 @@
       },
       "id": 5,
       "options": {
-        "displayMode": "gradient",
-        "orientation": "horizontal",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": true
+        "legend": {
+          "showLegend": false
         },
-        "showUnfilled": true,
-        "valueMode": "color"
+        "orientation": "horizontal",
+        "showValue": "always",
+        "tooltip": {
+          "mode": "single"
+        },
+        "xTickLabelRotation": 0
       },
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT city AS metric, visit_count AS value FROM analytics.v_footprint WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY visit_count DESC LIMIT 12;",
+          "rawSql": "SELECT city AS \"City\", visit_count AS \"Visits\" FROM analytics.v_footprint WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY visit_count DESC LIMIT 12;",
           "refId": "A"
         }
       ],
       "title": "Top Visited Cities (Top 12)",
-      "type": "bargauge"
+      "type": "barchart"
     },
     {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Includes OTA updates, sentry alerts, and cloud inbox messages",
+      "description": "Includes OTA updates, sentry alerts, and cloud inbox messages (HTML stripped)",
       "fieldConfig": {
         "defaults": {
           "filterable": true
-        }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Time"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 155
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Source"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Category"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Title"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 9,
@@ -340,7 +392,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT occurred_at AS \"Time\", source AS \"Source\", category AS \"Category\", title AS \"Title\", content AS \"Content\" FROM analytics.v_vehicle_events WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY occurred_at DESC LIMIT 50;",
+          "rawSql": "SELECT occurred_at AS \"Time\", COALESCE(source, '-') AS \"Source\", COALESCE(category, '-') AS \"Category\", title AS \"Title\", BTRIM(regexp_replace(regexp_replace(regexp_replace(COALESCE(content, ''), '\u003c(br\\s*/?|/li|/p)\u003e', ' · ', 'gi'), '\u003c[^\u003e]+\u003e', '', 'g'), '\\s+', ' ', 'g'), ' ·') AS \"Content\" FROM analytics.v_vehicle_events WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY occurred_at DESC LIMIT 50;",
           "refId": "A"
         }
       ],

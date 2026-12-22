@@ -3,83 +3,71 @@
   "graphTooltip": 1,
   "links": [
     {
-      "asDropdown": true,
-      "icon": "external link",
-      "includeVars": true,
-      "keepTime": false,
-      "tags": [
-        "mimate-en"
-      ],
-      "targetBlank": false,
-      "title": "📂 Dashboards",
-      "type": "dashboards"
-    },
-    {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🚗 Overview",
       "type": "link",
-      "url": "/d/mimate-en-01-overview"
+      "url": "/d/mimate-en-01-overview?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🛣️ Drives",
       "type": "link",
-      "url": "/d/mimate-en-02-drives"
+      "url": "/d/mimate-en-02-drives?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "⚡ Charging",
       "type": "link",
-      "url": "/d/mimate-en-04-charging"
+      "url": "/d/mimate-en-04-charging?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "📊 Efficiency",
       "type": "link",
-      "url": "/d/mimate-en-06-efficiency"
+      "url": "/d/mimate-en-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🔋 Battery",
       "type": "link",
-      "url": "/d/mimate-en-07-battery"
+      "url": "/d/mimate-en-07-battery?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🌙 Drain",
       "type": "link",
-      "url": "/d/mimate-en-08-parking-drain"
+      "url": "/d/mimate-en-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🗺️ Footprint",
       "type": "link",
-      "url": "/d/mimate-en-09-footprint"
+      "url": "/d/mimate-en-09-footprint?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🩺 Health",
@@ -91,9 +79,9 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 简体中文",
+      "title": "🌐 中文",
       "type": "link",
-      "url": "/d/mimate-03-trip-detail"
+      "url": "/d/mimate-03-trip-detail?var-vehicle_id=${vehicle_id}"
     }
   ],
   "panels": [
@@ -124,7 +112,8 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "lengthkm"
+          "noValue": "-",
+          "unit": " km"
         }
       },
       "gridPos": {
@@ -170,7 +159,7 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "dtdurations"
+          "noValue": "-"
         }
       },
       "gridPos": {
@@ -197,7 +186,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT duration_sec FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "rawSql": "SELECT CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\" FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
           "refId": "A"
         }
       ],
@@ -215,6 +204,7 @@
           "color": {
             "mode": "thresholds"
           },
+          "noValue": "-",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -235,7 +225,8 @@
                 "value": 24
               }
             ]
-          }
+          },
+          "unit": " kWh/100km"
         }
       },
       "gridPos": {
@@ -246,7 +237,7 @@
       },
       "id": 4,
       "options": {
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center",
         "orientation": "auto",
@@ -281,6 +272,7 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
+          "noValue": "-",
           "unit": "velocitykmh"
         }
       },
@@ -329,12 +321,12 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Duration"
+              "options": "ID"
             },
             "properties": [
               {
-                "id": "unit",
-                "value": "dtdurations"
+                "id": "custom.width",
+                "value": 64
               }
             ]
           },
@@ -346,7 +338,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "lengthkm"
+                "value": " km"
               }
             ]
           },
@@ -358,7 +350,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "kwatth"
+                "value": " kWh"
               }
             ]
           }
@@ -381,7 +373,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", display_name AS \"Vehicle\", started_at AS \"Started At\", ended_at AS \"Ended At\", duration_sec AS \"Duration\", distance_km AS \"Distance (km)\", energy_used_kwh AS \"Energy (kWh)\", avg_consumption AS \"kWh/100km\", assisted_drive_km AS \"AD (km)\", start_soc AS \"Start SOC\", end_soc AS \"End SOC\", quality AS \"Quality\" FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "rawSql": "SELECT id AS \"ID\", display_name AS \"Vehicle\", started_at AS \"Started At\", ended_at AS \"Ended At\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\", distance_km AS \"Distance (km)\", energy_used_kwh AS \"Energy (kWh)\", avg_consumption AS \"kWh/100km\", assisted_drive_km AS \"AD (km)\", start_soc AS \"Start SOC\", end_soc AS \"End SOC\", COALESCE(quality, '-') AS \"Quality\" FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
           "refId": "A"
         }
       ],
@@ -418,11 +410,15 @@
         "layers": [
           {
             "config": {
-              "color": {
-                "fixed": "blue"
-              },
-              "size": {
-                "fixed": 3
+              "showLegend": false,
+              "style": {
+                "color": {
+                  "fixed": "blue"
+                },
+                "opacity": 0.85,
+                "size": {
+                  "fixed": 3
+                }
               }
             },
             "location": {
@@ -435,12 +431,20 @@
           },
           {
             "config": {
-              "color": {
-                "field": "Speed (km/h)",
-                "fixed": "green"
-              },
-              "size": {
-                "fixed": 6
+              "showLegend": false,
+              "style": {
+                "color": {
+                  "field": "Speed (km/h)",
+                  "fixed": "green"
+                },
+                "opacity": 0.9,
+                "size": {
+                  "fixed": 6
+                },
+                "symbol": {
+                  "fixed": "img/icons/marker/circle.svg",
+                  "mode": "fixed"
+                }
               }
             },
             "location": {
@@ -458,8 +462,11 @@
         "view": {
           "allLayers": true,
           "id": "fit",
-          "maxZoom": 15,
-          "padding": 10
+          "lastOnly": false,
+          "lat": 35,
+          "lon": 105,
+          "padding": 10,
+          "zoom": 15
         }
       },
       "targets": [
@@ -477,7 +484,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Dual-axis vehicle speed and SOC curve",
+      "description": "Cloud-backfilled tracks contain coordinates only; live-polled drives populate speed \u0026 SOC curves",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -547,11 +554,11 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT observed_at AS time, speed_kmh AS \"Speed (km/h)\", soc_percent AS \"SOC (%)\" FROM analytics.v_drive_positions WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN trip_id = '${trip_id:raw}'::bigint ELSE trip_id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) ORDER BY observed_at;",
+          "rawSql": "SELECT observed_at AS time, speed_kmh AS \"Speed (km/h)\", soc_percent AS \"SOC (%)\" FROM analytics.v_drive_positions WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN trip_id = '${trip_id:raw}'::bigint ELSE trip_id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) AND (speed_kmh IS NOT NULL OR soc_percent IS NOT NULL) ORDER BY observed_at;",
           "refId": "A"
         }
       ],
-      "title": "Speed (Left) \u0026 SOC (Right)",
+      "title": "Speed (Left) \u0026 SOC (Right) · Live Polls Only",
       "type": "timeseries"
     }
   ],

@@ -566,25 +566,30 @@ func cmdProbe(ctx context.Context, args []string) error {
 		envFile := fs.String("env-file", ".env.probe", "path to local probe env file")
 		useSMS := fs.Bool("sms", false, "interactive terminal SMS login (hidden password, auto virtual device registration)")
 		noRegister := fs.Bool("no-register", false, "skip automatic virtual device registration (IcccUserDeviceService/loginDevice)")
+		profile := fs.String("profile", "", "virtual device profile: android (default), ios, or ipad")
 		if err := fs.Parse(subArgs); err != nil {
 			return err
 		}
 
 		if *useSMS {
-			return probeLoginSMS(ctx, client, *envFile, !*noRegister)
+			return probeLoginSMS(ctx, client, *envFile, !*noRegister, *profile)
 		}
 
 		envMap := loadProbeEnv(*envFile)
 		passToken := envMap["XIAOMI_PASS_TOKEN"]
 		userID := envMap["XIAOMI_USER_ID"]
 		devID := envMap["XIAOMI_DEVICE_ID"]
+		profName := *profile
+		if profName == "" {
+			profName = envMap["XIAOMI_DEVICE_PROFILE"]
+		}
 		if devID == "" {
-			gen, err := xiaomi.GenerateSharedDeviceID()
+			gen, err := xiaomi.GenerateAppDeviceID()
 			if err != nil {
 				return err
 			}
 			devID = gen
-			fmt.Printf("Generated shared-account deviceId: %s\n", devID)
+			fmt.Printf("Generated deviceId: %s\n", devID)
 		}
 		if passToken == "" || userID == "" {
 			fmt.Printf("No credentials found in OS env or %s.\n", *envFile)
@@ -592,18 +597,19 @@ func cmdProbe(ctx context.Context, args []string) error {
 			return nil
 		}
 		sess, err := client.ExchangePassToken(ctx, provider.AccountCredentials{
-			PassToken: passToken, UserID: userID, DeviceID: devID, MobileID: envMap["XIAOMI_MOBILE_ID"], ExpectedCUserID: envMap["XIAOMI_C_USER_ID"],
+			PassToken: passToken, UserID: userID, DeviceID: devID, MobileID: envMap["XIAOMI_MOBILE_ID"], DeviceProfile: profName, ExpectedCUserID: envMap["XIAOMI_C_USER_ID"],
 		})
 		if err != nil {
 			return err
 		}
-		fmt.Printf("STS renewal OK (cUserId=%s, serviceToken length=%d)\n", sess.CUserID, len(sess.ServiceToken))
+		fmt.Printf("STS renewal OK (profile=%s, cUserId=%s, serviceToken length=%d)\n", sess.DeviceProfile, sess.CUserID, len(sess.ServiceToken))
 		return nil
 
 	case "register-device":
 		fs := flag.NewFlagSet("probe register-device", flag.ContinueOnError)
 		envFile := fs.String("env-file", ".env.probe", "path to local probe env file")
 		newMobileID := fs.Bool("new-mobile-id", false, "generate a brand-new virtual UUID mobileId and register it")
+		profile := fs.String("profile", "", "virtual device profile: android (default), ios, or ipad")
 		if err := fs.Parse(subArgs); err != nil {
 			return err
 		}
@@ -611,11 +617,16 @@ func cmdProbe(ctx context.Context, args []string) error {
 		passToken := envMap["XIAOMI_PASS_TOKEN"]
 		userID := envMap["XIAOMI_USER_ID"]
 		deviceID := envMap["XIAOMI_DEVICE_ID"]
+		profName := *profile
+		if profName == "" {
+			profName = envMap["XIAOMI_DEVICE_PROFILE"]
+		}
+		profName = xiaomi.NormalizeDeviceProfile(profName)
 		if passToken == "" || userID == "" {
 			return fmt.Errorf("XIAOMI_PASS_TOKEN and XIAOMI_USER_ID are required (in OS env or %s)", *envFile)
 		}
 		if deviceID == "" {
-			gen, err := xiaomi.GenerateSharedDeviceID()
+			gen, err := xiaomi.GenerateAppDeviceID()
 			if err != nil {
 				return err
 			}
@@ -632,7 +643,7 @@ func cmdProbe(ctx context.Context, args []string) error {
 		}
 
 		sess, err := client.ExchangePassToken(ctx, provider.AccountCredentials{
-			PassToken: passToken, UserID: userID, DeviceID: deviceID, MobileID: mobileID, ExpectedCUserID: envMap["XIAOMI_C_USER_ID"],
+			PassToken: passToken, UserID: userID, DeviceID: deviceID, MobileID: mobileID, DeviceProfile: profName, ExpectedCUserID: envMap["XIAOMI_C_USER_ID"],
 		})
 		if err != nil {
 			return fmt.Errorf("STS exchange failed: %w", err)
@@ -650,6 +661,7 @@ func cmdProbe(ctx context.Context, args []string) error {
 		}
 		existing["XIAOMI_DEVICE_ID"] = deviceID
 		existing["XIAOMI_MOBILE_ID"] = mobileID
+		existing["XIAOMI_DEVICE_PROFILE"] = profName
 		if err := saveEnvFile0600(*envFile, existing); err != nil {
 			return err
 		}
@@ -1231,8 +1243,10 @@ func cmdProbe(ctx context.Context, args []string) error {
 	}
 }
 
-func probeLoginSMS(ctx context.Context, client *xiaomi.Client, envFile string, autoRegister bool) error {
+func probeLoginSMS(ctx context.Context, client *xiaomi.Client, envFile string, autoRegister bool, profile string) error {
+	profName := xiaomi.NormalizeDeviceProfile(profile)
 	reader := bufio.NewReader(os.Stdin)
+	fmt.Printf("Device profile: %s\n", profName)
 	fmt.Print("Xiaomi account (phone/email): ")
 	username, err := reader.ReadString('\n')
 	if err != nil {
@@ -1263,7 +1277,7 @@ func probeLoginSMS(ctx context.Context, client *xiaomi.Client, envFile string, a
 	}
 	devID = strings.TrimSpace(devID)
 	if devID == "" {
-		gen, gerr := xiaomi.GenerateSharedDeviceID()
+		gen, gerr := xiaomi.GenerateAppDeviceID()
 		if gerr != nil {
 			return gerr
 		}
@@ -1286,7 +1300,7 @@ func probeLoginSMS(ctx context.Context, client *xiaomi.Client, envFile string, a
 		fmt.Printf("Auto-generated virtual mobileId: %s\n", mobileID)
 	}
 
-	ps, ch, err := client.LoginStart(ctx, username, password)
+	ps, ch, err := client.LoginStartWithProfile(ctx, username, password, devID, profName)
 	if err != nil {
 		return err
 	}
@@ -1299,6 +1313,7 @@ func probeLoginSMS(ctx context.Context, client *xiaomi.Client, envFile string, a
 		creds = *ps.DirectCreds
 		creds.DeviceID = devID
 		creds.MobileID = mobileID
+		creds.DeviceProfile = profName
 	} else {
 		fmt.Print("Enter SMS verification code: ")
 		code, rerr := reader.ReadString('\n')
@@ -1311,6 +1326,7 @@ func probeLoginSMS(ctx context.Context, client *xiaomi.Client, envFile string, a
 			return err
 		}
 		creds.MobileID = mobileID
+		creds.DeviceProfile = profName
 	}
 
 	existing := readEnvFileMap(envFile)
@@ -1319,6 +1335,7 @@ func probeLoginSMS(ctx context.Context, client *xiaomi.Client, envFile string, a
 	existing["XIAOMI_C_USER_ID"] = creds.ExpectedCUserID
 	existing["XIAOMI_DEVICE_ID"] = creds.DeviceID
 	existing["XIAOMI_MOBILE_ID"] = creds.MobileID
+	existing["XIAOMI_DEVICE_PROFILE"] = profName
 
 	if err := saveEnvFile0600(envFile, existing); err != nil {
 		return err
@@ -1386,7 +1403,7 @@ func probeSessionFromEnv(ctx context.Context, client *xiaomi.Client, envFile str
 		deviceID = gen
 	}
 	sess, err := client.ExchangePassToken(ctx, provider.AccountCredentials{
-		PassToken: passToken, UserID: userID, DeviceID: deviceID, MobileID: envMap["XIAOMI_MOBILE_ID"], ExpectedCUserID: envMap["XIAOMI_C_USER_ID"],
+		PassToken: passToken, UserID: userID, DeviceID: deviceID, MobileID: envMap["XIAOMI_MOBILE_ID"], DeviceProfile: envMap["XIAOMI_DEVICE_PROFILE"], ExpectedCUserID: envMap["XIAOMI_C_USER_ID"],
 	})
 	return sess, envMap, err
 }
@@ -1394,7 +1411,7 @@ func probeSessionFromEnv(ctx context.Context, client *xiaomi.Client, envFile str
 func loadProbeEnv(envFile string) map[string]string {
 	m := readEnvFileMap(envFile)
 	// Explicitly set OS environment variables always take precedence.
-	for _, k := range []string{"XIAOMI_PASS_TOKEN", "XIAOMI_USER_ID", "XIAOMI_C_USER_ID", "XIAOMI_DEVICE_ID", "XIAOMI_MOBILE_ID", "XIAOMI_VID"} {
+	for _, k := range []string{"XIAOMI_PASS_TOKEN", "XIAOMI_USER_ID", "XIAOMI_C_USER_ID", "XIAOMI_DEVICE_ID", "XIAOMI_MOBILE_ID", "XIAOMI_DEVICE_PROFILE", "XIAOMI_VID"} {
 		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
 			m[k] = v
 		}

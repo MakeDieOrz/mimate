@@ -199,6 +199,7 @@ func (r *PGRepo) UpsertAccountWithCredentials(ctx context.Context, acct AccountR
 		"xiaomi_user_id": creds.UserID,
 		"c_user_id":      creds.ExpectedCUserID,
 		"mobile_id":      creds.MobileID,
+		"device_profile": creds.DeviceProfile,
 	}
 	if sess != nil {
 		if sess.ServiceToken != "" {
@@ -209,6 +210,9 @@ func (r *PGRepo) UpsertAccountWithCredentials(ctx context.Context, acct AccountR
 		}
 		if sess.MobileID != "" {
 			fields["mobile_id"] = sess.MobileID
+		}
+		if sess.DeviceProfile != "" && fields["device_profile"] == "" {
+			fields["device_profile"] = sess.DeviceProfile
 		}
 		if sess.Ssecurity != "" {
 			fields["ssecurity"] = sess.Ssecurity
@@ -297,15 +301,17 @@ func (r *PGRepo) LoadAccountAuth(ctx context.Context, accountID int64) (provider
 		UserID:          vals["xiaomi_user_id"],
 		DeviceID:        deviceID,
 		MobileID:        vals["mobile_id"],
+		DeviceProfile:   vals["device_profile"],
 		ExpectedCUserID: vals["c_user_id"],
 	}
 	sess := provider.ServiceSession{
-		ServiceToken: vals["service_token"],
-		CUserID:      vals["c_user_id"],
-		MobileID:     vals["mobile_id"],
-		Ssecurity:    vals["ssecurity"],
-		PH:           vals["ph"],
-		SLH:          vals["slh"],
+		ServiceToken:  vals["service_token"],
+		CUserID:       vals["c_user_id"],
+		MobileID:      vals["mobile_id"],
+		DeviceProfile: vals["device_profile"],
+		Ssecurity:     vals["ssecurity"],
+		PH:            vals["ph"],
+		SLH:           vals["slh"],
 	}
 	return creds, sess, nil
 }
@@ -319,12 +325,13 @@ func (r *PGRepo) SaveAccountSession(ctx context.Context, accountID int64, sess p
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	for field, val := range map[string]string{
-		"service_token": sess.ServiceToken,
-		"c_user_id":     sess.CUserID,
-		"mobile_id":     sess.MobileID,
-		"ssecurity":     sess.Ssecurity,
-		"ph":            sess.PH,
-		"slh":           sess.SLH,
+		"service_token":  sess.ServiceToken,
+		"c_user_id":      sess.CUserID,
+		"mobile_id":      sess.MobileID,
+		"device_profile": sess.DeviceProfile,
+		"ssecurity":      sess.Ssecurity,
+		"ph":             sess.PH,
+		"slh":            sess.SLH,
 	} {
 		if err := r.upsertCredTx(ctx, tx, accountID, field, val); err != nil {
 			return err
@@ -496,19 +503,21 @@ func (r *PGRepo) TransitionStateInterval(ctx context.Context, vehicleID int64, n
 	return tx.Commit(ctx)
 }
 
-// RecordParkingObservation maintains an open parking session while parked and accumulates sentry_active_sec.
+// RecordParkingObservation maintains an open parking session while parked, splits
+// the session if charging occurred in between, and accumulates sentry_active_sec.
 func (r *PGRepo) RecordParkingObservation(ctx context.Context, vehicleID int64, parked bool, snap provider.TelemetrySnapshot, dtSec int) error {
 	if dtSec < 0 {
 		dtSec = 0
 	}
 	var openID int64
 	var startedAt time.Time
+	var prevEndSOC *float64
 	err := r.pool.QueryRow(ctx, `
-		SELECT id, started_at
+		SELECT id, started_at, end_soc
 		FROM core.parking_sessions
 		WHERE vehicle_id = $1 AND ended_at IS NULL
 		ORDER BY started_at DESC
-		LIMIT 1`, vehicleID).Scan(&openID, &startedAt)
+		LIMIT 1`, vehicleID).Scan(&openID, &startedAt, &prevEndSOC)
 
 	if !parked {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -532,24 +541,53 @@ func (r *PGRepo) RecordParkingObservation(ctx context.Context, vehicleID int64, 
 	if snap.SentryModeOn != nil && *snap.SentryModeOn {
 		sentryAdd = dtSec
 	}
-	if errors.Is(err, pgx.ErrNoRows) {
+	openNew := func() error {
 		var gid *int64
 		if snap.WGS84Lat != nil && snap.WGS84Lon != nil {
 			if fences, ferr := r.ListGeofences(ctx); ferr == nil {
 				gid = matchGeofenceID(*snap.WGS84Lat, *snap.WGS84Lon, fences)
 			}
 		}
-		_, err = r.pool.Exec(ctx, `
+		_, ierr := r.pool.Exec(ctx, `
 			INSERT INTO core.parking_sessions (
 				vehicle_id, started_at, start_soc, end_soc, start_range_km, end_range_km,
 				parking_spot, wgs84_lat, wgs84_lon, geofence_id, sentry_active_sec, source
 			) VALUES ($1, $2, $3, $3, $4, $4, NULLIF($5, ''), $6, $7, $8, $9, 'telemetry')`,
 			vehicleID, snap.ObservedAt, snap.SOCPercent, snap.RangeKM, snap.ParkingSpot, snap.WGS84Lat, snap.WGS84Lon, gid, sentryAdd)
-		return err
+		return ierr
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return openNew()
 	}
 	if err != nil {
 		return err
 	}
+
+	// Split the open parking session if a charging session overlapped or SOC jumped upward.
+	var chargeStart *time.Time
+	_ = r.pool.QueryRow(ctx, `
+		SELECT MIN(started_at)
+		FROM core.charging_sessions
+		WHERE vehicle_id = $1
+		  AND started_at > $2
+		  AND started_at < $3`, vehicleID, startedAt, snap.ObservedAt).Scan(&chargeStart)
+	socJumped := snap.SOCPercent != nil && prevEndSOC != nil && *snap.SOCPercent > *prevEndSOC+1.5
+	if chargeStart != nil || socJumped {
+		closeAt := snap.ObservedAt
+		if chargeStart != nil && !chargeStart.Before(startedAt) {
+			closeAt = *chargeStart
+		}
+		cdur := int(closeAt.Sub(startedAt).Seconds())
+		if cdur < 0 {
+			cdur = 0
+		}
+		_, _ = r.pool.Exec(ctx, `
+			UPDATE core.parking_sessions
+			SET ended_at = $2, duration_sec = $3
+			WHERE id = $1`, openID, closeAt, cdur)
+		return openNew()
+	}
+
 	dur := int(snap.ObservedAt.Sub(startedAt).Seconds())
 	if dur < 0 {
 		dur = 0
@@ -904,17 +942,19 @@ func (r *PGRepo) ReconcileChargingLedger(ctx context.Context, vehicleID, account
 	rows.Close()
 
 	for _, m := range wallbox {
+		winStart := m.plugStart.Add(-30 * time.Minute)
+		winEnd := m.plugEnd.Add(30 * time.Minute)
 		var chargeID int64
 		err := r.pool.QueryRow(ctx, `
 			SELECT id FROM core.charging_sessions
 			WHERE vehicle_id = $1
 			  AND energy_source_priority IN ('soc_delta', 'power_integral', 'vehicle_counter')
 			  AND (
-				started_at BETWEEN $2 - INTERVAL '30 minutes' AND $3 + INTERVAL '30 minutes'
-				OR (ended_at IS NOT NULL AND ended_at BETWEEN $2 - INTERVAL '30 minutes' AND $3 + INTERVAL '30 minutes')
+				started_at BETWEEN $2 AND $3
+				OR (ended_at IS NOT NULL AND ended_at BETWEEN $2 AND $3)
 			  )
-			ORDER BY ABS(EXTRACT(EPOCH FROM (started_at - $2)))
-			LIMIT 1`, vehicleID, m.plugStart, m.plugEnd).Scan(&chargeID)
+			ORDER BY ABS(EXTRACT(EPOCH FROM (started_at - $4::timestamptz)))
+			LIMIT 1`, vehicleID, winStart, winEnd, m.plugStart).Scan(&chargeID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
@@ -968,16 +1008,18 @@ func (r *PGRepo) ReconcileChargingLedger(ctx context.Context, vehicleID, account
 	prows.Close()
 
 	for _, o := range orders {
+		pubStart := o.createdAt.Add(-45 * time.Minute)
+		pubEnd := o.createdAt.Add(15 * time.Minute)
 		var chargeID int64
 		err := r.pool.QueryRow(ctx, `
 			SELECT id FROM core.charging_sessions
 			WHERE vehicle_id = $1
 			  AND (
-				ABS(EXTRACT(EPOCH FROM (started_at - $2))) <= 3600
-				OR (ended_at IS NOT NULL AND $2 BETWEEN started_at - INTERVAL '15 minutes' AND ended_at + INTERVAL '45 minutes')
+				ABS(EXTRACT(EPOCH FROM (started_at - $2::timestamptz))) <= 3600
+				OR (ended_at IS NOT NULL AND started_at <= $3 AND ended_at >= $4)
 			  )
-			ORDER BY ABS(EXTRACT(EPOCH FROM (started_at - $2)))
-			LIMIT 1`, vehicleID, o.createdAt).Scan(&chargeID)
+			ORDER BY ABS(EXTRACT(EPOCH FROM (started_at - $2::timestamptz)))
+			LIMIT 1`, vehicleID, o.createdAt, pubEnd, pubStart).Scan(&chargeID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
@@ -999,6 +1041,15 @@ func (r *PGRepo) ReconcileChargingLedger(ctx context.Context, vehicleID, account
 		_, _ = r.pool.Exec(ctx, `UPDATE core.public_charge_orders SET reconciled_charge_id = $2 WHERE id = $1`, o.id, chargeID)
 		reconciled++
 	}
+	// Backfill missing location_name for any already-reconciled wallbox session.
+	_, _ = r.pool.Exec(ctx, `
+		UPDATE core.charging_sessions cs
+		SET location_name = COALESCE(NULLIF(c.name, ''), '家充桩')
+		FROM core.home_charger_sessions h
+		JOIN core.home_chargers c ON c.id = h.charger_id
+		WHERE h.reconciled_charge_id = cs.id
+		  AND cs.vehicle_id = $1
+		  AND COALESCE(cs.location_name, '') = ''`, vehicleID)
 	return reconciled, nil
 }
 

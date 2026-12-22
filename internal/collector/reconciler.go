@@ -172,36 +172,63 @@ func (r *Runner) BackfillHistory(ctx context.Context) (BackfillReport, error) {
 						if mparse != nil || m < 1 || m > 12 {
 							continue
 						}
-						// End-of-month date in CST, clamped to today CST.
+						// Paginate backward through the entire month (avoiding 11/29-12/15 gaps).
+						firstOfMonth := time.Date(y, time.Month(m), 1, 0, 0, 0, 0, cstZone)
 						eom := time.Date(y, time.Month(m+1), 0, 23, 59, 59, 0, cstZone)
 						if eom.After(todayCST) {
 							eom = todayCST
 						}
-						trips, terr := r.client.ListTrips(ctx, sess, v.VID, eom.Format("20060102"))
-						if terr != nil {
-							recordErr(terr)
-							continue
-						}
-						for _, t := range trips {
-							if t.ExternalID != "" && seenTrips[t.ExternalID] {
-								continue
+						cursor := eom
+						for page := 0; page < 15 && !cursor.Before(firstOfMonth); page++ {
+							trips, terr := r.client.ListTrips(ctx, sess, v.VID, cursor.Format("20060102"))
+							if terr != nil {
+								recordErr(terr)
+								break
 							}
-							if t.ExternalID != "" {
-								seenTrips[t.ExternalID] = true
+							if len(trips) == 0 {
+								break
 							}
-							tripID, needsDetail, uerr := r.store.UpsertTrip(ctx, v.ID, t, nil)
-							if uerr != nil {
-								continue
-							}
-							vTrips++
-							if needsDetail {
-								if detail, derr := r.client.GetTripDetail(ctx, sess, v.VID, t.ExternalID); derr == nil {
-									tripID, _, _ = r.store.UpsertTrip(ctx, v.ID, t, &detail)
+							newInBatch := 0
+							var earliestCST time.Time
+							for _, t := range trips {
+								tCST := t.StartedAt.In(cstZone)
+								if t.StartedAt.IsZero() && len(t.DayStr) == 8 {
+									if parsed, perr := time.ParseInLocation("20060102", t.DayStr, cstZone); perr == nil {
+										tCST = parsed
+									}
 								}
-								if pts, perr := r.client.GetTripTrack(ctx, sess, v.VID, t.ExternalID); perr == nil && len(pts) > 0 {
-									_ = r.store.ReplaceTripPositions(ctx, tripID, v.ID, pts)
+								if !tCST.IsZero() && (earliestCST.IsZero() || tCST.Before(earliestCST)) {
+									earliestCST = tCST
+								}
+								if t.ExternalID != "" && seenTrips[t.ExternalID] {
+									continue
+								}
+								if t.ExternalID != "" {
+									seenTrips[t.ExternalID] = true
+								}
+								newInBatch++
+								tripID, needsDetail, uerr := r.store.UpsertTrip(ctx, v.ID, t, nil)
+								if uerr != nil {
+									continue
+								}
+								vTrips++
+								if needsDetail {
+									if detail, derr := r.client.GetTripDetail(ctx, sess, v.VID, t.ExternalID); derr == nil {
+										tripID, _, _ = r.store.UpsertTrip(ctx, v.ID, t, &detail)
+									}
+									if pts, perr := r.client.GetTripTrack(ctx, sess, v.VID, t.ExternalID); perr == nil && len(pts) > 0 {
+										_ = r.store.ReplaceTripPositions(ctx, tripID, v.ID, pts)
+									}
 								}
 							}
+							if newInBatch == 0 || earliestCST.IsZero() || earliestCST.Before(firstOfMonth) {
+								break
+							}
+							nextCursor := time.Date(earliestCST.Year(), earliestCST.Month(), earliestCST.Day(), 23, 59, 59, 0, cstZone).AddDate(0, 0, -1)
+							if !nextCursor.Before(cursor) {
+								nextCursor = cursor.AddDate(0, 0, -1)
+							}
+							cursor = nextCursor
 						}
 					}
 				}
@@ -259,13 +286,11 @@ func (r *Runner) BackfillHistory(ctx context.Context) (BackfillReport, error) {
 			report.Reconciled += vReconciled
 
 			finished := r.now()
-			status := "ok"
+			status := syncStatusForError(firstErr)
+			httpCode := extractHTTPStatus(firstErr)
 			errMsg := ""
 			totalItems := vTrips + vCharges + vReconciled
-			if firstErr != nil && totalItems == 0 {
-				status = "error"
-				errMsg = truncateErr(firstErr.Error())
-			} else if firstErr != nil {
+			if firstErr != nil {
 				errMsg = truncateErr(firstErr.Error())
 			}
 			vidCopy := v.ID
@@ -273,6 +298,7 @@ func (r *Runner) BackfillHistory(ctx context.Context) (BackfillReport, error) {
 				VehicleID:    &vidCopy,
 				Stream:       "history_backfill",
 				Status:       status,
+				HTTPStatus:   httpCode,
 				LatencyMS:    int(finished.Sub(started).Milliseconds()),
 				ItemsSynced:  totalItems,
 				ErrorMessage: errMsg,
@@ -301,7 +327,8 @@ func (r *Runner) syncAccountHistory(ctx context.Context, acct storage.AccountRec
 		}
 		_ = r.store.RecordSyncRun(ctx, storage.SyncRunRecord{
 			Stream:       "vehicles_discovery",
-			Status:       "error",
+			Status:       syncStatusForError(err),
+			HTTPStatus:   extractHTTPStatus(err),
 			ErrorMessage: truncateErr(err.Error()),
 			StartedAt:    now,
 			FinishedAt:   r.now(),
@@ -603,18 +630,17 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 	}
 
 	finished := r.now()
-	status := "ok"
+	status := syncStatusForError(firstErr)
+	httpCode := extractHTTPStatus(firstErr)
 	errMsg := ""
-	if firstErr != nil && synced == 0 {
-		status = "error"
-		errMsg = truncateErr(firstErr.Error())
-	} else if firstErr != nil {
+	if firstErr != nil {
 		errMsg = truncateErr(firstErr.Error())
 	}
 	_ = r.store.RecordSyncRun(ctx, storage.SyncRunRecord{
 		VehicleID:    vidPtr,
 		Stream:       "history_sync",
 		Status:       status,
+		HTTPStatus:   httpCode,
 		LatencyMS:    int(finished.Sub(started).Milliseconds()),
 		ItemsSynced:  synced,
 		ErrorMessage: errMsg,

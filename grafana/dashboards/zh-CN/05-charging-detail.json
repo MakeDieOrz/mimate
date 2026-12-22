@@ -3,83 +3,71 @@
   "graphTooltip": 1,
   "links": [
     {
-      "asDropdown": true,
-      "icon": "external link",
-      "includeVars": true,
-      "keepTime": false,
-      "tags": [
-        "mimate-zh"
-      ],
-      "targetBlank": false,
-      "title": "📂 全部看板",
-      "type": "dashboards"
-    },
-    {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🚗 总览",
       "type": "link",
-      "url": "/d/mimate-01-overview"
+      "url": "/d/mimate-01-overview?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🛣️ 行程",
       "type": "link",
-      "url": "/d/mimate-02-drives"
+      "url": "/d/mimate-02-drives?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "⚡ 充电",
       "type": "link",
-      "url": "/d/mimate-04-charging"
+      "url": "/d/mimate-04-charging?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "📊 能耗智驾",
+      "title": "📊 能耗",
       "type": "link",
-      "url": "/d/mimate-06-efficiency"
+      "url": "/d/mimate-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🔋 电池胎压",
+      "title": "🔋 电池",
       "type": "link",
-      "url": "/d/mimate-07-battery"
+      "url": "/d/mimate-07-battery?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🌙 停车掉电",
+      "title": "🌙 掉电",
       "type": "link",
-      "url": "/d/mimate-08-parking-drain"
+      "url": "/d/mimate-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🗺️ 足迹",
       "type": "link",
-      "url": "/d/mimate-09-footprint"
+      "url": "/d/mimate-09-footprint?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🩺 健康",
@@ -91,9 +79,9 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 English",
+      "title": "🌐 EN",
       "type": "link",
-      "url": "/d/mimate-en-05-charging-detail"
+      "url": "/d/mimate-en-05-charging-detail?var-vehicle_id=${vehicle_id}"
     }
   ],
   "panels": [
@@ -124,7 +112,8 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "kwatth"
+          "noValue": "-",
+          "unit": " kWh"
         }
       },
       "gridPos": {
@@ -170,7 +159,8 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "currencyCNY"
+          "noValue": "-",
+          "unit": "currencyRMB"
         }
       },
       "gridPos": {
@@ -216,7 +206,7 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "dtdurations"
+          "noValue": "-"
         }
       },
       "gridPos": {
@@ -243,7 +233,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT duration_sec FROM analytics.v_charges WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN id = '${session_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "rawSql": "SELECT CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\" FROM analytics.v_charges WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN id = '${session_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
           "refId": "A"
         }
       ],
@@ -262,6 +252,7 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
+          "noValue": "-",
           "unit": "percent"
         }
       },
@@ -310,12 +301,12 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "时长"
+              "options": "ID"
             },
             "properties": [
               {
-                "id": "unit",
-                "value": "dtdurations"
+                "id": "custom.width",
+                "value": 64
               }
             ]
           },
@@ -327,7 +318,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "kwatth"
+                "value": " kWh"
               }
             ]
           },
@@ -339,7 +330,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "kwatth"
+                "value": " kWh"
               }
             ]
           },
@@ -351,7 +342,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "kwatth"
+                "value": " kWh"
               }
             ]
           },
@@ -375,7 +366,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "currencyCNY"
+                "value": "currencyRMB"
               }
             ]
           }
@@ -398,7 +389,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", started_at AS \"开始时间\", ended_at AS \"结束时间\", duration_sec AS \"时长\", COALESCE(NULLIF(charge_type, ''), '-') AS \"类型\", effective_energy_kwh AS \"有效电量(kWh)\", energy_input_kwh AS \"输入电量(kWh)\", energy_meter_kwh AS \"电表电量(kWh)\", charge_loss_pct AS \"损耗(%)\", CASE energy_source_priority WHEN 'meter' THEN '家充桩电表 (最高)' WHEN 'cloud_bill' THEN '官方超充账单 (高)' WHEN 'bill' THEN '官方账单 (高)' WHEN 'vehicle_counter' THEN '车端累计 (中)' WHEN 'power_integral' THEN '功率积分 (估算)' WHEN 'soc_delta' THEN 'SOC 估算 (备选)' ELSE COALESCE(energy_source_priority, '未知') END AS \"对账依据\", effective_cost AS \"费用(¥)\", COALESCE(NULLIF(location_name, ''), '-') AS \"充电桩/地点\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"围栏\", cost_breakdown::text AS \"峰谷电费明细\" FROM analytics.v_charges WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN id = '${session_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"开始时间\", ended_at AS \"结束时间\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"时长\", COALESCE(NULLIF(charge_type, ''), '-') AS \"类型\", effective_energy_kwh AS \"有效电量(kWh)\", energy_input_kwh AS \"输入电量(kWh)\", energy_meter_kwh AS \"电表电量(kWh)\", charge_loss_pct AS \"损耗(%)\", CASE energy_source_priority WHEN 'meter' THEN '家充桩电表 (最高)' WHEN 'cloud_bill' THEN '官方超充账单 (高)' WHEN 'bill' THEN '官方账单 (高)' WHEN 'vehicle_counter' THEN '车端累计 (中)' WHEN 'power_integral' THEN '功率积分 (估算)' WHEN 'soc_delta' THEN 'SOC 估算 (备选)' ELSE COALESCE(energy_source_priority, '未知') END AS \"对账依据\", effective_cost AS \"费用(¥)\", COALESCE(NULLIF(location_name, ''), '-') AS \"充电桩/地点\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"围栏\", COALESCE(cost_breakdown::text, '-') AS \"峰谷电费明细\" FROM analytics.v_charges WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN id = '${session_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
           "refId": "A"
         }
       ],
@@ -424,7 +415,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "kwatth"
+                "value": " kWh"
               }
             ]
           }
@@ -473,7 +464,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "kwatth"
+                "value": " kWh"
               }
             ]
           },
@@ -485,7 +476,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "currencyCNY"
+                "value": "currencyRMB"
               }
             ]
           },
@@ -497,7 +488,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "currencyCNY"
+                "value": "currencyRMB"
               }
             ]
           }

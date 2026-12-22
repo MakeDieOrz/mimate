@@ -3,6 +3,8 @@ package collector
 import (
 	"context"
 	"errors"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -290,6 +292,7 @@ func (r *Runner) pollVehicle(ctx context.Context, accountID int64, v storage.Veh
 			VehicleID:    vidPtr,
 			Stream:       "telemetry_live",
 			Status:       status,
+			HTTPStatus:   extractHTTPStatus(err),
 			LatencyMS:    latency,
 			ErrorMessage: truncateErr(err.Error()),
 			StartedAt:    started,
@@ -343,6 +346,7 @@ func (r *Runner) pollVehicle(ctx context.Context, accountID int64, v storage.Veh
 		VehicleID:   vidPtr,
 		Stream:      "telemetry_live",
 		Status:      "ok",
+		HTTPStatus:  200,
 		LatencyMS:   latency,
 		ItemsSynced: 1,
 		StartedAt:   started,
@@ -388,9 +392,11 @@ func (r *Runner) ExecuteVehicleControl(ctx context.Context, vehicleID int64, str
 	})
 	finished := r.now()
 	status := "ok"
+	httpCode := 200
 	errMsg := ""
 	if err != nil {
-		status = "error"
+		status = syncStatusForError(err)
+		httpCode = extractHTTPStatus(err)
 		errMsg = truncateErr(err.Error())
 	} else {
 		r.scheduler.WakeHint(vehicleID, finished)
@@ -400,6 +406,7 @@ func (r *Runner) ExecuteVehicleControl(ctx context.Context, vehicleID int64, str
 		VehicleID:    &vidCopy,
 		Stream:       stream,
 		Status:       status,
+		HTTPStatus:   httpCode,
 		LatencyMS:    int(finished.Sub(started).Milliseconds()),
 		ErrorMessage: errMsg,
 		StartedAt:    started,
@@ -426,12 +433,58 @@ func (r *Runner) computeDeltaSec(vehicleID int64, now time.Time) int {
 	return d
 }
 
-func classifyPollError(err error) engine.Observation {
-	if errors.Is(err, xiaomi.ErrReauthRequired) || errors.Is(err, xiaomi.ErrIdentityMismatch) {
-		return engine.Observation{AuthExpired: true}
+var httpStatusRE = regexp.MustCompile(`HTTP (\d{3})`)
+
+func isAuthError(err error) bool {
+	return errors.Is(err, xiaomi.ErrUnauthorized) ||
+		errors.Is(err, xiaomi.ErrReauthRequired) ||
+		errors.Is(err, xiaomi.ErrIdentityMismatch)
+}
+
+func isRateLimitError(err error) bool {
+	if err == nil {
+		return false
 	}
 	msg := err.Error()
-	if strings.Contains(msg, "HTTP 429") || strings.Contains(strings.ToLower(msg), "rate limit") {
+	return strings.Contains(msg, "HTTP 429") || strings.Contains(strings.ToLower(msg), "rate limit")
+}
+
+func syncStatusForError(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	if isAuthError(err) {
+		return "auth_expired"
+	}
+	if isRateLimitError(err) {
+		return "rate_limited"
+	}
+	return "error"
+}
+
+func extractHTTPStatus(err error) int {
+	if err == nil {
+		return 200
+	}
+	if errors.Is(err, xiaomi.ErrUnauthorized) || errors.Is(err, xiaomi.ErrReauthRequired) {
+		return 401
+	}
+	if m := httpStatusRE.FindStringSubmatch(err.Error()); len(m) == 2 {
+		if code, cerr := strconv.Atoi(m[1]); cerr == nil && code >= 100 && code <= 599 {
+			return code
+		}
+	}
+	if isRateLimitError(err) {
+		return 429
+	}
+	return 0
+}
+
+func classifyPollError(err error) engine.Observation {
+	if isAuthError(err) {
+		return engine.Observation{AuthExpired: true}
+	}
+	if isRateLimitError(err) {
 		return engine.Observation{RateLimited: true}
 	}
 	return engine.Observation{Offline: true}

@@ -3,83 +3,71 @@
   "graphTooltip": 1,
   "links": [
     {
-      "asDropdown": true,
-      "icon": "external link",
-      "includeVars": true,
-      "keepTime": false,
-      "tags": [
-        "mimate-zh"
-      ],
-      "targetBlank": false,
-      "title": "📂 全部看板",
-      "type": "dashboards"
-    },
-    {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🚗 总览",
       "type": "link",
-      "url": "/d/mimate-01-overview"
+      "url": "/d/mimate-01-overview?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🛣️ 行程",
       "type": "link",
-      "url": "/d/mimate-02-drives"
+      "url": "/d/mimate-02-drives?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "⚡ 充电",
       "type": "link",
-      "url": "/d/mimate-04-charging"
+      "url": "/d/mimate-04-charging?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "📊 能耗智驾",
+      "title": "📊 能耗",
       "type": "link",
-      "url": "/d/mimate-06-efficiency"
+      "url": "/d/mimate-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🔋 电池胎压",
+      "title": "🔋 电池",
       "type": "link",
-      "url": "/d/mimate-07-battery"
+      "url": "/d/mimate-07-battery?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🌙 停车掉电",
+      "title": "🌙 掉电",
       "type": "link",
-      "url": "/d/mimate-08-parking-drain"
+      "url": "/d/mimate-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🗺️ 足迹",
       "type": "link",
-      "url": "/d/mimate-09-footprint"
+      "url": "/d/mimate-09-footprint?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🩺 健康",
@@ -91,9 +79,9 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 English",
+      "title": "🌐 EN",
       "type": "link",
-      "url": "/d/mimate-en-06-efficiency"
+      "url": "/d/mimate-en-06-efficiency?var-vehicle_id=${vehicle_id}"
     }
   ],
   "panels": [
@@ -124,7 +112,8 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "lengthkm"
+          "noValue": "-",
+          "unit": " km"
         }
       },
       "gridPos": {
@@ -169,7 +158,8 @@
           "color": {
             "fixedColor": "blue",
             "mode": "fixed"
-          }
+          },
+          "noValue": "-"
         }
       },
       "gridPos": {
@@ -214,7 +204,8 @@
           "color": {
             "fixedColor": "blue",
             "mode": "fixed"
-          }
+          },
+          "noValue": "-"
         }
       },
       "gridPos": {
@@ -253,7 +244,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "数值越低表示能耗效率越高",
+      "description": "数值越低表示能耗效率越高（跟随右上角时间范围）",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -267,7 +258,8 @@
             "lineWidth": 2,
             "showPoints": "auto",
             "spanNulls": true
-          }
+          },
+          "unit": " kWh/100km"
         }
       },
       "gridPos": {
@@ -296,7 +288,7 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT month AS time, avg_kwh_per_100km AS \"百公里电耗\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY month;",
+          "rawSql": "SELECT month AS time, avg_kwh_per_100km AS \"百公里电耗\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(month) ORDER BY month;",
           "refId": "A"
         }
       ],
@@ -308,7 +300,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "对比每月总行驶距离与辅助驾驶里程",
+      "description": "对比每月总行驶距离与辅助驾驶里程（跟随右上角时间范围）",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -323,7 +315,7 @@
             "showPoints": "auto",
             "spanNulls": true
           },
-          "unit": "lengthkm"
+          "unit": " km"
         }
       },
       "gridPos": {
@@ -351,7 +343,7 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT month AS time, total_distance_km AS \"总里程(km)\", total_assisted_km AS \"智驾里程(km)\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY month;",
+          "rawSql": "SELECT month AS time, total_distance_km AS \"总里程(km)\", total_assisted_km AS \"智驾里程(km)\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(month) ORDER BY month;",
           "refId": "A"
         }
       ],
@@ -363,13 +355,13 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "按智驾等级拆分累计里程",
+      "description": "按互斥的细分智驾等级拆分（HNOA + CNOA = NOA，不重复统计）",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
-          "unit": "lengthkm"
+          "unit": " km"
         }
       },
       "gridPos": {
@@ -407,7 +399,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "WITH latest AS (SELECT * FROM analytics.v_ad_progress WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY snapshot_date DESC LIMIT 1)\nSELECT 'HNOA' AS metric, COALESCE(hnoa_mileage_km, 0) AS value FROM latest\nUNION ALL SELECT 'CNOA', COALESCE(cnoa_mileage_km, 0) FROM latest\nUNION ALL SELECT 'NOA', COALESCE(noa_mileage_km, 0) FROM latest\nUNION ALL SELECT 'LCC', COALESCE(lcc_mileage_km, 0) FROM latest\nUNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;",
+          "rawSql": "WITH latest AS (SELECT * FROM analytics.v_ad_progress WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY snapshot_date DESC LIMIT 1)\nSELECT 'HNOA' AS metric, COALESCE(hnoa_mileage_km, 0) AS value FROM latest\nUNION ALL SELECT 'CNOA', COALESCE(cnoa_mileage_km, 0) FROM latest\nUNION ALL SELECT 'LCC', COALESCE(lcc_mileage_km, 0) FROM latest\nUNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;",
           "refId": "A"
         }
       ],

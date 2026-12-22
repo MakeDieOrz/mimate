@@ -3,83 +3,71 @@
   "graphTooltip": 1,
   "links": [
     {
-      "asDropdown": true,
-      "icon": "external link",
-      "includeVars": true,
-      "keepTime": false,
-      "tags": [
-        "mimate-zh"
-      ],
-      "targetBlank": false,
-      "title": "📂 全部看板",
-      "type": "dashboards"
-    },
-    {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🚗 总览",
       "type": "link",
-      "url": "/d/mimate-01-overview"
+      "url": "/d/mimate-01-overview?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🛣️ 行程",
       "type": "link",
-      "url": "/d/mimate-02-drives"
+      "url": "/d/mimate-02-drives?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "⚡ 充电",
       "type": "link",
-      "url": "/d/mimate-04-charging"
+      "url": "/d/mimate-04-charging?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "📊 能耗智驾",
+      "title": "📊 能耗",
       "type": "link",
-      "url": "/d/mimate-06-efficiency"
+      "url": "/d/mimate-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🔋 电池胎压",
+      "title": "🔋 电池",
       "type": "link",
-      "url": "/d/mimate-07-battery"
+      "url": "/d/mimate-07-battery?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🌙 停车掉电",
+      "title": "🌙 掉电",
       "type": "link",
-      "url": "/d/mimate-08-parking-drain"
+      "url": "/d/mimate-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🗺️ 足迹",
       "type": "link",
-      "url": "/d/mimate-09-footprint"
+      "url": "/d/mimate-09-footprint?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🩺 健康",
@@ -91,9 +79,9 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 English",
+      "title": "🌐 EN",
       "type": "link",
-      "url": "/d/mimate-en-02-drives"
+      "url": "/d/mimate-en-02-drives?var-vehicle_id=${vehicle_id}"
     }
   ],
   "panels": [
@@ -123,7 +111,8 @@
           "color": {
             "fixedColor": "blue",
             "mode": "fixed"
-          }
+          },
+          "noValue": "-"
         }
       },
       "gridPos": {
@@ -169,7 +158,8 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "lengthkm"
+          "noValue": "-",
+          "unit": " km"
         }
       },
       "gridPos": {
@@ -214,6 +204,7 @@
           "color": {
             "mode": "thresholds"
           },
+          "noValue": "-",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -234,7 +225,8 @@
                 "value": 24
               }
             ]
-          }
+          },
+          "unit": " kWh/100km"
         }
       },
       "gridPos": {
@@ -245,7 +237,7 @@
       },
       "id": 4,
       "options": {
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center",
         "orientation": "auto",
@@ -265,7 +257,7 @@
           "refId": "A"
         }
       ],
-      "title": "平均电耗 (kWh/100km)",
+      "title": "平均电耗",
       "type": "stat"
     },
     {
@@ -280,7 +272,8 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "lengthkm"
+          "noValue": "-",
+          "unit": " km"
         }
       },
       "gridPos": {
@@ -334,7 +327,7 @@
             "showPoints": "auto",
             "spanNulls": true
           },
-          "unit": "lengthkm"
+          "unit": " km"
         }
       },
       "gridPos": {
@@ -402,12 +395,36 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "时长"
+              "options": "ID"
             },
             "properties": [
               {
-                "id": "unit",
-                "value": "dtdurations"
+                "id": "custom.width",
+                "value": 64
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "开始时间"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 155
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "结束时间"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 155
               }
             ]
           },
@@ -419,7 +436,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "lengthkm"
+                "value": " km"
               }
             ]
           },
@@ -431,7 +448,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "kwatth"
+                "value": " kWh"
               }
             ]
           },
@@ -474,7 +491,7 @@
               {
                 "id": "custom.cellOptions",
                 "value": {
-                  "type": "color-background"
+                  "type": "color-text"
                 }
               }
             ]
@@ -498,7 +515,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", started_at AS \"开始时间\", ended_at AS \"结束时间\", duration_sec AS \"时长\", distance_km AS \"里程(km)\", energy_used_kwh AS \"耗电(kWh)\", avg_consumption AS \"电耗(kWh/100km)\", avg_speed_kmh AS \"均速(km/h)\", max_speed_kmh AS \"极速(km/h)\", assisted_drive_km AS \"智驾(km)\", COALESCE(NULLIF(start_city, ''), '-') AS \"出发城市\", COALESCE(NULLIF(end_city, ''), '-') AS \"到达城市\", quality AS \"数据质量\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"开始时间\", ended_at AS \"结束时间\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"时长\", distance_km AS \"里程(km)\", energy_used_kwh AS \"耗电(kWh)\", avg_consumption AS \"电耗(kWh/100km)\", avg_speed_kmh AS \"均速(km/h)\", max_speed_kmh AS \"极速(km/h)\", assisted_drive_km AS \"智驾(km)\", COALESCE(NULLIF(start_city, ''), '-') AS \"出发城市\", COALESCE(NULLIF(end_city, ''), '-') AS \"到达城市\", CASE quality WHEN 'reconciled' THEN '已对账' WHEN 'official' THEN '官方记录' WHEN 'live' THEN '实时采集' WHEN 'estimated' THEN '估算' ELSE COALESCE(quality, '-') END AS \"数据质量\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;",
           "refId": "A"
         }
       ],

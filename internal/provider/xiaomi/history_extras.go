@@ -4,12 +4,35 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/mimate/mimate/internal/provider"
 )
+
+var (
+	htmlBreakRE = regexp.MustCompile(`(?i)<(?:br\s*/?|/li|/p)>`)
+	htmlTagRE   = regexp.MustCompile(`<[^>]+>`)
+	multiSpaceRE = regexp.MustCompile(`\s+`)
+)
+
+// stripHTML removes HTML markup (such as <ul><li>... from OTA release notes)
+// and normalizes whitespace into a clean single-line summary.
+func stripHTML(s string) string {
+	if s == "" {
+		return ""
+	}
+	s = htmlBreakRE.ReplaceAllString(s, " · ")
+	s = htmlTagRE.ReplaceAllString(s, "")
+	s = html.UnescapeString(s)
+	s = multiSpaceRE.ReplaceAllString(s, " ")
+	s = strings.TrimSpace(s)
+	s = strings.Trim(s, "· ")
+	return strings.TrimSpace(s)
+}
 
 // FetchTripMonths lists all year/month buckets with available cloud trip history.
 func (c *Client) FetchTripMonths(ctx context.Context, sess provider.ServiceSession, vid string) ([]provider.TripYearMonths, error) {
@@ -375,7 +398,7 @@ func (c *Client) FetchVehicleConfigs(ctx context.Context, sess provider.ServiceS
 	if vid == "" {
 		return nil, ErrInvalidInput
 	}
-	body := c.deviceBodyMap()
+	body := ProfileFor(sess.DeviceProfile).BodyMap()
 	body["vid"] = vid
 	var env struct {
 		Code int `json:"code"`
@@ -417,14 +440,15 @@ func (c *Client) FetchOTADetails(ctx context.Context, sess provider.ServiceSessi
 		PackageName:    status.PackageName,
 	}
 
+	prof := ProfileFor(sess.DeviceProfile)
 	baseQuery := func() url.Values {
 		q := url.Values{}
 		q.Set("vid", vid)
-		q.Set("deviceOsType", c.deviceHeader["deviceostype"])
-		q.Set("deviceOsVersion", c.deviceHeader["deviceosversion"])
-		q.Set("deviceAppVersion", c.deviceHeader["deviceappversion"])
-		q.Set("deviceModel", c.deviceHeader["devicemodel"])
-		q.Set("deviceVendor", c.deviceHeader["devicevendor"])
+		q.Set("deviceOsType", prof.OS)
+		q.Set("deviceOsVersion", prof.OSVersion)
+		q.Set("deviceAppVersion", prof.AppVersion)
+		q.Set("deviceModel", prof.Model)
+		q.Set("deviceVendor", prof.Vendor)
 		return q
 	}
 
@@ -443,7 +467,7 @@ func (c *Client) FetchOTADetails(ctx context.Context, sess provider.ServiceSessi
 		} `json:"data"`
 	}
 	if err := c.getMobile(ctx, EndpointOTAUpgradeDesc, descQ, sess, &descEnv); err == nil && (descEnv.Code == 0 || descEnv.Code == 200) {
-		out.ShortDescription = descEnv.Data.ShortDescription
+		out.ShortDescription = stripHTML(descEnv.Data.ShortDescription)
 		out.DetailedDescriptionURL = descEnv.Data.DetailedDescription
 	}
 
@@ -463,7 +487,7 @@ func (c *Client) FetchSentryEventTotal(ctx context.Context, sess provider.Servic
 	if vid == "" {
 		return provider.SentryEventTotal{}, ErrInvalidInput
 	}
-	body := c.deviceBodyMap()
+	body := ProfileFor(sess.DeviceProfile).BodyMap()
 	body["vid"] = vid
 	var env struct {
 		Code int `json:"code"`
@@ -489,7 +513,7 @@ func (c *Client) ListHomeChargerVehicles(ctx context.Context, sess provider.Serv
 	if equipmentID == "" {
 		return nil, ErrInvalidInput
 	}
-	body := c.deviceBodyMap()
+	body := ProfileFor(sess.DeviceProfile).BodyMap()
 	body["equipmentId"] = equipmentID
 	var env struct {
 		Code int `json:"code"`

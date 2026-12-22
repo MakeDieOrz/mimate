@@ -3,83 +3,71 @@
   "graphTooltip": 1,
   "links": [
     {
-      "asDropdown": true,
-      "icon": "external link",
-      "includeVars": true,
-      "keepTime": false,
-      "tags": [
-        "mimate-en"
-      ],
-      "targetBlank": false,
-      "title": "📂 Dashboards",
-      "type": "dashboards"
-    },
-    {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🚗 Overview",
       "type": "link",
-      "url": "/d/mimate-en-01-overview"
+      "url": "/d/mimate-en-01-overview?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🛣️ Drives",
       "type": "link",
-      "url": "/d/mimate-en-02-drives"
+      "url": "/d/mimate-en-02-drives?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "⚡ Charging",
       "type": "link",
-      "url": "/d/mimate-en-04-charging"
+      "url": "/d/mimate-en-04-charging?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "📊 Efficiency",
       "type": "link",
-      "url": "/d/mimate-en-06-efficiency"
+      "url": "/d/mimate-en-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🔋 Battery",
       "type": "link",
-      "url": "/d/mimate-en-07-battery"
+      "url": "/d/mimate-en-07-battery?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🌙 Drain",
       "type": "link",
-      "url": "/d/mimate-en-08-parking-drain"
+      "url": "/d/mimate-en-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🗺️ Footprint",
       "type": "link",
-      "url": "/d/mimate-en-09-footprint"
+      "url": "/d/mimate-en-09-footprint?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🩺 Health",
@@ -91,9 +79,9 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 简体中文",
+      "title": "🌐 中文",
       "type": "link",
-      "url": "/d/mimate-04-charging"
+      "url": "/d/mimate-04-charging?var-vehicle_id=${vehicle_id}"
     }
   ],
   "panels": [
@@ -123,7 +111,8 @@
           "color": {
             "fixedColor": "blue",
             "mode": "fixed"
-          }
+          },
+          "noValue": "-"
         }
       },
       "gridPos": {
@@ -169,7 +158,8 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "kwatth"
+          "noValue": "-",
+          "unit": " kWh"
         }
       },
       "gridPos": {
@@ -215,7 +205,8 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "currencyCNY"
+          "noValue": "-",
+          "unit": "currencyRMB"
         }
       },
       "gridPos": {
@@ -260,7 +251,9 @@
           "color": {
             "fixedColor": "blue",
             "mode": "fixed"
-          }
+          },
+          "noValue": "-",
+          "unit": " ¥/kWh"
         }
       },
       "gridPos": {
@@ -291,7 +284,7 @@
           "refId": "A"
         }
       ],
-      "title": "Avg Unit Cost (CNY/kWh)",
+      "title": "Avg Unit Cost",
       "type": "stat"
     },
     {
@@ -314,7 +307,7 @@
             "showPoints": "auto",
             "spanNulls": true
           },
-          "unit": "kwatth"
+          "unit": " kWh"
         }
       },
       "gridPos": {
@@ -361,7 +354,7 @@
           "color": {
             "mode": "palette-classic"
           },
-          "unit": "kwatth"
+          "unit": " kWh"
         }
       },
       "gridPos": {
@@ -438,12 +431,36 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Duration"
+              "options": "ID"
             },
             "properties": [
               {
-                "id": "unit",
-                "value": "dtdurations"
+                "id": "custom.width",
+                "value": 64
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Started At"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 155
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ended At"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 155
               }
             ]
           },
@@ -455,7 +472,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "kwatth"
+                "value": " kWh"
               }
             ]
           },
@@ -467,7 +484,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "kwatth"
+                "value": " kWh"
               }
             ]
           },
@@ -491,7 +508,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "currencyCNY"
+                "value": "currencyRMB"
               }
             ]
           }
@@ -514,7 +531,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", started_at AS \"Started At\", ended_at AS \"Ended At\", duration_sec AS \"Duration\", COALESCE(NULLIF(charge_type, ''), '-') AS \"Type\", effective_energy_kwh AS \"Energy (kWh)\", energy_input_kwh AS \"Input (kWh)\", charge_loss_pct AS \"Loss (%)\", effective_cost AS \"Cost (CNY)\", COALESCE(NULLIF(location_name, ''), '-') AS \"Charger/Station\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"Geofence\", CASE energy_source_priority WHEN 'meter' THEN 'Wallbox Meter (Highest)' WHEN 'cloud_bill' THEN 'Public Bill (High)' WHEN 'bill' THEN 'Official Bill (High)' WHEN 'vehicle_counter' THEN 'Vehicle Counter (Med)' WHEN 'power_integral' THEN 'Power Integral (Est.)' WHEN 'soc_delta' THEN 'SOC Delta (Fallback)' ELSE COALESCE(energy_source_priority, 'Unknown') END AS \"Data Source\" FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"Started At\", ended_at AS \"Ended At\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\", COALESCE(NULLIF(charge_type, ''), '-') AS \"Type\", effective_energy_kwh AS \"Energy (kWh)\", energy_input_kwh AS \"Input (kWh)\", charge_loss_pct AS \"Loss (%)\", effective_cost AS \"Cost (CNY)\", COALESCE(NULLIF(location_name, ''), '-') AS \"Charger/Station\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"Geofence\", CASE energy_source_priority WHEN 'meter' THEN 'Wallbox Meter (Highest)' WHEN 'cloud_bill' THEN 'Public Bill (High)' WHEN 'bill' THEN 'Official Bill (High)' WHEN 'vehicle_counter' THEN 'Vehicle Counter (Med)' WHEN 'power_integral' THEN 'Power Integral (Est.)' WHEN 'soc_delta' THEN 'SOC Delta (Fallback)' ELSE COALESCE(energy_source_priority, 'Unknown') END AS \"Data Source\" FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;",
           "refId": "A"
         }
       ],

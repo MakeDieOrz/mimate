@@ -79,35 +79,52 @@ func GenerateVirtualMobileID() (string, error) {
 		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
 
+// GenerateAppDeviceID generates a cryptographically random 16-character
+// alphanumeric deviceId matching the format emitted by Xiaomi's native
+// Passport SDK (iOS/Android).
+func GenerateAppDeviceID() (string, error) {
+	buf := make([]byte, 16)
+	for i := range buf {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(alnumChars))))
+		if err != nil {
+			return "", fmt.Errorf("xiaomi: generate app deviceId: %w", err)
+		}
+		buf[i] = alnumChars[n.Int64()]
+	}
+	return string(buf), nil
+}
+
 // RegisterDevice registers the session's virtual mobileId with Xiaomi's ICCC
 // device service (IcccUserDeviceService/loginDevice) so subsequent read-only
 // vehicle API requests succeed without packet-capturing a phone's mobileId.
-// It uses a random placeholder regId and never modifies push settings on other devices.
+// Headers, User-Agent, Cookie, and JSON body are all derived from the same
+// DeviceProfile to match real client captures.
 func (c *Client) RegisterDevice(ctx context.Context, sess provider.ServiceSession) error {
 	if sess.ServiceToken == "" || sess.MobileID == "" {
 		return ErrInvalidInput
 	}
+	prof := ProfileFor(sess.DeviceProfile)
 	var regBytes [16]byte
 	if _, err := rand.Read(regBytes[:]); err != nil {
 		return fmt.Errorf("xiaomi: generate placeholder regId: %w", err)
 	}
 	body := map[string]interface{}{
-		"deviceOsType":     "ios",
+		"deviceOsType":     prof.OS,
 		"bundleName":       "com.mi.car.mobile",
-		"deviceOsVersion":  "27.4.0",
-		"deviceModel":      "iPhone 16 Pro Max",
-		"deviceVendor":     "Apple",
-		"pushType":         "GE_TUI",
+		"deviceOsVersion":  prof.OSVersion,
+		"deviceModel":      prof.Model,
+		"deviceVendor":     prof.Vendor,
+		"pushType":         prof.PushType,
 		"infoBoxGroups":    []string{"interact", "notice", "car", "chosen"},
 		"supportDuration":  1,
 		"regId":            hex.EncodeToString(regBytes[:]),
-		"deviceAppVersion": "2.11.4",
+		"deviceAppVersion": prof.AppVersion,
 	}
 	var env struct {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	}
-	if err := c.postMobile(ctx, EndpointLoginDevice, sess, body, &env); err != nil {
+	if err := c.postLoginDevice(ctx, EndpointLoginDevice, sess, prof, body, &env); err != nil {
 		return err
 	}
 	if env.Code != 0 && env.Code != 200 {
@@ -124,14 +141,15 @@ func (c *Client) ExchangePassToken(ctx context.Context, creds provider.AccountCr
 		return provider.ServiceSession{}, ErrInvalidInput
 	}
 
+	prof := ProfileFor(creds.DeviceProfile)
 	loginURL := fmt.Sprintf("%s/pass/serviceLogin?_json=true&appName=com.mi.car.mobile&sid=%s&_locale=zh_CN", c.accountBase, ServiceID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, loginURL, nil)
 	if err != nil {
 		return provider.ServiceSession{}, err
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", c.userAgent)
-	req.Header.Set("Cookie", fmt.Sprintf("passToken=%s; userId=%s; deviceId=%s", creds.PassToken, creds.UserID, creds.DeviceID))
+	req.Header.Set("User-Agent", prof.PassportUA)
+	req.Header.Set("Cookie", fmt.Sprintf("passToken=%s; userId=%s; deviceId=%s; sdkVersion=%s", creds.PassToken, creds.UserID, creds.DeviceID, prof.SDKVersion))
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -215,7 +233,7 @@ func (c *Client) ExchangePassToken(ctx context.Context, creds provider.AccountCr
 	if err != nil {
 		return provider.ServiceSession{}, err
 	}
-	stsReq.Header.Set("User-Agent", c.userAgent)
+	stsReq.Header.Set("User-Agent", prof.PassportUA)
 
 	stsResp, err := c.httpClient.Do(stsReq)
 	if err != nil {
@@ -264,31 +282,57 @@ func (c *Client) ExchangePassToken(ctx context.Context, creds provider.AccountCr
 		mobileID = creds.DeviceID
 	}
 	return provider.ServiceSession{
-		ServiceToken: serviceToken,
-		CUserID:      cUserID,
-		MobileID:     mobileID,
-		Ssecurity:    payload.SSecurity,
-		PH:           cookies[ServiceID+"_ph"],
-		SLH:          cookies[ServiceID+"_slh"],
+		ServiceToken:  serviceToken,
+		CUserID:       cUserID,
+		MobileID:      mobileID,
+		DeviceProfile: prof.Name,
+		Ssecurity:     payload.SSecurity,
+		PH:            cookies[ServiceID+"_ph"],
+		SLH:           cookies[ServiceID+"_slh"],
 	}, nil
 }
 
 // PassportSession retains cookies across a two-step SMS login flow.
 type PassportSession struct {
-	Context     string
-	DirectCreds *provider.AccountCredentials
-	client      *http.Client
+	Context       string
+	DeviceID      string
+	DeviceProfile string
+	passportUA    string
+	DirectCreds   *provider.AccountCredentials
+	client        *http.Client
 }
 
-// LoginStart initiates username/password login on account.xiaomi.com and
-// triggers an SMS verification challenge if required.
+// LoginStart initiates username/password login on account.xiaomi.com using the
+// default android virtual device profile.
 func (c *Client) LoginStart(ctx context.Context, username, password string) (*PassportSession, provider.LoginChallenge, error) {
+	return c.LoginStartWithProfile(ctx, username, password, "", "")
+}
+
+// LoginStartWithProfile initiates username/password login on account.xiaomi.com
+// with a pre-seeded deviceId and sdkVersion cookie and native Passport SDK User-Agent,
+// matching the real app login flow to avoid triggering account-wide session resets.
+func (c *Client) LoginStartWithProfile(ctx context.Context, username, password, deviceID, profile string) (*PassportSession, provider.LoginChallenge, error) {
 	if username == "" || password == "" {
 		return nil, provider.LoginChallenge{}, ErrInvalidInput
 	}
+	if deviceID == "" {
+		gen, err := GenerateAppDeviceID()
+		if err != nil {
+			return nil, provider.LoginChallenge{}, err
+		}
+		deviceID = gen
+	}
+	prof := ProfileFor(profile)
+
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		return nil, provider.LoginChallenge{}, err
+	}
+	if acctURL, perr := url.Parse(c.accountBase); perr == nil {
+		jar.SetCookies(acctURL, []*http.Cookie{
+			{Name: "deviceId", Value: deviceID, Path: "/"},
+			{Name: "sdkVersion", Value: prof.SDKVersion, Path: "/"},
+		})
 	}
 	hc := &http.Client{
 		Timeout:       c.httpClient.Timeout,
@@ -302,7 +346,7 @@ func (c *Client) LoginStart(ctx context.Context, username, password string) (*Pa
 	if err != nil {
 		return nil, provider.LoginChallenge{}, err
 	}
-	req.Header.Set("User-Agent", c.userAgent)
+	req.Header.Set("User-Agent", prof.PassportUA)
 	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, provider.LoginChallenge{}, err
@@ -336,7 +380,7 @@ func (c *Client) LoginStart(ctx context.Context, username, password string) (*Pa
 	if err != nil {
 		return nil, provider.LoginChallenge{}, err
 	}
-	authReq.Header.Set("User-Agent", c.userAgent)
+	authReq.Header.Set("User-Agent", prof.PassportUA)
 	authReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	authResp, err := hc.Do(authReq)
@@ -396,11 +440,18 @@ func (c *Client) LoginStart(ctx context.Context, username, password string) (*Pa
 				}
 			}
 		}
-		ps := &PassportSession{client: hc}
+		ps := &PassportSession{
+			DeviceID:      deviceID,
+			DeviceProfile: prof.Name,
+			passportUA:    prof.PassportUA,
+			client:        hc,
+		}
 		if passToken != "" && userID != "" {
 			ps.DirectCreds = &provider.AccountCredentials{
 				PassToken:       passToken,
 				UserID:          userID,
+				DeviceID:        deviceID,
+				DeviceProfile:   prof.Name,
 				ExpectedCUserID: cUserID,
 			}
 		}
@@ -408,7 +459,7 @@ func (c *Client) LoginStart(ctx context.Context, username, password string) (*Pa
 	}
 
 	// Step 2b: Visit notificationUrl (up to 3 allowlisted hops) to obtain identity_session cookie.
-	parsed, err := c.followAllowlistedGET(ctx, hc, step2.NotificationURL, 3, nil)
+	parsed, err := c.followAllowlistedGETWithUA(ctx, hc, step2.NotificationURL, 3, nil, prof.PassportUA)
 	if err != nil {
 		return nil, provider.LoginChallenge{}, err
 	}
@@ -425,11 +476,11 @@ func (c *Client) LoginStart(ctx context.Context, username, password string) (*Pa
 	// Step 2c: Warm up identity/list and verifyPhone(_flag=4) as expected by Xiaomi Passport.
 	listURL := fmt.Sprintf("%s/identity/list?sid=%s&supportedMask=0&_locale=zh_CN&context=%s",
 		c.accountBase, ServiceID, url.QueryEscape(verifyCtx))
-	if err := c.drainGET(ctx, hc, listURL); err != nil {
+	if err := c.drainGETWithUA(ctx, hc, listURL, prof.PassportUA); err != nil {
 		return nil, provider.LoginChallenge{}, err
 	}
 	vp4URL := fmt.Sprintf("%s/identity/auth/verifyPhone?_flag=4&_json=true", c.accountBase)
-	if err := c.drainGET(ctx, hc, vp4URL); err != nil {
+	if err := c.drainGETWithUA(ctx, hc, vp4URL, prof.PassportUA); err != nil {
 		return nil, provider.LoginChallenge{}, err
 	}
 
@@ -441,7 +492,7 @@ func (c *Client) LoginStart(ctx context.Context, username, password string) (*Pa
 	if err != nil {
 		return nil, provider.LoginChallenge{}, err
 	}
-	sendReq.Header.Set("User-Agent", c.userAgent)
+	sendReq.Header.Set("User-Agent", prof.PassportUA)
 	sendReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	sendResp, err := hc.Do(sendReq)
 	if err != nil {
@@ -469,7 +520,13 @@ func (c *Client) LoginStart(ctx context.Context, username, password string) (*Pa
 		return nil, provider.LoginChallenge{}, fmt.Errorf("%w: SMS send failed (%d): %s", ErrReauthRequired, ticketResp.Code, msg)
 	}
 
-	return &PassportSession{Context: verifyCtx, client: hc}, provider.LoginChallenge{NeedCode: true, Context: verifyCtx}, nil
+	return &PassportSession{
+		Context:       verifyCtx,
+		DeviceID:      deviceID,
+		DeviceProfile: prof.Name,
+		passportUA:    prof.PassportUA,
+		client:        hc,
+	}, provider.LoginChallenge{NeedCode: true, Context: verifyCtx}, nil
 }
 
 // LoginVerifySMS submits the SMS OTP code to finish login and returns account credentials.
@@ -477,19 +534,27 @@ func (c *Client) LoginVerifySMS(ctx context.Context, ps *PassportSession, code, 
 	if ps == nil || ps.client == nil || code == "" {
 		return provider.AccountCredentials{}, ErrInvalidInput
 	}
-	if deviceID == "" {
-		gen, err := GenerateSharedDeviceID()
+	if ps.DeviceID != "" {
+		deviceID = ps.DeviceID
+	} else if deviceID == "" {
+		gen, err := GenerateAppDeviceID()
 		if err != nil {
 			return provider.AccountCredentials{}, err
 		}
 		deviceID = gen
 	}
+	ua := ps.passportUA
+	if ua == "" {
+		ua = c.userAgent
+	}
+	profName := NormalizeDeviceProfile(ps.DeviceProfile)
+
 	verifyURL := fmt.Sprintf("%s/identity/auth/verifyPhone?_flag=8&_json=true&sid=%s&context=%s&mask=0&_locale=zh_CN",
 		c.accountBase, ServiceID, url.QueryEscape(ps.Context))
 	form := url.Values{
 		"_flag":  {"8"},
 		"ticket": {code},
-		"trust":  {"false"},
+		"trust":  {"true"},
 		"_json":  {"true"},
 		"ick":    {""},
 	}
@@ -497,7 +562,7 @@ func (c *Client) LoginVerifySMS(ctx context.Context, ps *PassportSession, code, 
 	if err != nil {
 		return provider.AccountCredentials{}, err
 	}
-	req.Header.Set("User-Agent", c.userAgent)
+	req.Header.Set("User-Agent", ua)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := ps.client.Do(req)
 	if err != nil {
@@ -522,7 +587,7 @@ func (c *Client) LoginVerifySMS(ctx context.Context, ps *PassportSession, code, 
 	}
 
 	collected := parseSetCookies(resp.Header.Values("Set-Cookie"))
-	if _, err := c.followAllowlistedGET(ctx, ps.client, loc, 6, collected); err != nil {
+	if _, err := c.followAllowlistedGETWithUA(ctx, ps.client, loc, 6, collected, ua); err != nil {
 		return provider.AccountCredentials{}, err
 	}
 
@@ -556,11 +621,12 @@ func (c *Client) LoginVerifySMS(ctx context.Context, ps *PassportSession, code, 
 		PassToken:       passToken,
 		UserID:          userID,
 		DeviceID:        deviceID,
+		DeviceProfile:   profName,
 		ExpectedCUserID: cUserID,
 	}, nil
 }
 
-func (c *Client) drainGET(ctx context.Context, hc *http.Client, rawURL string) error {
+func (c *Client) drainGETWithUA(ctx context.Context, hc *http.Client, rawURL, ua string) error {
 	u, err := c.validateAllowedURL(rawURL)
 	if err != nil {
 		return err
@@ -569,7 +635,10 @@ func (c *Client) drainGET(ctx context.Context, hc *http.Client, rawURL string) e
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", c.userAgent)
+	if ua == "" {
+		ua = c.userAgent
+	}
+	req.Header.Set("User-Agent", ua)
 	resp, err := hc.Do(req)
 	if err != nil {
 		return err
@@ -579,9 +648,12 @@ func (c *Client) drainGET(ctx context.Context, hc *http.Client, rawURL string) e
 	return nil
 }
 
-func (c *Client) followAllowlistedGET(ctx context.Context, hc *http.Client, rawURL string, maxHops int, collected map[string]string) (*url.URL, error) {
+func (c *Client) followAllowlistedGETWithUA(ctx context.Context, hc *http.Client, rawURL string, maxHops int, collected map[string]string, ua string) (*url.URL, error) {
 	cur := rawURL
 	var lastURL *url.URL
+	if ua == "" {
+		ua = c.userAgent
+	}
 	for hop := 0; hop <= maxHops; hop++ {
 		u, err := c.validateAllowedURL(cur)
 		if err != nil {
@@ -592,7 +664,7 @@ func (c *Client) followAllowlistedGET(ctx context.Context, hc *http.Client, rawU
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("User-Agent", c.userAgent)
+		req.Header.Set("User-Agent", ua)
 		resp, err := hc.Do(req)
 		if err != nil && !errors.Is(err, ErrRedirectRejected) {
 			return nil, err

@@ -48,10 +48,11 @@ func (c *Client) doJSON(ctx context.Context, method, baseURL, path string, query
 	if err != nil {
 		return err
 	}
-	for k, v := range c.deviceHeader {
+	prof := ProfileFor(sess.DeviceProfile)
+	for k, v := range prof.MobileHeaders() {
 		req.Header.Set(k, v)
 	}
-	req.Header.Set("User-Agent", c.userAgent)
+	req.Header.Set("User-Agent", prof.MobileUA)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("request-source", "app")
 	if method == http.MethodPost {
@@ -96,6 +97,71 @@ func (c *Client) doJSON(ctx context.Context, method, baseURL, path string, query
 
 func (c *Client) postMobile(ctx context.Context, path string, sess provider.ServiceSession, body interface{}, out interface{}) error {
 	return c.doJSON(ctx, http.MethodPost, c.mobileBase, path, nil, sess, body, nil, out)
+}
+
+// postLoginDevice sends IcccUserDeviceService/loginDevice using headers,
+// User-Agent, and minimal Cookie matching the real mobile app capture (no
+// mobile_id cookie, no androidsdkversion on iOS/iPad).
+func (c *Client) postLoginDevice(ctx context.Context, path string, sess provider.ServiceSession, prof DeviceProfile, body interface{}, out interface{}) error {
+	rawURL := c.mobileBase + path
+	if _, err := c.validateAllowedURL(rawURL); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	for k, v := range prof.LoginDeviceHeaders() {
+		req.Header.Set(k, v)
+	}
+	req.Header.Set("User-Agent", prof.LoginDeviceUA)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/json; charset=UTF-8")
+	if sess.MobileID != "" {
+		req.Header.Set("mobileid", sess.MobileID)
+	}
+	parts := make([]string, 0, 3)
+	if sess.ServiceToken != "" {
+		parts = append(parts, "serviceToken="+sess.ServiceToken)
+	}
+	if sess.CUserID != "" {
+		parts = append(parts, "cUserId="+sess.CUserID)
+	}
+	if sess.MobileID != "" {
+		parts = append(parts, "mobileId="+sess.MobileID)
+	}
+	req.Header.Set("Cookie", strings.Join(parts, ";"))
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("xiaomi: request %s failed: %w", path, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusUnauthorized {
+		if detail := readSafeErrorDetail(resp.Body); detail != "" {
+			return fmt.Errorf("%w: %s", ErrUnauthorized, detail)
+		}
+		return ErrUnauthorized
+	}
+	if resp.StatusCode != http.StatusOK {
+		if detail := readSafeErrorDetail(resp.Body); detail != "" {
+			return fmt.Errorf("%w: %s HTTP %d (%s)", ErrInvalidResponse, path, resp.StatusCode, detail)
+		}
+		return fmt.Errorf("%w: %s HTTP %d", ErrInvalidResponse, path, resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
+	if err != nil {
+		return fmt.Errorf("%w: read %s", ErrInvalidResponse, path)
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("%w: decode %s", ErrInvalidResponse, path)
+	}
+	return nil
 }
 
 func (c *Client) getMobile(ctx context.Context, path string, query url.Values, sess provider.ServiceSession, out interface{}) error {
@@ -245,14 +311,8 @@ func buildSessionCookie(sess provider.ServiceSession) string {
 
 // ListVehicles calls getUserCarListV3 and merges owned + authorized shared cars.
 func (c *Client) ListVehicles(ctx context.Context, sess provider.ServiceSession) ([]provider.Vehicle, error) {
-	body := map[string]interface{}{
-		"viewList":         []string{"SIDE_VIEW_DARK", "TOP_VIEW_DARK", "OBLIQUE_VIEW_HALF"},
-		"deviceAppVersion": c.deviceHeader["deviceappversion"],
-		"deviceModel":      c.deviceHeader["devicemodel"],
-		"deviceOsType":     c.deviceHeader["deviceostype"],
-		"deviceOsVersion":  c.deviceHeader["deviceosversion"],
-		"deviceVendor":     c.deviceHeader["devicevendor"],
-	}
+	body := ProfileFor(sess.DeviceProfile).BodyMap()
+	body["viewList"] = []string{"SIDE_VIEW_DARK", "TOP_VIEW_DARK", "OBLIQUE_VIEW_HALF"}
 	var env struct {
 		Code int `json:"code"`
 		Data struct {

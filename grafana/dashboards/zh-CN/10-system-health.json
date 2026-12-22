@@ -3,83 +3,71 @@
   "graphTooltip": 1,
   "links": [
     {
-      "asDropdown": true,
-      "icon": "external link",
-      "includeVars": true,
-      "keepTime": false,
-      "tags": [
-        "mimate-zh"
-      ],
-      "targetBlank": false,
-      "title": "📂 全部看板",
-      "type": "dashboards"
-    },
-    {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🚗 总览",
       "type": "link",
-      "url": "/d/mimate-01-overview"
+      "url": "/d/mimate-01-overview?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🛣️ 行程",
       "type": "link",
-      "url": "/d/mimate-02-drives"
+      "url": "/d/mimate-02-drives?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "⚡ 充电",
       "type": "link",
-      "url": "/d/mimate-04-charging"
+      "url": "/d/mimate-04-charging?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "📊 能耗智驾",
+      "title": "📊 能耗",
       "type": "link",
-      "url": "/d/mimate-06-efficiency"
+      "url": "/d/mimate-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🔋 电池胎压",
+      "title": "🔋 电池",
       "type": "link",
-      "url": "/d/mimate-07-battery"
+      "url": "/d/mimate-07-battery?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🌙 停车掉电",
+      "title": "🌙 掉电",
       "type": "link",
-      "url": "/d/mimate-08-parking-drain"
+      "url": "/d/mimate-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🗺️ 足迹",
       "type": "link",
-      "url": "/d/mimate-09-footprint"
+      "url": "/d/mimate-09-footprint?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🩺 健康",
@@ -91,9 +79,9 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 English",
+      "title": "🌐 EN",
       "type": "link",
-      "url": "/d/mimate-en-10-system-health"
+      "url": "/d/mimate-en-10-system-health?var-vehicle_id=${vehicle_id}"
     }
   ],
   "panels": [
@@ -123,7 +111,8 @@
           "color": {
             "fixedColor": "blue",
             "mode": "fixed"
-          }
+          },
+          "noValue": "-"
         }
       },
       "gridPos": {
@@ -170,6 +159,7 @@
           },
           "max": 100,
           "min": 0,
+          "noValue": "-",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -198,7 +188,7 @@
       },
       "id": 3,
       "options": {
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center",
         "orientation": "auto",
@@ -232,6 +222,7 @@
           "color": {
             "mode": "thresholds"
           },
+          "noValue": "-",
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -259,7 +250,7 @@
       },
       "id": 4,
       "options": {
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center",
         "orientation": "auto",
@@ -294,6 +285,7 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
+          "noValue": "-",
           "unit": "ms"
         }
       },
@@ -419,6 +411,78 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "时间"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 155
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "任务流"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "状态"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "HTTP"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 65
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "耗时(ms)"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 85
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "同步条数"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "耗时(ms)"
             },
             "properties": [
@@ -447,7 +511,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT started_at AS \"时间\", vehicle_id AS \"车辆ID\", stream AS \"任务流\", CASE status WHEN 'ok' THEN '成功' WHEN 'error' THEN '失败' WHEN 'rate_limited' THEN '限流' WHEN 'auth_expired' THEN '鉴权失效' WHEN 'skipped' THEN '跳过(休眠保护)' ELSE COALESCE(status, '-') END AS \"状态\", http_status AS \"HTTP\", latency_ms AS \"耗时(ms)\", items_synced AS \"同步条数\", COALESCE(NULLIF(error_message, ''), '-') AS \"错误信息\" FROM analytics.v_system_health ORDER BY started_at DESC LIMIT 100;",
+          "rawSql": "SELECT started_at AS \"时间\", CASE stream WHEN 'telemetry_live' THEN '实时车况' WHEN 'history_sync' THEN '历史同步' WHEN 'history_backfill' THEN '历史回补' WHEN 'vehicles_discovery' THEN '车辆发现' ELSE COALESCE(stream, '-') END AS \"任务流\", CASE status WHEN 'ok' THEN '成功' WHEN 'error' THEN '失败' WHEN 'rate_limited' THEN '限流' WHEN 'auth_expired' THEN '鉴权失效' WHEN 'skipped' THEN '跳过(休眠保护)' ELSE COALESCE(status, '-') END AS \"状态\", COALESCE(http_status::text, '-') AS \"HTTP\", latency_ms AS \"耗时(ms)\", items_synced AS \"同步条数\", COALESCE(NULLIF(error_message, ''), '-') AS \"错误信息\" FROM analytics.v_system_health ORDER BY started_at DESC LIMIT 100;",
           "refId": "A"
         }
       ],

@@ -3,83 +3,71 @@
   "graphTooltip": 1,
   "links": [
     {
-      "asDropdown": true,
-      "icon": "external link",
-      "includeVars": true,
-      "keepTime": false,
-      "tags": [
-        "mimate-en"
-      ],
-      "targetBlank": false,
-      "title": "📂 Dashboards",
-      "type": "dashboards"
-    },
-    {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🚗 Overview",
       "type": "link",
-      "url": "/d/mimate-en-01-overview"
+      "url": "/d/mimate-en-01-overview?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🛣️ Drives",
       "type": "link",
-      "url": "/d/mimate-en-02-drives"
+      "url": "/d/mimate-en-02-drives?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "⚡ Charging",
       "type": "link",
-      "url": "/d/mimate-en-04-charging"
+      "url": "/d/mimate-en-04-charging?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "📊 Efficiency",
       "type": "link",
-      "url": "/d/mimate-en-06-efficiency"
+      "url": "/d/mimate-en-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🔋 Battery",
       "type": "link",
-      "url": "/d/mimate-en-07-battery"
+      "url": "/d/mimate-en-07-battery?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🌙 Drain",
       "type": "link",
-      "url": "/d/mimate-en-08-parking-drain"
+      "url": "/d/mimate-en-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🗺️ Footprint",
       "type": "link",
-      "url": "/d/mimate-en-09-footprint"
+      "url": "/d/mimate-en-09-footprint?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🩺 Health",
@@ -91,9 +79,9 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 简体中文",
+      "title": "🌐 中文",
       "type": "link",
-      "url": "/d/mimate-06-efficiency"
+      "url": "/d/mimate-06-efficiency?var-vehicle_id=${vehicle_id}"
     }
   ],
   "panels": [
@@ -124,7 +112,8 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "lengthkm"
+          "noValue": "-",
+          "unit": " km"
         }
       },
       "gridPos": {
@@ -169,7 +158,8 @@
           "color": {
             "fixedColor": "blue",
             "mode": "fixed"
-          }
+          },
+          "noValue": "-"
         }
       },
       "gridPos": {
@@ -214,7 +204,8 @@
           "color": {
             "fixedColor": "blue",
             "mode": "fixed"
-          }
+          },
+          "noValue": "-"
         }
       },
       "gridPos": {
@@ -267,7 +258,8 @@
             "lineWidth": 2,
             "showPoints": "auto",
             "spanNulls": true
-          }
+          },
+          "unit": " kWh/100km"
         }
       },
       "gridPos": {
@@ -296,7 +288,7 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT month AS time, avg_kwh_per_100km AS \"kWh/100km\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY month;",
+          "rawSql": "SELECT month AS time, avg_kwh_per_100km AS \"kWh/100km\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(month) ORDER BY month;",
           "refId": "A"
         }
       ],
@@ -323,7 +315,7 @@
             "showPoints": "auto",
             "spanNulls": true
           },
-          "unit": "lengthkm"
+          "unit": " km"
         }
       },
       "gridPos": {
@@ -351,7 +343,7 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT month AS time, total_distance_km AS \"Total (km)\", total_assisted_km AS \"AD (km)\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY month;",
+          "rawSql": "SELECT month AS time, total_distance_km AS \"Total (km)\", total_assisted_km AS \"AD (km)\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(month) ORDER BY month;",
           "refId": "A"
         }
       ],
@@ -363,13 +355,13 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Cumulative assisted driving mileage by tier",
+      "description": "Mutually exclusive leaf tiers (HNOA, CNOA, LCC, ACC; omits aggregate NOA)",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
-          "unit": "lengthkm"
+          "unit": " km"
         }
       },
       "gridPos": {
@@ -407,7 +399,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "WITH latest AS (SELECT * FROM analytics.v_ad_progress WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY snapshot_date DESC LIMIT 1)\nSELECT 'HNOA' AS metric, COALESCE(hnoa_mileage_km, 0) AS value FROM latest\nUNION ALL SELECT 'CNOA', COALESCE(cnoa_mileage_km, 0) FROM latest\nUNION ALL SELECT 'NOA', COALESCE(noa_mileage_km, 0) FROM latest\nUNION ALL SELECT 'LCC', COALESCE(lcc_mileage_km, 0) FROM latest\nUNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;",
+          "rawSql": "WITH latest AS (SELECT * FROM analytics.v_ad_progress WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY snapshot_date DESC LIMIT 1)\nSELECT 'HNOA' AS metric, COALESCE(hnoa_mileage_km, 0) AS value FROM latest\nUNION ALL SELECT 'CNOA', COALESCE(cnoa_mileage_km, 0) FROM latest\nUNION ALL SELECT 'LCC', COALESCE(lcc_mileage_km, 0) FROM latest\nUNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;",
           "refId": "A"
         }
       ],

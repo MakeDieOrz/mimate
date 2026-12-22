@@ -244,7 +244,7 @@ func TestLoginSMSFlowHappyPath(t *testing.T) {
 	srvURL = srv.URL
 
 	client := NewClient(WithBaseURLs(srv.URL, srv.URL))
-	ps, ch, err := client.LoginStart(context.Background(), "13800138000", "secretpw")
+	ps, ch, err := client.LoginStartWithProfile(context.Background(), "13800138000", "secretpw", "YSFTVtest1234_ab", "android")
 	if err != nil {
 		t.Fatalf("LoginStart: %v", err)
 	}
@@ -255,7 +255,7 @@ func TestLoginSMSFlowHappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoginVerifySMS: %v", err)
 	}
-	if creds.PassToken != "pt_sms_ok" || creds.UserID != "u_888" || creds.ExpectedCUserID != "c_888" || creds.DeviceID != "YSFTVtest1234_ab" {
+	if creds.PassToken != "pt_sms_ok" || creds.UserID != "u_888" || creds.ExpectedCUserID != "c_888" || creds.DeviceID != "YSFTVtest1234_ab" || creds.DeviceProfile != "android" {
 		t.Fatalf("unexpected creds: %+v", creds)
 	}
 }
@@ -316,11 +316,14 @@ func TestGenerateVirtualMobileID(t *testing.T) {
 func TestRegisterDevice(t *testing.T) {
 	regIDRE := regexp.MustCompile(`^[0-9a-f]{32}$`)
 	codeToReturn := 200
+	var lastHdr http.Header
+	var lastBody map[string]interface{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != EndpointLoginDevice {
 			http.NotFound(w, r)
 			return
 		}
+		lastHdr = r.Header.Clone()
 		if r.Header.Get("mobileid") != "11111111-2222-4333-8444-555555555555" {
 			t.Errorf("unexpected mobileid header: %q", r.Header.Get("mobileid"))
 		}
@@ -328,6 +331,7 @@ func TestRegisterDevice(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Errorf("decode body: %v", err)
 		}
+		lastBody = body
 		if body["bundleName"] != "com.mi.car.mobile" {
 			t.Errorf("unexpected bundleName: %v", body["bundleName"])
 		}
@@ -340,18 +344,113 @@ func TestRegisterDevice(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(WithBaseURLs(srv.URL, srv.URL))
-	sess := provider.ServiceSession{
-		ServiceToken: "tok",
-		CUserID:      "c1",
-		MobileID:     "11111111-2222-4333-8444-555555555555",
-	}
-	if err := client.RegisterDevice(context.Background(), sess); err != nil {
-		t.Fatalf("RegisterDevice happy path: %v", err)
+	for _, tc := range []struct {
+		profile    string
+		wantOS     string
+		wantVendor string
+		wantPush   string
+		wantNoSDK  bool
+	}{
+		{"android", "android", "Xiaomi", "MIPUSH", false},
+		{"ios", "ios", "Apple", "GE_TUI", true},
+		{"ipad", "ios", "Apple", "GE_TUI", true},
+	} {
+		sess := provider.ServiceSession{
+			ServiceToken:  "tok",
+			CUserID:       "c1",
+			MobileID:      "11111111-2222-4333-8444-555555555555",
+			DeviceProfile: tc.profile,
+		}
+		if err := client.RegisterDevice(context.Background(), sess); err != nil {
+			t.Fatalf("RegisterDevice(%s): %v", tc.profile, err)
+		}
+		if lastBody["deviceOsType"] != tc.wantOS || lastHdr.Get("deviceostype") != tc.wantOS {
+			t.Fatalf("profile %s OS mismatch: body=%v hdr=%s", tc.profile, lastBody["deviceOsType"], lastHdr.Get("deviceostype"))
+		}
+		if lastBody["deviceVendor"] != tc.wantVendor || lastHdr.Get("devicevendor") != tc.wantVendor {
+			t.Fatalf("profile %s vendor mismatch: body=%v hdr=%s", tc.profile, lastBody["deviceVendor"], lastHdr.Get("devicevendor"))
+		}
+		if lastBody["pushType"] != tc.wantPush {
+			t.Fatalf("profile %s pushType mismatch: got %v want %s", tc.profile, lastBody["pushType"], tc.wantPush)
+		}
+		if tc.wantNoSDK && lastHdr.Get("androidsdkversion") != "" {
+			t.Fatalf("profile %s must omit androidsdkversion header, got %q", tc.profile, lastHdr.Get("androidsdkversion"))
+		}
+		if strings.Contains(lastHdr.Get("Cookie"), "mobile_id=") {
+			t.Fatalf("loginDevice cookie should match capture (mobileId only, not mobile_id), got %q", lastHdr.Get("Cookie"))
+		}
 	}
 
 	codeToReturn = 500
+	sess := provider.ServiceSession{ServiceToken: "tok", CUserID: "c1", MobileID: "11111111-2222-4333-8444-555555555555"}
 	if err := client.RegisterDevice(context.Background(), sess); !errors.Is(err, ErrInvalidResponse) {
 		t.Fatalf("expected ErrInvalidResponse on code 500, got %v", err)
+	}
+}
+
+func TestLoginStartWithProfileAndTrustTrue(t *testing.T) {
+	var seenInitCookie, seenInitUA, seenTrust string
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/pass/serviceLogin":
+			seenInitCookie = r.Header.Get("Cookie")
+			seenInitUA = r.Header.Get("User-Agent")
+			_, _ = w.Write([]byte(`&&&START&&&{"qs":"q"," _sign":"s","_sign":"s","callback":"cb"}`))
+		case "/pass/serviceLoginAuth2":
+			_, _ = w.Write([]byte(`&&&START&&&{"code":0,"notificationUrl":"` + srv.URL + `/identity/authStart?context=ctx123"}`))
+		case "/identity/authStart", "/identity/list", "/identity/auth/verifyPhone":
+			if r.Method == http.MethodPost {
+				_ = r.ParseForm()
+				seenTrust = r.FormValue("trust")
+				http.SetCookie(w, &http.Cookie{Name: "passToken", Value: "pt_ok", Path: "/"})
+				http.SetCookie(w, &http.Cookie{Name: "userId", Value: "12345", Path: "/"})
+				_, _ = w.Write([]byte(`{"location":"` + srv.URL + `/done"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"code":0}`))
+		case "/identity/auth/sendPhoneTicket":
+			_, _ = w.Write([]byte(`{"code":0}`))
+		default:
+			_, _ = w.Write([]byte(`ok`))
+		}
+	}))
+	defer srv.Close()
+
+	client := NewClient(WithBaseURLs(srv.URL, srv.URL))
+	ps, ch, err := client.LoginStartWithProfile(context.Background(), "user@example.com", "secret", "AbCdEfGh12345678", "ios")
+	if err != nil {
+		t.Fatalf("LoginStartWithProfile: %v", err)
+	}
+	if !ch.NeedCode || ps.DeviceID != "AbCdEfGh12345678" || ps.DeviceProfile != "ios" {
+		t.Fatalf("unexpected challenge/session: ch=%+v ps=%+v", ch, ps)
+	}
+	if !strings.Contains(seenInitCookie, "deviceId=AbCdEfGh12345678") || !strings.Contains(seenInitCookie, "sdkVersion=") {
+		t.Fatalf("expected deviceId and sdkVersion cookies on initial serviceLogin, got %q", seenInitCookie)
+	}
+	if !strings.Contains(seenInitUA, "iosPassportSDK") {
+		t.Fatalf("expected native iOS Passport UA, got %q", seenInitUA)
+	}
+	creds, err := client.LoginVerifySMS(context.Background(), ps, "654321", "")
+	if err != nil {
+		t.Fatalf("LoginVerifySMS: %v", err)
+	}
+	if seenTrust != "true" {
+		t.Fatalf("expected verifyPhone trust=true, got %q", seenTrust)
+	}
+	if creds.DeviceID != "AbCdEfGh12345678" || creds.DeviceProfile != "ios" {
+		t.Fatalf("unexpected returned creds metadata: %+v", creds)
+	}
+}
+
+func TestStripHTML(t *testing.T) {
+	in := `<ul><li style="line-height: 2;">新增功能 &amp; 优化</li><li>修复已知问题<br/>提升稳定性</li></ul>`
+	got := stripHTML(in)
+	if strings.Contains(got, "<") || strings.Contains(got, ">") || strings.Contains(got, "&amp;") {
+		t.Fatalf("expected clean plain text, got %q", got)
+	}
+	if !strings.Contains(got, "新增功能 & 优化") || !strings.Contains(got, "提升稳定性") {
+		t.Fatalf("expected readable content preserved, got %q", got)
 	}
 }
 

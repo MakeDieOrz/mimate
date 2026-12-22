@@ -362,7 +362,7 @@ func (c *Client) ListHomeChargers(ctx context.Context, sess provider.ServiceSess
 			} `json:"piles"`
 		} `json:"data"`
 	}
-	if err := c.postMobile(ctx, EndpointHomePileList, sess, c.deviceBodyMap(), &env); err != nil {
+	if err := c.postMobile(ctx, EndpointHomePileList, sess, ProfileFor(sess.DeviceProfile).BodyMap(), &env); err != nil {
 		return nil, err
 	}
 	if err := checkMobileOK(EndpointHomePileList, env.Code); err != nil {
@@ -379,7 +379,7 @@ func (c *Client) ListHomeChargers(ctx context.Context, sess provider.ServiceSess
 			UpgradeAvailable: p.Upgrade != 0,
 		}
 		if p.EquipmentID != "" {
-			infoBody := c.deviceBodyMap()
+			infoBody := ProfileFor(sess.DeviceProfile).BodyMap()
 			infoBody["equipmentId"] = p.EquipmentID
 			var infoEnv struct {
 				Code int `json:"code"`
@@ -421,7 +421,7 @@ func (c *Client) GetHomeChargerStats(ctx context.Context, sess provider.ServiceS
 	if at.IsZero() {
 		at = time.Now()
 	}
-	body := c.deviceBodyMap()
+	body := ProfileFor(sess.DeviceProfile).BodyMap()
 	body["equipmentId"] = equipmentID
 	body["time"] = at.UnixMilli()
 
@@ -460,7 +460,7 @@ func (c *Client) ListHomeChargerHistory(ctx context.Context, sess provider.Servi
 	if start.IsZero() {
 		start = end.AddDate(0, 0, -30)
 	}
-	body := c.deviceBodyMap()
+	body := ProfileFor(sess.DeviceProfile).BodyMap()
 	body["equipmentId"] = equipmentID
 	body["startTime"] = start.UnixMilli()
 	body["endTime"] = end.UnixMilli()
@@ -515,7 +515,7 @@ func (c *Client) ListPublicChargeOrders(ctx context.Context, sess provider.Servi
 	if pageSize <= 0 {
 		pageSize = 20
 	}
-	body := c.deviceBodyMap()
+	body := ProfileFor(sess.DeviceProfile).BodyMap()
 	body["pageNum"] = pageNum
 	body["pageSize"] = pageSize
 
@@ -749,13 +749,14 @@ func (c *Client) FetchOTAStatus(ctx context.Context, sess provider.ServiceSessio
 	if vid == "" {
 		return provider.OTAStatus{}, ErrInvalidInput
 	}
+	prof := ProfileFor(sess.DeviceProfile)
 	q := url.Values{}
 	q.Set("vid", vid)
-	q.Set("deviceOsType", c.deviceHeader["deviceostype"])
-	q.Set("deviceOsVersion", c.deviceHeader["deviceosversion"])
-	q.Set("deviceAppVersion", c.deviceHeader["deviceappversion"])
-	q.Set("deviceModel", c.deviceHeader["devicemodel"])
-	q.Set("deviceVendor", c.deviceHeader["devicevendor"])
+	q.Set("deviceOsType", prof.OS)
+	q.Set("deviceOsVersion", prof.OSVersion)
+	q.Set("deviceAppVersion", prof.AppVersion)
+	q.Set("deviceModel", prof.Model)
+	q.Set("deviceVendor", prof.Vendor)
 
 	var env struct {
 		Code int `json:"code"`
@@ -781,7 +782,7 @@ func (c *Client) FetchParkingTime(ctx context.Context, sess provider.ServiceSess
 	if vid == "" {
 		return "", ErrInvalidInput
 	}
-	body := c.deviceBodyMap()
+	body := ProfileFor(sess.DeviceProfile).BodyMap()
 	body["vid"] = vid
 
 	var env struct {

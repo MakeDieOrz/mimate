@@ -3,83 +3,71 @@
   "graphTooltip": 1,
   "links": [
     {
-      "asDropdown": true,
-      "icon": "external link",
-      "includeVars": true,
-      "keepTime": false,
-      "tags": [
-        "mimate-zh"
-      ],
-      "targetBlank": false,
-      "title": "📂 全部看板",
-      "type": "dashboards"
-    },
-    {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🚗 总览",
       "type": "link",
-      "url": "/d/mimate-01-overview"
+      "url": "/d/mimate-01-overview?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🛣️ 行程",
       "type": "link",
-      "url": "/d/mimate-02-drives"
+      "url": "/d/mimate-02-drives?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "⚡ 充电",
       "type": "link",
-      "url": "/d/mimate-04-charging"
+      "url": "/d/mimate-04-charging?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "📊 能耗智驾",
+      "title": "📊 能耗",
       "type": "link",
-      "url": "/d/mimate-06-efficiency"
+      "url": "/d/mimate-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🔋 电池胎压",
+      "title": "🔋 电池",
       "type": "link",
-      "url": "/d/mimate-07-battery"
+      "url": "/d/mimate-07-battery?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🌙 停车掉电",
+      "title": "🌙 掉电",
       "type": "link",
-      "url": "/d/mimate-08-parking-drain"
+      "url": "/d/mimate-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🗺️ 足迹",
       "type": "link",
-      "url": "/d/mimate-09-footprint"
+      "url": "/d/mimate-09-footprint?var-vehicle_id=${vehicle_id}"
     },
     {
       "icon": "dashboard",
-      "includeVars": true,
+      "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
       "title": "🩺 健康",
@@ -91,9 +79,9 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 English",
+      "title": "🌐 EN",
       "type": "link",
-      "url": "/d/mimate-en-08-parking-drain"
+      "url": "/d/mimate-en-08-parking-drain?var-vehicle_id=${vehicle_id}"
     }
   ],
   "panels": [
@@ -186,7 +174,8 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "h"
+          "noValue": "-",
+          "unit": " h"
         }
       },
       "gridPos": {
@@ -217,7 +206,7 @@
           "refId": "A"
         }
       ],
-      "title": "累计停车时长 (h)",
+      "title": "累计停车时长",
       "type": "stat"
     },
     {
@@ -232,7 +221,8 @@
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "h"
+          "noValue": "-",
+          "unit": " h"
         }
       },
       "gridPos": {
@@ -263,7 +253,7 @@
           "refId": "A"
         }
       ],
-      "title": "哨兵累计运行时长 (h)",
+      "title": "哨兵累计运行时长",
       "type": "stat"
     },
     {
@@ -285,7 +275,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "kwatth"
+                "value": " kWh"
               }
             ]
           }
@@ -308,7 +298,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT CASE WHEN sentry_enabled THEN '哨兵开启' ELSE '自然静置' END AS \"模式\", COUNT(*) AS \"次数\", ROUND((COALESCE(SUM(duration_sec), 0) / 3600.0)::numeric, 2) AS \"总时长(h)\", ROUND(COALESCE(AVG(soc_lost_pct / NULLIF(duration_sec / 3600.0, 0)), 0)::numeric, 3) AS \"平均掉电(%/h)\", ROUND(COALESCE(SUM(energy_lost_kwh), 0)::numeric, 2) AS \"累计损电(kWh)\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY sentry_enabled ORDER BY sentry_enabled DESC;",
+          "rawSql": "SELECT CASE WHEN sentry_enabled THEN '哨兵开启' ELSE '自然静置' END AS \"模式\", COUNT(*) AS \"次数\", ROUND((COALESCE(SUM(duration_sec), 0) / 3600.0)::numeric, 2) AS \"总时长(h)\", ROUND(COALESCE(AVG(soc_lost_pct / NULLIF(duration_sec / 3600.0, 0)), 0)::numeric, 3) AS \"平均掉电(%/h)\", ROUND(COALESCE(SUM(energy_lost_kwh), 0)::numeric, 2) AS \"累计损电(kWh)\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND soc_lost_pct IS NOT NULL GROUP BY sentry_enabled ORDER BY sentry_enabled DESC;",
           "refId": "A"
         }
       ],
@@ -364,7 +354,7 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT started_at AS time, soc_lost_pct AS \"损耗电量(%)\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at;",
+          "rawSql": "SELECT started_at AS time, soc_lost_pct AS \"损耗电量(%)\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND soc_lost_pct IS NOT NULL ORDER BY started_at;",
           "refId": "A"
         }
       ],
@@ -385,24 +375,36 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "停车时长"
+              "options": "ID"
             },
             "properties": [
               {
-                "id": "unit",
-                "value": "dtdurations"
+                "id": "custom.width",
+                "value": 64
               }
             ]
           },
           {
             "matcher": {
               "id": "byName",
-              "options": "哨兵时长"
+              "options": "开始时间"
             },
             "properties": [
               {
-                "id": "unit",
-                "value": "dtdurations"
+                "id": "custom.width",
+                "value": 155
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "结束时间"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 155
               }
             ]
           }
@@ -425,7 +427,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", started_at AS \"开始时间\", ended_at AS \"结束时间\", duration_sec AS \"停车时长\", CASE WHEN sentry_enabled THEN '是' WHEN sentry_enabled IS FALSE THEN '否' ELSE '-' END AS \"含哨兵\", sentry_active_sec AS \"哨兵时长\", start_soc AS \"起始SOC(%)\", end_soc AS \"结束SOC(%)\", soc_lost_pct AS \"掉电(%)\", range_lost_km AS \"续航损失(km)\", COALESCE(NULLIF(parking_spot, ''), '-') AS \"车位\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"围栏\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"开始时间\", ended_at AS \"结束时间\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"停车时长\", CASE WHEN sentry_enabled THEN '是' WHEN sentry_enabled IS FALSE THEN '否' ELSE '-' END AS \"含哨兵\", CASE WHEN sentry_active_sec IS NULL OR sentry_active_sec \u003c= 0 THEN '-' WHEN sentry_active_sec \u003e= 3600 THEN (sentry_active_sec / 3600)::int || 'h ' || ((sentry_active_sec % 3600) / 60)::int || 'm' WHEN sentry_active_sec \u003e= 60 THEN (sentry_active_sec / 60)::int || 'm' ELSE sentry_active_sec::int || 's' END AS \"哨兵时长\", start_soc AS \"起始SOC(%)\", end_soc AS \"结束SOC(%)\", soc_lost_pct AS \"掉电(%)\", range_lost_km AS \"续航损失(km)\", COALESCE(NULLIF(parking_spot, ''), '-') AS \"车位\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"围栏\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;",
           "refId": "A"
         }
       ],

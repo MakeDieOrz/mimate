@@ -17,12 +17,13 @@ import (
 const pendingLoginTTL = 10 * time.Minute
 
 type pendingLogin struct {
-	ps        *xiaomi.PassportSession
-	label     string
-	loginMode string
-	deviceID  string
-	mobileID  string
-	expiresAt time.Time
+	ps            *xiaomi.PassportSession
+	label         string
+	loginMode     string
+	deviceProfile string
+	deviceID      string
+	mobileID      string
+	expiresAt     time.Time
 }
 
 // Onboarder handles packet-capture-free in-browser Xiaomi SMS login and direct
@@ -67,15 +68,17 @@ func normalizeLoginMeta(label, loginMode string) (string, string) {
 }
 
 // StartSMSLogin initiates a packet-capture-free Xiaomi account login using a
-// freshly generated deviceId and virtual mobileId UUID.
-func (o *Onboarder) StartSMSLogin(ctx context.Context, username, password, label, loginMode string) (challengeID string, needSMS bool, vehiclesAdded int, err error) {
+// consistent virtual device profile, freshly generated 16-char deviceId, and
+// virtual mobileId UUID.
+func (o *Onboarder) StartSMSLogin(ctx context.Context, username, password, label, loginMode, deviceProfile string) (challengeID string, needSMS bool, vehiclesAdded int, err error) {
 	username = strings.TrimSpace(username)
 	if username == "" || password == "" {
 		return "", false, 0, errors.New("collector: username and password are required")
 	}
 	label, loginMode = normalizeLoginMeta(label, loginMode)
+	deviceProfile = xiaomi.NormalizeDeviceProfile(deviceProfile)
 
-	deviceID, err := xiaomi.GenerateSharedDeviceID()
+	deviceID, err := xiaomi.GenerateAppDeviceID()
 	if err != nil {
 		return "", false, 0, err
 	}
@@ -84,7 +87,7 @@ func (o *Onboarder) StartSMSLogin(ctx context.Context, username, password, label
 		return "", false, 0, err
 	}
 
-	ps, ch, err := o.client.LoginStart(ctx, username, password)
+	ps, ch, err := o.client.LoginStartWithProfile(ctx, username, password, deviceID, deviceProfile)
 	if err != nil {
 		return "", false, 0, err
 	}
@@ -95,6 +98,7 @@ func (o *Onboarder) StartSMSLogin(ctx context.Context, username, password, label
 		creds := *ps.DirectCreds
 		creds.DeviceID = deviceID
 		creds.MobileID = mobileID
+		creds.DeviceProfile = deviceProfile
 		n, ferr := o.finishOnboarding(ctx, label, loginMode, creds, true)
 		return "", false, n, ferr
 	}
@@ -106,12 +110,13 @@ func (o *Onboarder) StartSMSLogin(ctx context.Context, username, password, label
 	o.mu.Lock()
 	o.pruneExpiredLocked(now)
 	o.pending[cid] = pendingLogin{
-		ps:        ps,
-		label:     label,
-		loginMode: loginMode,
-		deviceID:  deviceID,
-		mobileID:  mobileID,
-		expiresAt: now.Add(pendingLoginTTL),
+		ps:            ps,
+		label:         label,
+		loginMode:     loginMode,
+		deviceProfile: deviceProfile,
+		deviceID:      deviceID,
+		mobileID:      mobileID,
+		expiresAt:     now.Add(pendingLoginTTL),
 	}
 	o.mu.Unlock()
 	return cid, true, 0, nil
@@ -143,24 +148,31 @@ func (o *Onboarder) VerifySMSLogin(ctx context.Context, challengeID, smsCode str
 		return 0, err
 	}
 	creds.MobileID = p.mobileID
+	creds.DeviceProfile = p.deviceProfile
 	return o.finishOnboarding(ctx, p.label, p.loginMode, creds, true)
 }
 
 // ImportCredentials verifies and encrypts user-supplied Xiaomi credentials.
-// Missing deviceId or mobileId values are auto-generated and registered virtually.
-func (o *Onboarder) ImportCredentials(ctx context.Context, label, loginMode, userID, passToken, deviceID, mobileID, cUserID string) (int, error) {
+// Missing deviceId or mobileId values are auto-generated and registered virtually;
+// when an existing phone's mobileId is supplied, loginDevice is skipped to share its slot.
+func (o *Onboarder) ImportCredentials(ctx context.Context, label, loginMode, deviceProfile, userID, passToken, deviceID, mobileID, cUserID string) (int, error) {
 	label, loginMode = normalizeLoginMeta(label, loginMode)
 	userID = strings.TrimSpace(userID)
 	passToken = strings.TrimSpace(passToken)
 	deviceID = strings.TrimSpace(deviceID)
 	mobileID = strings.TrimSpace(mobileID)
 	cUserID = strings.TrimSpace(cUserID)
+	deviceProfile = strings.TrimSpace(deviceProfile)
 	if userID == "" || passToken == "" {
 		return 0, errors.New("collector: userId and passToken are required")
 	}
+	if deviceProfile == "" && len(mobileID) == 36 {
+		deviceProfile = "ios"
+	}
+	deviceProfile = xiaomi.NormalizeDeviceProfile(deviceProfile)
 	shouldRegister := false
 	if deviceID == "" {
-		gen, err := xiaomi.GenerateSharedDeviceID()
+		gen, err := xiaomi.GenerateAppDeviceID()
 		if err != nil {
 			return 0, err
 		}
@@ -179,6 +191,7 @@ func (o *Onboarder) ImportCredentials(ctx context.Context, label, loginMode, use
 		UserID:          userID,
 		DeviceID:        deviceID,
 		MobileID:        mobileID,
+		DeviceProfile:   deviceProfile,
 		ExpectedCUserID: cUserID,
 	}
 	return o.finishOnboarding(ctx, label, loginMode, creds, shouldRegister)

@@ -46,11 +46,18 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 			uids[d.UID] = p
 			loaded[p] = d
 
-			if len(d.Links) < 9 {
-				t.Fatalf("expected navigation links in %s, got %d", p, len(d.Links))
+			if len(d.Links) != 9 {
+				t.Fatalf("expected 9 single-row navigation links in %s, got %d", p, len(d.Links))
 			}
 
-			// Every geomap panel MUST use key-free osm-standard and auto-fit view.
+			rawStr := string(raw)
+			for _, bad := range []string{`"currencyCNY"`, `"lengthkm"`, `"kwatth"`, `"background_solid"`} {
+				if strings.Contains(rawStr, bad) {
+					t.Fatalf("dashboard %s must not contain %s", p, bad)
+				}
+			}
+
+			// Every geomap panel MUST use key-free osm-standard, view.zoom>=12, and layer config.style.
 			for _, panel := range d.Panels {
 				if panel["type"] == "geomap" {
 					opts, ok := panel["options"].(map[string]interface{})
@@ -65,9 +72,37 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 					if !ok || vw["id"] != "fit" || vw["allLayers"] != true {
 						t.Fatalf("geomap in %s must use view.id=fit with allLayers=true, got %v", p, vw)
 					}
+					if z, ok := vw["zoom"].(float64); !ok || z < 12 {
+						t.Fatalf("geomap in %s must set view.zoom >= 12 for Grafana 11 fit, got %v", p, vw["zoom"])
+					}
 					layers, ok := opts["layers"].([]interface{})
 					if !ok || len(layers) == 0 {
 						t.Fatalf("geomap in %s must declare explicit layers", p)
+					}
+					for _, rl := range layers {
+						lm, _ := rl.(map[string]interface{})
+						cfg, _ := lm["config"].(map[string]interface{})
+						if _, hasStyle := cfg["style"]; !hasStyle {
+							t.Fatalf("geomap layer in %s must define config.style, got %v", p, cfg)
+						}
+					}
+				}
+				if spec.Slug == "01-overview" && panel["id"] == float64(7) {
+					opts, _ := panel["options"].(map[string]interface{})
+					ro, _ := opts["reduceOptions"].(map[string]interface{})
+					if ro["fields"] != "/.*/" {
+						t.Fatalf("01-overview spot/sentry stat panel must set reduceOptions.fields='/.*/', got %v", ro["fields"])
+					}
+				}
+				if spec.Slug == "06-efficiency" && panel["type"] == "piechart" {
+					if tgts, ok := panel["targets"].([]interface{}); ok {
+						for _, rawT := range tgts {
+							tm, _ := rawT.(map[string]interface{})
+							sql, _ := tm["rawSql"].(string)
+							if strings.Contains(sql, "SELECT 'NOA'") {
+								t.Fatalf("06-efficiency piechart must not double-count NOA: %s", sql)
+							}
+						}
 					}
 				}
 				if tgts, ok := panel["targets"].([]interface{}); ok {

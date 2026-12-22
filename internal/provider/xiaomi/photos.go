@@ -22,7 +22,7 @@ func (c *Client) FetchParkingPhotos(ctx context.Context, sess provider.ServiceSe
 	if vid == "" {
 		return nil, ErrInvalidInput
 	}
-	body := c.deviceBodyMap()
+	body := ProfileFor(sess.DeviceProfile).BodyMap()
 	body["vid"] = vid
 	body["pictureTask"] = "ALL"
 

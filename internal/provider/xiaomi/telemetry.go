@@ -87,7 +87,7 @@ func (c *Client) FetchRawProperties(ctx context.Context, sess provider.ServiceSe
 		"topics":                     []string{"naviReportRegular"},
 		"vid":                        vid,
 	}
-	for k, v := range c.deviceHeader {
+	for k, v := range ProfileFor(sess.DeviceProfile).MobileHeaders() {
 		body[k] = v
 	}
 
@@ -137,7 +137,7 @@ func (c *Client) FetchTelemetry(ctx context.Context, sess provider.ServiceSessio
 		"topics":                     []string{"naviReportRegular"},
 		"vid":                        vid,
 	}
-	for k, v := range c.deviceHeader {
+	for k, v := range ProfileFor(sess.DeviceProfile).MobileHeaders() {
 		body[k] = v
 	}
 
@@ -297,14 +297,8 @@ func (c *Client) FetchParkingSpot(ctx context.Context, sess provider.ServiceSess
 	if vid == "" {
 		return provider.ParkingSpot{}, ErrInvalidInput
 	}
-	body := map[string]interface{}{
-		"vid":              vid,
-		"deviceAppVersion": c.deviceHeader["deviceappversion"],
-		"deviceModel":      c.deviceHeader["devicemodel"],
-		"deviceOsType":     c.deviceHeader["deviceostype"],
-		"deviceOsVersion":  c.deviceHeader["deviceosversion"],
-		"deviceVendor":     c.deviceHeader["devicevendor"],
-	}
+	body := ProfileFor(sess.DeviceProfile).BodyMap()
+	body["vid"] = vid
 	var env struct {
 		Code int `json:"code"`
 		Data struct {

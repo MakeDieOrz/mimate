@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
 	"encoding/hex"
@@ -45,9 +46,9 @@ type AdminStore interface {
 
 // AccountOnboarder handles authenticated in-browser Xiaomi account onboarding.
 type AccountOnboarder interface {
-	StartSMSLogin(ctx context.Context, username, password, label, loginMode string) (challengeID string, needSMS bool, vehiclesAdded int, err error)
+	StartSMSLogin(ctx context.Context, username, password, label, loginMode, deviceProfile string) (challengeID string, needSMS bool, vehiclesAdded int, err error)
 	VerifySMSLogin(ctx context.Context, challengeID, smsCode string) (vehiclesAdded int, err error)
-	ImportCredentials(ctx context.Context, label, loginMode, userID, passToken, deviceID, mobileID, cUserID string) (vehiclesAdded int, err error)
+	ImportCredentials(ctx context.Context, label, loginMode, deviceProfile, userID, passToken, deviceID, mobileID, cUserID string) (vehiclesAdded int, err error)
 }
 
 // SettingsManager loads redacted runtime settings and persists/hot-applies updates.
@@ -80,6 +81,7 @@ type Server struct {
 	onSync       func(context.Context)
 	onTestNotify func(context.Context) error
 	hasNotifier  func() bool
+	assetVer     string
 	templates    *template.Template
 	mux          *http.ServeMux
 
@@ -151,6 +153,13 @@ func NewServer(cfg Config, q query.Querier, sched *engine.SleepSafeScheduler) (*
 	if cfg.GrafanaURL == "" {
 		cfg.GrafanaURL = "http://127.0.0.1:3000"
 	}
+	assetHasher := sha256.New()
+	for _, af := range []string{"assets/theme.js", "assets/app.css", "assets/app.js"} {
+		if b, rerr := templateFS.ReadFile(af); rerr == nil {
+			assetHasher.Write(b)
+		}
+	}
+	assetVer := hex.EncodeToString(assetHasher.Sum(nil))[:10]
 	tpl, err := template.New("").Funcs(template.FuncMap{
 		"fmtMinute": func(m int) string {
 			return fmt.Sprintf("%02d:%02d", m/60, m%60)
@@ -167,6 +176,72 @@ func NewServer(cfg Config, q query.Querier, sched *engine.SleepSafeScheduler) (*
 			}
 			return *p
 		},
+		"zhCollectorState": func(s string) string {
+			switch s {
+			case "Driving":
+				return "行驶中"
+			case "Charging":
+				return "充电中"
+			case "Idle":
+				return "静置观察"
+			case "SleepPending":
+				return "等待休眠"
+			case "Suspended":
+				return "休眠挂起"
+			case "Offline":
+				return "离线退避"
+			case "AuthExpired":
+				return "鉴权失效"
+			case "RateLimited":
+				return "限流退避"
+			default:
+				if s == "" {
+					return "未知"
+				}
+				return s
+			}
+		},
+		"zhActivity": func(s string) string {
+			switch s {
+			case "Driving":
+				return "行驶"
+			case "Charging":
+				return "充电"
+			case "Parked":
+				return "停放"
+			default:
+				if s == "" {
+					return "未知"
+				}
+				return s
+			}
+		},
+		"zhOwnership": func(s string) string {
+			switch s {
+			case "own":
+				return "本人"
+			case "authorized":
+				return "共享授权"
+			default:
+				return s
+			}
+		},
+		"zhEnergySource": func(s string) string {
+			switch s {
+			case "meter":
+				return "家充桩电表"
+			case "cloud_bill", "bill":
+				return "官方超充账单"
+			case "vehicle_counter":
+				return "车端统计"
+			case "power_integral":
+				return "功率积分"
+			case "soc_delta":
+				return "SOC 估算"
+			default:
+				return s
+			}
+		},
 	}).ParseFS(templateFS, "templates/*.html")
 	if err != nil {
 		return nil, err
@@ -175,6 +250,7 @@ func NewServer(cfg Config, q query.Querier, sched *engine.SleepSafeScheduler) (*
 		cfg:       cfg,
 		querier:   q,
 		scheduler: sched,
+		assetVer:  assetVer,
 		templates: tpl,
 		mux:       http.NewServeMux(),
 		sessions:  make(map[string]sessionData),
@@ -278,6 +354,7 @@ func (s *Server) handleLoginGet(w http.ResponseWriter, r *http.Request) {
 	csrf := s.ensurePreAuthCSRF(w, r)
 	_ = s.templates.ExecuteTemplate(w, "login.html", map[string]string{
 		"CSRFToken": csrf,
+		"AssetVer":  s.assetVer,
 	})
 }
 
@@ -295,6 +372,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.AdminPassword == "" {
 		_ = s.templates.ExecuteTemplate(w, "login.html", map[string]string{
 			"CSRFToken": csrfCookie.Value,
+			"AssetVer":  s.assetVer,
 			"Error":     "管理员密码未配置，请先设置 MIMATE_ADMIN_PASSWORD 环境变量",
 		})
 		return
@@ -306,6 +384,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = s.templates.ExecuteTemplate(w, "login.html", map[string]string{
 			"CSRFToken": csrfCookie.Value,
+			"AssetVer":  s.assetVer,
 			"Error":     "用户名或密码错误",
 		})
 		return
@@ -379,6 +458,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.templates.ExecuteTemplate(w, "index.html", map[string]interface{}{
 		"CSRFToken":      sess.CSRFToken,
+		"AssetVer":       s.assetVer,
 		"GrafanaURL":     s.grafanaURL(),
 		"Vehicles":       vehicles,
 		"Accounts":       accounts,
@@ -686,7 +766,8 @@ func (s *Server) handleAdminAccountLoginStart(w http.ResponseWriter, r *http.Req
 	password := r.FormValue("password")
 	label := strings.TrimSpace(r.FormValue("label"))
 	loginMode := strings.TrimSpace(r.FormValue("login_mode"))
-	cid, needSMS, count, err := s.onboarder.StartSMSLogin(r.Context(), username, password, label, loginMode)
+	deviceProfile := strings.TrimSpace(r.FormValue("device_profile"))
+	cid, needSMS, count, err := s.onboarder.StartSMSLogin(r.Context(), username, password, label, loginMode, deviceProfile)
 	if err != nil {
 		redirectMsgTab(w, r, "发起登录失败："+err.Error(), "tab-accounts")
 		return
@@ -735,6 +816,7 @@ func (s *Server) handleAdminAccountImport(w http.ResponseWriter, r *http.Request
 		r.Context(),
 		r.FormValue("label"),
 		r.FormValue("login_mode"),
+		r.FormValue("device_profile"),
 		r.FormValue("user_id"),
 		r.FormValue("pass_token"),
 		r.FormValue("device_id"),
