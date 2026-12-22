@@ -135,6 +135,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -182,6 +185,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -227,6 +233,9 @@
           ],
           "fields": "",
           "values": false
+        },
+        "text": {
+          "titleSize": 13
         },
         "textMode": "auto"
       },
@@ -274,6 +283,9 @@
           ],
           "fields": "",
           "values": false
+        },
+        "text": {
+          "titleSize": 13
         },
         "textMode": "auto"
       },
@@ -531,11 +543,11 @@
           },
           "custom": {
             "drawStyle": "line",
-            "fillOpacity": 18,
+            "fillOpacity": 15,
             "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
-            "showPoints": "auto",
+            "showPoints": "never",
             "spanNulls": true
           },
           "unit": "kwatt"
@@ -613,11 +625,11 @@
           },
           "custom": {
             "drawStyle": "line",
-            "fillOpacity": 18,
+            "fillOpacity": 15,
             "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
-            "showPoints": "auto",
+            "showPoints": "never",
             "spanNulls": true
           },
           "unit": "volt"
@@ -728,5 +740,5 @@
   "timezone": "browser",
   "title": "05 · Charging Detail",
   "uid": "mimate-en-05-charging-detail",
-  "version": 5
+  "version": 6
 }

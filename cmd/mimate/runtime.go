@@ -11,6 +11,7 @@ import (
 
 	"github.com/mimate/mimate/internal/collector"
 	"github.com/mimate/mimate/internal/engine"
+	"github.com/mimate/mimate/internal/geo"
 	"github.com/mimate/mimate/internal/provider"
 	"github.com/mimate/mimate/internal/provider/xiaomi"
 	"github.com/mimate/mimate/internal/publisher"
@@ -107,6 +108,24 @@ func (m *runtimeManager) Apply(cfg storage.RuntimeSettings) []string {
 	m.mu.RUnlock()
 	if srv != nil && strings.TrimSpace(cfg.GrafanaURL) != "" {
 		srv.SetGrafanaURL(strings.TrimSpace(cfg.GrafanaURL))
+	}
+
+	// 2b. Optional OSM Nominatim reverse geocoder
+	if m.repo != nil {
+		if cfg.GeocodingEnabled {
+			gc, gerr := geo.NewNominatimClient(cfg.NominatimURL)
+			if gerr != nil {
+				m.repo.SetGeocoder(nil)
+				warnings = append(warnings, fmt.Sprintf("Nominatim 地址解析未启用：%v", gerr))
+				slog.Warn("geocoder_disabled", "module", "runtime", "err", gerr.Error())
+			} else {
+				m.repo.SetGeocoder(gc)
+				slog.Info("geocoder_enabled", "module", "runtime")
+			}
+		} else {
+			m.repo.SetGeocoder(nil)
+			slog.Info("geocoder_disabled", "module", "runtime", "reason", "user_disabled")
+		}
 	}
 
 	// 3. Notification publishers (Webhook + Bark)

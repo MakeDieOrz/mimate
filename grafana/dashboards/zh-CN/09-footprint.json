@@ -94,7 +94,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**足迹与事件**：基于离线 341 项全国省市区行政区划统计到访城市，并在免 Key OpenStreetMap 底图上标记当前车辆位置；下方同时记录车辆消息与 OTA 版本变更事件。",
+        "content": "**足迹与事件**：基于离线 341 项全国省市区行政区划 + **OpenStreetMap Nominatim 缓存地址**，细化统计常去地点（围栏/区县·街道/地标）、区县与城市；下方同时记录车辆消息与 OTA 版本变更事件。",
         "mode": "markdown"
       },
       "transparent": true,
@@ -134,6 +134,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -143,7 +146,7 @@
           "refId": "A"
         }
       ],
-      "title": "到访省级行政区",
+      "title": "到访省级",
       "type": "stat"
     },
     {
@@ -180,6 +183,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -189,8 +195,152 @@
           "refId": "A"
         }
       ],
-      "title": "到访城市数",
+      "title": "到访城市",
       "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
+          "noValue": "-"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 2
+      },
+      "id": 7,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "titleSize": 13
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT COUNT(DISTINCT district) AS \"Districts\" FROM analytics.v_visited_districts WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END);",
+          "refId": "A"
+        }
+      ],
+      "title": "到访区县",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
+          "noValue": "-"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 2
+      },
+      "id": 8,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "titleSize": 13
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT COUNT(DISTINCT place_name) AS \"Places\" FROM analytics.v_visited_places WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END);",
+          "refId": "A"
+        }
+      ],
+      "title": "已记录地点",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "优先显示围栏名，其次 OSM 地址（区·街道/地标）",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 82,
+            "gradientMode": "scheme",
+            "lineWidth": 0
+          }
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
+      "id": 9,
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "orientation": "horizontal",
+        "showValue": "always",
+        "tooltip": {
+          "mode": "single"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT place_name AS \"地点\", SUM(visit_count) AS \"到访次数\" FROM analytics.v_visited_places WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) GROUP BY place_name ORDER BY 2 DESC LIMIT 15;",
+          "refId": "A"
+        }
+      ],
+      "title": "常去地点排行 (Top 15)",
+      "type": "barchart"
     },
     {
       "datasource": {
@@ -199,10 +349,10 @@
       },
       "description": "免 Key OpenStreetMap 底图标记车辆最新坐标",
       "gridPos": {
-        "h": 11,
+        "h": 9,
         "w": 12,
         "x": 12,
-        "y": 2
+        "y": 6
       },
       "id": 4,
       "options": {
@@ -274,15 +424,16 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "按行程抵达次数降序排列",
+      "description": "按区县维度聚合抵达次数",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
           "custom": {
-            "fillOpacity": 85,
-            "lineWidth": 1
+            "fillOpacity": 82,
+            "gradientMode": "scheme",
+            "lineWidth": 0
           }
         }
       },
@@ -290,7 +441,53 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 6
+        "y": 15
+      },
+      "id": 10,
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "orientation": "horizontal",
+        "showValue": "always",
+        "tooltip": {
+          "mode": "single"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT district AS \"区县\", SUM(visit_count) AS \"到访次数\" FROM analytics.v_visited_districts WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) GROUP BY district ORDER BY 2 DESC LIMIT 12;",
+          "refId": "A"
+        }
+      ],
+      "title": "常去区县排行 (Top 12)",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "按城市维度聚合抵达次数",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 82,
+            "gradientMode": "scheme",
+            "lineWidth": 0
+          }
+        }
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 15
       },
       "id": 5,
       "options": {
@@ -379,7 +576,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 13
+        "y": 22
       },
       "id": 6,
       "options": {
@@ -437,5 +634,5 @@
   "timezone": "browser",
   "title": "09 · 足迹与事件",
   "uid": "mimate-09-footprint",
-  "version": 5
+  "version": 6
 }

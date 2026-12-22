@@ -113,6 +113,8 @@ type ChargeSummary struct {
 	EffectiveCost        *float64   `json:"effective_cost,omitempty"`
 	PointsUsed           bool       `json:"points_used"`
 	CostCurrency         string     `json:"cost_currency"`
+	WGS84Lat             *float64   `json:"wgs84_lat,omitempty"`
+	WGS84Lon             *float64   `json:"wgs84_lon,omitempty"`
 }
 
 // EfficiencyStat aggregates monthly consumption from analytics.v_efficiency.
@@ -348,7 +350,8 @@ func (q *PGQuerier) QueryCharges(ctx context.Context, filter ChargeFilter) ([]Ch
 	rows, err := q.pool.Query(ctx, `
 		SELECT id, vehicle_id, display_name, source, quality, started_at, ended_at,
 		       duration_sec, start_soc, end_soc, effective_energy_kwh, energy_source_priority,
-		       geofence_name, location_name, effective_cost, points_used, cost_currency
+		       geofence_name, location_name, effective_cost, points_used, cost_currency,
+		       wgs84_lat, wgs84_lon
 		FROM analytics.v_charges
 		WHERE ($1::bigint = 0 OR vehicle_id = $1)
 		  AND ($2::text = '' OR geofence_name = $2)
@@ -367,7 +370,8 @@ func (q *PGQuerier) QueryCharges(ctx context.Context, filter ChargeFilter) ([]Ch
 		if err := rows.Scan(&c.ID, &c.VehicleID, &c.DisplayName, &c.Source, &c.Quality,
 			&c.StartedAt, &c.EndedAt, &c.DurationSec, &c.StartSOC, &c.EndSOC,
 			&c.EffectiveEnergyKWh, &c.EnergySourcePriority, &c.GeofenceName,
-			&c.LocationName, &c.EffectiveCost, &c.PointsUsed, &c.CostCurrency); err != nil {
+			&c.LocationName, &c.EffectiveCost, &c.PointsUsed, &c.CostCurrency,
+			&c.WGS84Lat, &c.WGS84Lon); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -635,6 +639,7 @@ func NewMockQuerier() *MemoryQuerier {
 				StartSOC: f64(32), EndSOC: f64(80), EffectiveEnergyKWh: f64(28.0),
 				EnergySourcePriority: "power_integral", GeofenceName: str("Home"),
 				EffectiveCost: f64(12.60), CostCurrency: "CNY",
+				WGS84Lat: f64(31.2304), WGS84Lon: f64(121.4737),
 			},
 		},
 		Efficiency: []EfficiencyStat{

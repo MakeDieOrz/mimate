@@ -87,6 +87,12 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 						}
 					}
 				}
+				if spec.Slug == "09-footprint" && !strings.Contains(rawStr, "v_visited_places") {
+					t.Fatalf("09-footprint in %s must query analytics.v_visited_places", p)
+				}
+				if spec.Slug == "09-footprint" && !strings.Contains(rawStr, "v_visited_districts") {
+					t.Fatalf("09-footprint in %s must query analytics.v_visited_districts", p)
+				}
 				if spec.Slug == "01-overview" && panel["id"] == float64(7) {
 					opts, _ := panel["options"].(map[string]interface{})
 					ro, _ := opts["reduceOptions"].(map[string]interface{})
@@ -156,6 +162,12 @@ func TestGrafanaDashboardsOutsideDataVolume(t *testing.T) {
 	}
 	if !strings.Contains(df, "/etc/grafana/dashboards") {
 		t.Fatal("Dockerfile.grafana must copy dashboards to /etc/grafana/dashboards")
+	}
+	if !strings.Contains(df, "GF_USERS_DEFAULT_THEME=system") {
+		t.Fatal("Dockerfile.grafana must set GF_USERS_DEFAULT_THEME=system for automatic light/dark switching")
+	}
+	if !strings.Contains(df, "GF_FEATURE_TOGGLES_ENABLE=extraThemes") {
+		t.Fatal("Dockerfile.grafana must enable extraThemes feature toggle")
 	}
 
 	provBytes, err := os.ReadFile(filepath.Join("..", "..", "grafana", "provisioning", "dashboards", "dashboards.yaml"))

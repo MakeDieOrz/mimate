@@ -134,6 +134,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -180,6 +183,9 @@
           ],
           "fields": "",
           "values": false
+        },
+        "text": {
+          "titleSize": 13
         },
         "textMode": "auto"
       },
@@ -248,6 +254,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -295,6 +304,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -324,7 +336,7 @@
             "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
-            "showPoints": "auto",
+            "showPoints": "never",
             "spanNulls": true
           },
           "unit": " km"
@@ -515,7 +527,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", started_at AS \"开始时间\", ended_at AS \"结束时间\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"时长\", distance_km AS \"里程(km)\", energy_used_kwh AS \"耗电(kWh)\", avg_consumption AS \"电耗(kWh/100km)\", avg_speed_kmh AS \"均速(km/h)\", max_speed_kmh AS \"极速(km/h)\", assisted_drive_km AS \"智驾(km)\", COALESCE(NULLIF(start_city, ''), '-') AS \"出发城市\", COALESCE(NULLIF(end_city, ''), '-') AS \"到达城市\", CASE quality WHEN 'reconciled' THEN '已对账' WHEN 'official' THEN '官方记录' WHEN 'live' THEN '实时采集' WHEN 'estimated' THEN '估算' ELSE COALESCE(quality, '-') END AS \"数据质量\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"开始时间\", ended_at AS \"结束时间\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"时长\", distance_km AS \"里程(km)\", energy_used_kwh AS \"耗电(kWh)\", avg_consumption AS \"电耗(kWh/100km)\", avg_speed_kmh AS \"均速(km/h)\", max_speed_kmh AS \"极速(km/h)\", assisted_drive_km AS \"智驾(km)\", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_district, ''), NULLIF(start_city, ''), '-') AS \"起点\", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_district, ''), NULLIF(end_city, ''), '-') AS \"终点\", CASE quality WHEN 'reconciled' THEN '已对账' WHEN 'official' THEN '官方记录' WHEN 'live' THEN '实时采集' WHEN 'estimated' THEN '估算' ELSE COALESCE(quality, '-') END AS \"数据质量\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;",
           "refId": "A"
         }
       ],
@@ -559,5 +571,5 @@
   "timezone": "browser",
   "title": "02 · 行程记录",
   "uid": "mimate-02-drives",
-  "version": 5
+  "version": 6
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -101,8 +102,10 @@ type Store interface {
 
 // PGRepo implements Store against PostgreSQL with AES-256-GCM encrypted vault fields.
 type PGRepo struct {
-	pool *pgxpool.Pool
-	kr   *vault.KeyRing
+	pool       *pgxpool.Pool
+	kr         *vault.KeyRing
+	geocoderMu sync.RWMutex
+	geocoder   *geo.NominatimClient
 }
 
 var _ Store = (*PGRepo)(nil)
@@ -110,6 +113,19 @@ var _ Store = (*PGRepo)(nil)
 // NewPGRepo constructs a PostgreSQL repository using kr for vault credential encryption.
 func NewPGRepo(pool *pgxpool.Pool, kr *vault.KeyRing) *PGRepo {
 	return &PGRepo{pool: pool, kr: kr}
+}
+
+// SetGeocoder installs or clears the optional OSM Nominatim reverse geocoder.
+func (r *PGRepo) SetGeocoder(g *geo.NominatimClient) {
+	r.geocoderMu.Lock()
+	r.geocoder = g
+	r.geocoderMu.Unlock()
+}
+
+func (r *PGRepo) getGeocoder() *geo.NominatimClient {
+	r.geocoderMu.RLock()
+	defer r.geocoderMu.RUnlock()
+	return r.geocoder
 }
 
 func credAAD(accountID int64, field string) []byte {

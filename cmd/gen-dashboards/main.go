@@ -247,6 +247,9 @@ func makeStatPanel(id int, l lang, title, desc string, gp map[string]int, sql, u
 				"fields": "",
 				"values": false,
 			},
+			"text": map[string]interface{}{
+				"titleSize": 13,
+			},
 			"colorMode":   colorMode,
 			"graphMode":   "none",
 			"textMode":    "auto",
@@ -299,8 +302,9 @@ func makeHorizBarChartPanel(id int, title, desc string, gp map[string]int, sql s
 			"defaults": map[string]interface{}{
 				"color": map[string]interface{}{"mode": "palette-classic"},
 				"custom": map[string]interface{}{
-					"fillOpacity": 85,
-					"lineWidth":   1,
+					"fillOpacity":  82,
+					"gradientMode": "scheme",
+					"lineWidth":    0,
 				},
 			},
 		},
@@ -469,7 +473,7 @@ func makeTimeseriesPanel(id int, title, desc string, gp map[string]int, sql, def
 	if len(calcs) == 0 {
 		calcs = []string{"mean", "max", "lastNotNull"}
 	}
-	fillOpacity := 18
+	fillOpacity := 15
 	if drawStyle == "bars" {
 		fillOpacity = 78
 	}
@@ -481,7 +485,7 @@ func makeTimeseriesPanel(id int, title, desc string, gp map[string]int, sql, def
 			"lineWidth":         2,
 			"fillOpacity":       fillOpacity,
 			"gradientMode":      "opacity",
-			"showPoints":        "auto",
+			"showPoints":        "never",
 			"spanNulls":         true,
 		},
 	}
@@ -979,13 +983,13 @@ func allSpecs() []dashSpec {
 					makeTablePanel(7, tPair(l, "最近行程（点击 ID 查看轨迹详情）", "Recent Drives (Click ID for Route Detail)"),
 						tPair(l, "点击最左侧 ID 可跳转至行程详情，表格表头支持搜索过滤", "Click ID for detail; headers support column filtering"),
 						grid(0, 14, 24, 11),
-						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", ended_at AS "%s", %s AS "%s", distance_km AS "%s", energy_used_kwh AS "%s", avg_consumption AS "%s", avg_speed_kmh AS "%s", max_speed_kmh AS "%s", assisted_drive_km AS "%s", COALESCE(NULLIF(start_city, ''), '-') AS "%s", COALESCE(NULLIF(end_city, ''), '-') AS "%s", %s AS "%s" FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;`,
+						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", ended_at AS "%s", %s AS "%s", distance_km AS "%s", energy_used_kwh AS "%s", avg_consumption AS "%s", avg_speed_kmh AS "%s", max_speed_kmh AS "%s", assisted_drive_km AS "%s", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_district, ''), NULLIF(start_city, ''), '-') AS "%s", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_district, ''), NULLIF(end_city, ''), '-') AS "%s", %s AS "%s" FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;`,
 							tPair(l, "开始时间", "Started At"), tPair(l, "结束时间", "Ended At"),
 							formatDurationSQL("duration_sec"), durCol,
 							tPair(l, "里程(km)", "Distance (km)"), tPair(l, "耗电(kWh)", "Energy (kWh)"),
 							consCol, tPair(l, "均速(km/h)", "Avg Speed"),
 							tPair(l, "极速(km/h)", "Max Speed"), tPair(l, "智驾(km)", "AD (km)"),
-							tPair(l, "出发城市", "Start City"), tPair(l, "到达城市", "End City"),
+							tPair(l, "起点", "Start"), tPair(l, "终点", "End"),
 							qualitySQL("quality", l), tPair(l, "数据质量", "Quality"), vc),
 						[]map[string]interface{}{
 							overrideDataLink("ID", tPair(l, "查看行程详情", "Open Trip Detail"), drillURL),
@@ -1112,7 +1116,7 @@ func allSpecs() []dashSpec {
 					makeTablePanel(8, tPair(l, "充电记录（点击 ID 查看明细与曲线）", "Charging Sessions (Click ID for Detail)"),
 						tPair(l, "点击最左侧 ID 跳转至详情页查看关联桩记录、超充账单与曲线", "Click ID to open detail view"),
 						grid(0, 14, 24, 10),
-						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", ended_at AS "%s", %s AS "%s", COALESCE(NULLIF(charge_type, ''), '-') AS "%s", effective_energy_kwh AS "%s", energy_input_kwh AS "%s", charge_loss_pct AS "%s", effective_cost AS "%s", COALESCE(NULLIF(location_name, ''), '-') AS "%s", COALESCE(NULLIF(geofence_name, ''), '-') AS "%s", %s AS "%s" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;`,
+						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", ended_at AS "%s", %s AS "%s", COALESCE(NULLIF(charge_type, ''), '-') AS "%s", effective_energy_kwh AS "%s", energy_input_kwh AS "%s", charge_loss_pct AS "%s", effective_cost AS "%s", COALESCE(NULLIF(geofence_name, ''), NULLIF(location_name, ''), '-') AS "%s", COALESCE(NULLIF(geofence_name, ''), '-') AS "%s", %s AS "%s" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;`,
 							tPair(l, "开始时间", "Started At"), tPair(l, "结束时间", "Ended At"),
 							formatDurationSQL("duration_sec"), durCol,
 							tPair(l, "类型", "Type"),
@@ -1425,36 +1429,52 @@ UNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;`, vc),
 			Ref:   "10m",
 			Vars:  []string{"vehicle"},
 			Guide: locText{
-				ZH: "**足迹与事件**：基于离线 341 项全国省市区行政区划统计到访城市，并在免 Key OpenStreetMap 底图上标记当前车辆位置；下方同时记录车辆消息与 OTA 版本变更事件。",
-				EN: "**Footprint & Events**: Tracks visited provinces/cities using offline China admin boundaries, marks latest position on key-free OpenStreetMap, and lists vehicle inbox & OTA events.",
+				ZH: "**足迹与事件**：基于离线 341 项全国省市区行政区划 + **OpenStreetMap Nominatim 缓存地址**，细化统计常去地点（围栏/区县·街道/地标）、区县与城市；下方同时记录车辆消息与 OTA 版本变更事件。",
+				EN: "**Footprint & Events**: Combines offline China admin boundaries with **cached OpenStreetMap Nominatim addresses** to rank visited places (geofence / district · street / POI), districts, and cities, alongside inbox & OTA events.",
 			},
 			Panels: func(l lang, _, _ string) []map[string]interface{} {
 				vc := vehicleCond("vehicle_id")
 				return []map[string]interface{}{
 					makeGuidePanel(1, dashGuide(l, "09-footprint")),
-					makeStatPanel(2, l, tPair(l, "到访省级行政区", "Provinces Visited"), "", grid(0, 2, 6, 4),
+					makeStatPanel(2, l, tPair(l, "到访省级", "Provinces Visited"), "", grid(0, 2, 6, 4),
 						fmt.Sprintf(`SELECT COUNT(DISTINCT province) AS "Provinces" FROM analytics.v_footprint WHERE %s;`, vc), "", nil, nil, nil, "value"),
-					makeStatPanel(3, l, tPair(l, "到访城市数", "Cities Visited"), "", grid(6, 2, 6, 4),
+					makeStatPanel(3, l, tPair(l, "到访城市", "Cities Visited"), "", grid(6, 2, 6, 4),
 						fmt.Sprintf(`SELECT COUNT(DISTINCT city) AS "Cities" FROM analytics.v_footprint WHERE %s;`, vc), "", nil, nil, nil, "value"),
+					makeStatPanel(7, l, tPair(l, "到访区县", "Districts Visited"), "", grid(12, 2, 6, 4),
+						fmt.Sprintf(`SELECT COUNT(DISTINCT district) AS "Districts" FROM analytics.v_visited_districts WHERE %s;`, vc), "", nil, nil, nil, "value"),
+					makeStatPanel(8, l, tPair(l, "已记录地点", "Places Visited"), "", grid(18, 2, 6, 4),
+						fmt.Sprintf(`SELECT COUNT(DISTINCT place_name) AS "Places" FROM analytics.v_visited_places WHERE %s;`, vc), "", nil, nil, nil, "value"),
+
+					makeHorizBarChartPanel(9, tPair(l, "常去地点排行 (Top 15)", "Top Visited Places (Top 15)"),
+						tPair(l, "优先显示围栏名，其次 OSM 地址（区·街道/地标）", "Prioritizes geofence names, then OSM district · road/POI"),
+						grid(0, 6, 12, 9),
+						fmt.Sprintf(`SELECT place_name AS "%s", SUM(visit_count) AS "%s" FROM analytics.v_visited_places WHERE %s GROUP BY place_name ORDER BY 2 DESC LIMIT 15;`,
+							tPair(l, "地点", "Place"), tPair(l, "到访次数", "Visits"), vc)),
 
 					makeGeomapPanel(4, tPair(l, "最新车辆位置 (OpenStreetMap · WGS-84)", "Latest Vehicle Positions (OpenStreetMap · WGS-84)"),
 						tPair(l, "免 Key OpenStreetMap 底图标记车辆最新坐标", "Key-free OpenStreetMap showing latest coordinates"),
-						grid(12, 2, 12, 11),
+						grid(12, 6, 12, 9),
 						fmt.Sprintf(`SELECT display_name AS "%s", wgs84_lat AS latitude, wgs84_lon AS longitude FROM analytics.v_latest_states WHERE %s AND wgs84_lat IS NOT NULL AND wgs84_lon IS NOT NULL;`,
 							tPair(l, "车辆", "Vehicle"), vc),
 						[]map[string]interface{}{
 							markerLayer(tPair(l, "车辆位置", "Vehicle"), "blue", 10),
 						}),
 
+					makeHorizBarChartPanel(10, tPair(l, "常去区县排行 (Top 12)", "Top Visited Districts (Top 12)"),
+						tPair(l, "按区县维度聚合抵达次数", "Arrivals grouped by district"),
+						grid(0, 15, 12, 7),
+						fmt.Sprintf(`SELECT district AS "%s", SUM(visit_count) AS "%s" FROM analytics.v_visited_districts WHERE %s GROUP BY district ORDER BY 2 DESC LIMIT 12;`,
+							tPair(l, "区县", "District"), tPair(l, "到访次数", "Visits"), vc)),
+
 					makeHorizBarChartPanel(5, tPair(l, "常去城市排行 (Top 12)", "Top Visited Cities (Top 12)"),
-						tPair(l, "按行程抵达次数降序排列", "Sorted by total arrivals"),
-						grid(0, 6, 12, 7),
+						tPair(l, "按城市维度聚合抵达次数", "Sorted by total arrivals"),
+						grid(12, 15, 12, 7),
 						fmt.Sprintf(`SELECT city AS "%s", visit_count AS "%s" FROM analytics.v_footprint WHERE %s ORDER BY visit_count DESC LIMIT 12;`,
 							tPair(l, "城市", "City"), tPair(l, "到访次数", "Visits"), vc)),
 
 					makeTablePanel(6, tPair(l, "车辆消息与 OTA 事件", "Recent Vehicle & OTA Events"),
 						tPair(l, "包括 OTA 升级提醒、哨兵告警及云端通知（已过滤 HTML 标签）", "Includes OTA updates, sentry alerts, and cloud inbox messages (HTML stripped)"),
-						grid(0, 13, 24, 9),
+						grid(0, 22, 24, 9),
 						fmt.Sprintf(`SELECT occurred_at AS "%s", %s AS "%s", %s AS "%s", title AS "%s", %s AS "%s" FROM analytics.v_vehicle_events WHERE %s ORDER BY occurred_at DESC LIMIT 50;`,
 							tPair(l, "发生时间", "Time"),
 							eventSourceSQL("source", l), tPair(l, "来源", "Source"),
@@ -1555,7 +1575,7 @@ func buildDashboard(spec dashSpec, l lang) map[string]interface{} {
 		"tags":          tags,
 		"timezone":      "browser",
 		"schemaVersion": 39,
-		"version":       5,
+		"version":       6,
 		"refresh":       spec.Ref,
 		"editable":      false,
 		"graphTooltip":  1,

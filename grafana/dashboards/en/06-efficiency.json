@@ -135,6 +135,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -180,6 +183,9 @@
           ],
           "fields": "",
           "values": false
+        },
+        "text": {
+          "titleSize": 13
         },
         "textMode": "auto"
       },
@@ -227,6 +233,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -252,11 +261,11 @@
           },
           "custom": {
             "drawStyle": "line",
-            "fillOpacity": 18,
+            "fillOpacity": 15,
             "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
-            "showPoints": "auto",
+            "showPoints": "never",
             "spanNulls": true
           },
           "unit": " kWh/100km"
@@ -312,7 +321,7 @@
             "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
-            "showPoints": "auto",
+            "showPoints": "never",
             "spanNulls": true
           },
           "unit": " km"
@@ -479,5 +488,5 @@
   "timezone": "browser",
   "title": "06 · Efficiency \u0026 AD",
   "uid": "mimate-en-06-efficiency",
-  "version": 5
+  "version": 6
 }

@@ -134,6 +134,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -199,6 +202,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -261,6 +267,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -308,6 +317,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -333,11 +345,11 @@
           },
           "custom": {
             "drawStyle": "line",
-            "fillOpacity": 18,
+            "fillOpacity": 15,
             "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
-            "showPoints": "auto",
+            "showPoints": "never",
             "spanNulls": true
           },
           "unit": "ms"
@@ -536,5 +548,5 @@
   "timezone": "browser",
   "title": "10 · System Health",
   "uid": "mimate-en-10-system-health",
-  "version": 5
+  "version": 6
 }

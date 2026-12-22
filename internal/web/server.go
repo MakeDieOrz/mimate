@@ -326,7 +326,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; frame-ancestors 'none'")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -528,6 +528,52 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 			s.setSessionPendingQR(r, "")
 		}
 	}
+	type mapFence struct {
+		ID     int64   `json:"id"`
+		Name   string  `json:"name"`
+		Lat    float64 `json:"lat"`
+		Lon    float64 `json:"lon"`
+		Radius float64 `json:"radius"`
+	}
+	mapInit := struct {
+		DefaultLat float64    `json:"defaultLat"`
+		DefaultLon float64    `json:"defaultLon"`
+		HasVehicle bool       `json:"hasVehicle"`
+		VehicleLat float64    `json:"vehicleLat"`
+		VehicleLon float64    `json:"vehicleLon"`
+		Geofences  []mapFence `json:"geofences"`
+	}{
+		DefaultLat: 39.9042,
+		DefaultLon: 116.4074,
+		Geofences:  make([]mapFence, 0, len(geofences)),
+	}
+	for _, g := range geofences {
+		if g.Kind == "circle" && g.RadiusMeters > 0 {
+			mapInit.Geofences = append(mapInit.Geofences, mapFence{
+				ID:     g.ID,
+				Name:   g.Name,
+				Lat:    g.CenterLat,
+				Lon:    g.CenterLon,
+				Radius: g.RadiusMeters,
+			})
+		}
+	}
+	for _, v := range vehicles {
+		if st, serr := s.querier.GetLatestStatus(r.Context(), v.ID); serr == nil && st.WGS84Lat != nil && st.WGS84Lon != nil {
+			mapInit.HasVehicle = true
+			mapInit.VehicleLat = *st.WGS84Lat
+			mapInit.VehicleLon = *st.WGS84Lon
+			mapInit.DefaultLat = *st.WGS84Lat
+			mapInit.DefaultLon = *st.WGS84Lon
+			break
+		}
+	}
+	if !mapInit.HasVehicle && len(mapInit.Geofences) > 0 {
+		mapInit.DefaultLat = mapInit.Geofences[0].Lat
+		mapInit.DefaultLon = mapInit.Geofences[0].Lon
+	}
+	mapInitBytes, _ := json.Marshal(mapInit)
+
 	logLevel := "info"
 	if s.logBuf != nil {
 		logLevel = s.logBuf.Level()
@@ -542,6 +588,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		"Charges":        charges,
 		"Geofences":      geofences,
 		"TariffPlans":    tariffs,
+		"MapInitJSON":    string(mapInitBytes),
 		"HasAdmin":       s.admin != nil,
 		"HasOnboarder":   s.onboarder != nil,
 		"HasSettings":    hasSettings,
@@ -1065,6 +1112,8 @@ func (s *Server) handleAdminSaveSettings(w http.ResponseWriter, r *http.Request)
 	upd := storage.RuntimeSettingsUpdate{
 		Settings: storage.RuntimeSettings{
 			GrafanaURL:            grafanaURL,
+			GeocodingEnabled:      formBool(r.FormValue("geocoding_enabled")),
+			NominatimURL:          strings.TrimSpace(r.FormValue("nominatim_url")),
 			QuietHours:            quietHours,
 			SafeFallbackMinutes:   safeFallback,
 			IdleToSleepMinutes:    idleToSleep,

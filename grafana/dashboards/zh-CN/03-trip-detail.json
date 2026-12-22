@@ -135,6 +135,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -180,6 +183,9 @@
           ],
           "fields": "",
           "values": false
+        },
+        "text": {
+          "titleSize": 13
         },
         "textMode": "auto"
       },
@@ -248,6 +254,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -294,6 +303,9 @@
           ],
           "fields": "",
           "values": false
+        },
+        "text": {
+          "titleSize": 13
         },
         "textMode": "auto"
       },
@@ -492,11 +504,11 @@
           },
           "custom": {
             "drawStyle": "line",
-            "fillOpacity": 18,
+            "fillOpacity": 15,
             "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
-            "showPoints": "auto",
+            "showPoints": "never",
             "spanNulls": true
           },
           "unit": "velocitykmh"
@@ -616,5 +628,5 @@
   "timezone": "browser",
   "title": "03 · 行程详情",
   "uid": "mimate-03-trip-detail",
-  "version": 5
+  "version": 6
 }

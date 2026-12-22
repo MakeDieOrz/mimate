@@ -756,11 +756,77 @@ func TestEmbeddedAssetsAndStrictCSP(t *testing.T) {
 	rwLogin := httptest.NewRecorder()
 	h.ServeHTTP(rwLogin, httptest.NewRequest(http.MethodGet, "/login", nil))
 	csp := rwLogin.Header().Get("Content-Security-Policy")
-	if strings.Contains(csp, "unsafe-inline") || !strings.Contains(csp, "script-src 'self'") {
-		t.Fatalf("expected strict CSP without unsafe-inline, got %q", csp)
+	if strings.Contains(csp, "unsafe-inline") || !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "tile.openstreetmap.org") {
+		t.Fatalf("expected strict CSP allowing OSM tiles without unsafe-inline, got %q", csp)
 	}
 	if !strings.Contains(rwLogin.Body.String(), `<meta name="color-scheme" content="light dark">`) {
 		t.Fatal("missing color-scheme meta tag on /login")
+	}
+}
+
+func TestGeofenceMapPickerAndChargeShortcut(t *testing.T) {
+	srv, err := NewServer(Config{
+		AdminUser:     "admin",
+		AdminPassword: "strong-password-123",
+	}, query.NewMockQuerier(), nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	srv.SetAdminStore(newFakeAdminStore(), nil)
+	sm := &fakeSettingsManager{cur: storage.RuntimeSettings{GeocodingEnabled: true, NominatimURL: "https://nominatim.openstreetmap.org"}}
+	srv.SetSettingsManager(sm)
+	h := srv.Handler()
+
+	// Login to obtain session cookie & CSRF.
+	rwLG := httptest.NewRecorder()
+	h.ServeHTTP(rwLG, httptest.NewRequest(http.MethodGet, "/login", nil))
+	loginCSRF := extractCSRF(t, rwLG.Body.String())
+	var preCookie *http.Cookie
+	for _, c := range rwLG.Result().Cookies() {
+		if c.Name == "mimate_csrf" {
+			preCookie = c
+		}
+	}
+	reqLogin := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{
+		"csrf_token": {loginCSRF}, "username": {"admin"}, "password": {"strong-password-123"},
+	}.Encode()))
+	reqLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqLogin.AddCookie(preCookie)
+	rwLP := httptest.NewRecorder()
+	h.ServeHTTP(rwLP, reqLogin)
+	var sessCookie *http.Cookie
+	for _, c := range rwLP.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			sessCookie = c
+		}
+	}
+	if sessCookie == nil {
+		t.Fatal("missing session cookie")
+	}
+
+	reqIdx := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqIdx.AddCookie(sessCookie)
+	rwIdx := httptest.NewRecorder()
+	h.ServeHTTP(rwIdx, reqIdx)
+	body := rwIdx.Body.String()
+	for _, want := range []string{`id="geofence-map"`, `data-map-init=`, `data-pick-geofence`, `name="geocoding_enabled"`, `name="nominatim_url"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected %s in GET / HTML", want)
+		}
+	}
+	csrf := extractCSRF(t, body)
+
+	reqSave := httptest.NewRequest(http.MethodPost, "/admin/settings", strings.NewReader(url.Values{
+		"csrf_token":        {csrf},
+		"geocoding_enabled": {"on"},
+		"nominatim_url":     {"http://192.168.1.50:8080"},
+	}.Encode()))
+	reqSave.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqSave.AddCookie(sessCookie)
+	rwSave := httptest.NewRecorder()
+	h.ServeHTTP(rwSave, reqSave)
+	if rwSave.Code != http.StatusSeeOther || !sm.lastUpd.Settings.GeocodingEnabled || sm.lastUpd.Settings.NominatimURL != "http://192.168.1.50:8080" {
+		t.Fatalf("unexpected geocoding settings save: code=%d enabled=%v url=%q", rwSave.Code, sm.lastUpd.Settings.GeocodingEnabled, sm.lastUpd.Settings.NominatimURL)
 	}
 }
 

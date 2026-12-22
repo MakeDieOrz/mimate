@@ -56,3 +56,22 @@ func TestAccountCredentialsCheckConstraintCoversAllFields(t *testing.T) {
 		}
 	}
 }
+
+func TestV15AddressesAndPlacesMigration(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0008_v15_addresses_and_places.sql"))
+	if err != nil {
+		t.Fatalf("read 0008 migration: %v", err)
+	}
+	sqlText := string(raw)
+	for _, want := range []string{
+		"core.addresses",
+		"analytics.v_drives",
+		"analytics.v_visited_places",
+		"analytics.v_visited_districts",
+		"GRANT SELECT ON ALL TABLES IN SCHEMA analytics TO mimate_grafana_ro",
+	} {
+		if !strings.Contains(sqlText, want) {
+			t.Fatalf("0008_v15_addresses_and_places.sql missing %q", want)
+		}
+	}
+}

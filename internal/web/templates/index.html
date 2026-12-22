@@ -255,17 +255,18 @@
                   </div>
                 </div>
                 <details class="disclosure">
-                  <summary>高级：可选填入已有手机的 deviceId / mobileId（零顶号复用槽位）</summary>
+                  <summary>高级：主账号防顶号只需填入已有手机的 deviceId</summary>
                   <div class="disclosure-body">
                     <div class="form-grid">
                       <div class="field">
-                        <label for="qr-dev">deviceId（可选）</label>
-                        <input id="qr-dev" name="device_id" type="text" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="留空自动生成 16 位">
+                        <label for="qr-dev">deviceId（主账号推荐填写）</label>
+                        <input id="qr-dev" name="device_id" type="text" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="填入抓包 Cookie 中的 16 位 deviceId">
+                        <p class="field-hint">实测主账号只需填入已有手机的 16 位 <code>deviceId</code>，即可与真机共用信任槽位不顶号。</p>
                       </div>
                       <div class="field">
                         <label for="qr-mob">mobileId（可选）</label>
-                        <input id="qr-mob" name="mobile_id" type="text" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="填入真机 UUID 可跳过 loginDevice">
-                        <p class="field-hint">填写已有手机的 <code>mobileId</code> 时会跳过 <code>loginDevice</code>，直接共用该手机槽位。</p>
+                        <input id="qr-mob" name="mobile_id" type="text" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="留空自动生成独立虚拟 UUID">
+                        <p class="field-hint">留空时会自动注册独立虚拟设备；仅当需要跳过 <code>loginDevice</code> 时才填入真机 36 位 UUID。</p>
                       </div>
                     </div>
                   </div>
@@ -462,9 +463,24 @@
 
           <form method="POST" action="/admin/geofences" class="mt-md">
             <fieldset class="group">
-              <legend>添加圆形地理围栏</legend>
+              <legend>添加圆形地理围栏（点击地图直接选点）</legend>
               <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-              <div class="form-grid">
+
+              <div class="map-picker-wrap">
+                <div class="map-toolbar">
+                  <button type="button" class="btn btn-sm" id="map-zoom-in" aria-label="放大地图">＋ 放大</button>
+                  <button type="button" class="btn btn-sm" id="map-zoom-out" aria-label="缩小地图">－ 缩小</button>
+                  <button type="button" class="btn btn-sm" id="map-locate-car">定位到车辆</button>
+                  <span class="muted" id="map-zoom-label">点击地图选中心点 · 拖动平移 · 滑块调整半径</span>
+                </div>
+                <div id="geofence-map" class="map-picker" data-map-init="{{.MapInitJSON}}" role="application" aria-label="OpenStreetMap 地理围栏选点地图">
+                  <div class="map-tiles"></div>
+                  <canvas class="map-overlay"></canvas>
+                  <div class="map-attrib">© OpenStreetMap contributors</div>
+                </div>
+              </div>
+
+              <div class="form-grid mt-sm">
                 <div class="field">
                   <label for="geo-name">围栏名称</label>
                   <input id="geo-name" name="name" type="text" placeholder="如：家" required>
@@ -479,7 +495,10 @@
                 </div>
                 <div class="field">
                   <label for="geo-rad">半径 (米)</label>
-                  <input id="geo-rad" name="radius_meters" type="number" step="1" min="1" value="150" required>
+                  <div class="range-row">
+                    <input id="geo-rad" name="radius_meters" type="number" step="1" min="1" value="150" required>
+                    <input id="geo-rad-slider" type="range" min="50" max="1000" step="10" value="150" aria-label="调整围栏半径">
+                  </div>
                 </div>
                 <div class="field">
                   <label for="geo-plan">绑定电价方案</label>
@@ -634,7 +653,13 @@
                 {{range .Charges}}
                 <tr>
                   <th scope="row" class="num">#{{.ID}} · {{.StartedAt.Format "2006-01-02 15:04"}}</th>
-                  <td data-label="地点 / 围栏">{{derefStr .LocationName}} / {{derefStr .GeofenceName}}</td>
+                  <td data-label="地点 / 围栏">
+                    {{if .GeofenceName}}<span class="badge badge-ok">{{.GeofenceName}}</span> {{end}}
+                    {{if .LocationName}}{{.LocationName}}{{else if not .GeofenceName}}<span class="muted">待解析（点击「重算围栏与电费」）</span>{{end}}
+                    {{if and .WGS84Lat .WGS84Lon}}
+                    <button type="button" class="btn btn-sm ml-xs" data-pick-geofence data-lat="{{printf "%.6f" .WGS84Lat}}" data-lon="{{printf "%.6f" .WGS84Lon}}" data-name="{{if .LocationName}}{{.LocationName}}{{end}}">设为围栏</button>
+                    {{end}}
+                  </td>
                   <td data-label="电量 (kWh)" class="num">{{fmtFloat .EffectiveEnergyKWh 2}}</td>
                   <td data-label="来源"><span class="badge">{{zhEnergySource .EnergySourcePriority}}</span></td>
                   <td data-label="当前费用" class="num">{{fmtFloat .EffectiveCost 2}} {{.CostCurrency}}{{if .PointsUsed}} <span class="badge badge-muted">积分</span>{{end}}</td>
@@ -697,6 +722,24 @@
                 <label for="cfg-grafana">Grafana 看板访问地址</label>
                 <input id="cfg-grafana" name="grafana_url" type="url" value="{{.Settings.GrafanaURL}}" placeholder="http://192.168.1.10:3000" aria-describedby="cfg-grafana-hint">
                 <p id="cfg-grafana-hint" class="field-hint">用于顶部「Grafana 看板 ↗」快捷跳转，如 http://192.168.1.10:3000</p>
+              </div>
+            </fieldset>
+
+            <fieldset class="group">
+              <legend>地理地址解析（OpenStreetMap Nominatim）</legend>
+              <div class="form-grid">
+                <div class="field form-grid-wide">
+                  <label class="check-label">
+                    <input type="checkbox" name="geocoding_enabled" {{if .Settings.GeocodingEnabled}}checked{{end}}>
+                    启用 OpenStreetMap 逆地理编码（自动把坐标缓存为区/街道/地标）
+                  </label>
+                  <p class="field-hint">严格限速 ≤ 1 次/秒，结果按 ~110 米网格永久缓存至 <code>core.addresses</code>；仅发送经纬度，绝不携带账号/VIN/车牌。</p>
+                </div>
+                <div class="field form-grid-wide">
+                  <label for="cfg-nominatim">Nominatim 服务地址</label>
+                  <input id="cfg-nominatim" name="nominatim_url" type="url" value="{{.Settings.NominatimURL}}" placeholder="https://nominatim.openstreetmap.org">
+                  <p class="field-hint">默认使用公共 OpenStreetMap Nominatim，也可指向内网自建 Nominatim（如 http://192.168.1.10:8080）。</p>
+                </div>
               </div>
             </fieldset>
 

@@ -201,6 +201,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -247,6 +250,9 @@
           ],
           "fields": "",
           "values": false
+        },
+        "text": {
+          "titleSize": 13
         },
         "textMode": "auto"
       },
@@ -295,6 +301,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -341,6 +350,9 @@
           ],
           "fields": "",
           "values": false
+        },
+        "text": {
+          "titleSize": 13
         },
         "textMode": "auto"
       },
@@ -750,5 +762,5 @@
   "timezone": "browser",
   "title": "01 · Overview",
   "uid": "mimate-en-01-overview",
-  "version": 5
+  "version": 6
 }

@@ -197,6 +197,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -243,6 +246,9 @@
           ],
           "fields": "",
           "values": false
+        },
+        "text": {
+          "titleSize": 13
         },
         "textMode": "auto"
       },
@@ -322,7 +328,7 @@
             "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
-            "showPoints": "auto",
+            "showPoints": "never",
             "spanNulls": true
           },
           "unit": "percent"
@@ -473,5 +479,5 @@
   "timezone": "browser",
   "title": "08 · 停车与静置掉电",
   "uid": "mimate-08-parking-drain",
-  "version": 5
+  "version": 6
 }

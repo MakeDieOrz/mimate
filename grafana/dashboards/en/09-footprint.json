@@ -94,7 +94,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**Footprint \u0026 Events**: Tracks visited provinces/cities using offline China admin boundaries, marks latest position on key-free OpenStreetMap, and lists vehicle inbox \u0026 OTA events.",
+        "content": "**Footprint \u0026 Events**: Combines offline China admin boundaries with **cached OpenStreetMap Nominatim addresses** to rank visited places (geofence / district · street / POI), districts, and cities, alongside inbox \u0026 OTA events.",
         "mode": "markdown"
       },
       "transparent": true,
@@ -133,6 +133,9 @@
           ],
           "fields": "",
           "values": false
+        },
+        "text": {
+          "titleSize": 13
         },
         "textMode": "auto"
       },
@@ -180,6 +183,9 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13
+        },
         "textMode": "auto"
       },
       "targets": [
@@ -197,12 +203,156 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Key-free OpenStreetMap showing latest coordinates",
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
+          "noValue": "-"
+        }
+      },
       "gridPos": {
-        "h": 11,
-        "w": 12,
+        "h": 4,
+        "w": 6,
         "x": 12,
         "y": 2
+      },
+      "id": 7,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "titleSize": 13
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT COUNT(DISTINCT district) AS \"Districts\" FROM analytics.v_visited_districts WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END);",
+          "refId": "A"
+        }
+      ],
+      "title": "Districts Visited",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
+          "noValue": "-"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 2
+      },
+      "id": 8,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "titleSize": 13
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT COUNT(DISTINCT place_name) AS \"Places\" FROM analytics.v_visited_places WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END);",
+          "refId": "A"
+        }
+      ],
+      "title": "Places Visited",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Prioritizes geofence names, then OSM district · road/POI",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 82,
+            "gradientMode": "scheme",
+            "lineWidth": 0
+          }
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
+      "id": 9,
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "orientation": "horizontal",
+        "showValue": "always",
+        "tooltip": {
+          "mode": "single"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT place_name AS \"Place\", SUM(visit_count) AS \"Visits\" FROM analytics.v_visited_places WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) GROUP BY place_name ORDER BY 2 DESC LIMIT 15;",
+          "refId": "A"
+        }
+      ],
+      "title": "Top Visited Places (Top 15)",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Key-free OpenStreetMap showing latest coordinates",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 6
       },
       "id": 4,
       "options": {
@@ -274,15 +424,16 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Sorted by total arrivals",
+      "description": "Arrivals grouped by district",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
           "custom": {
-            "fillOpacity": 85,
-            "lineWidth": 1
+            "fillOpacity": 82,
+            "gradientMode": "scheme",
+            "lineWidth": 0
           }
         }
       },
@@ -290,7 +441,53 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 6
+        "y": 15
+      },
+      "id": 10,
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "orientation": "horizontal",
+        "showValue": "always",
+        "tooltip": {
+          "mode": "single"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT district AS \"District\", SUM(visit_count) AS \"Visits\" FROM analytics.v_visited_districts WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) GROUP BY district ORDER BY 2 DESC LIMIT 12;",
+          "refId": "A"
+        }
+      ],
+      "title": "Top Visited Districts (Top 12)",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Sorted by total arrivals",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 82,
+            "gradientMode": "scheme",
+            "lineWidth": 0
+          }
+        }
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 15
       },
       "id": 5,
       "options": {
@@ -379,7 +576,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 13
+        "y": 22
       },
       "id": 6,
       "options": {
@@ -437,5 +634,5 @@
   "timezone": "browser",
   "title": "09 · Footprint \u0026 Events",
   "uid": "mimate-en-09-footprint",
-  "version": 5
+  "version": 6
 }

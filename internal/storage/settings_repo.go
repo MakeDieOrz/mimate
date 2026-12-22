@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mimate/mimate/internal/geo"
 	"github.com/mimate/mimate/internal/vault"
 )
 
@@ -16,6 +17,10 @@ import (
 type RuntimeSettings struct {
 	// Basic UI links
 	GrafanaURL string
+
+	// OpenStreetMap Nominatim reverse geocoding (privacy-safe coordinate lookup)
+	GeocodingEnabled bool
+	NominatimURL     string
 
 	// Sleep-safe scheduler tuning (CST / UTC+8)
 	QuietHours          string
@@ -108,6 +113,14 @@ func RuntimeSettingsFromEnv() RuntimeSettings {
 	if grafanaURL == "" {
 		grafanaURL = "http://127.0.0.1:3000"
 	}
+	geocodingEnabled := true
+	if raw := strings.ToLower(strings.TrimSpace(os.Getenv("MIMATE_GEOCODING_ENABLED"))); raw == "false" || raw == "0" || raw == "off" || raw == "no" {
+		geocodingEnabled = false
+	}
+	nominatimURL := strings.TrimSpace(os.Getenv("MIMATE_NOMINATIM_URL"))
+	if nominatimURL == "" {
+		nominatimURL = geo.DefaultNominatimURL
+	}
 	barkGroup := strings.TrimSpace(os.Getenv("MIMATE_BARK_GROUP"))
 	if barkGroup == "" {
 		barkGroup = "MiMate"
@@ -118,6 +131,8 @@ func RuntimeSettingsFromEnv() RuntimeSettings {
 	}
 	s := RuntimeSettings{
 		GrafanaURL:            grafanaURL,
+		GeocodingEnabled:      geocodingEnabled,
+		NominatimURL:          nominatimURL,
 		QuietHours:            strings.TrimSpace(os.Getenv("MIMATE_QUIET_HOURS")),
 		SafeFallbackMinutes:   envIntDefault("MIMATE_SAFE_FALLBACK_MINUTES", 0, true),
 		IdleToSleepMinutes:    envIntDefault("MIMATE_IDLE_TO_SLEEP_MINUTES", 5, false),
@@ -174,6 +189,12 @@ func MergeRuntimeSettings(base RuntimeSettings, plain, secrets map[string]string
 	out := base
 	if v, ok := plain["grafana_url"]; ok && strings.TrimSpace(v) != "" {
 		out.GrafanaURL = strings.TrimSpace(v)
+	}
+	if v, ok := plain["geocoding_enabled"]; ok {
+		out.GeocodingEnabled = parseSettingBool(v)
+	}
+	if v, ok := plain["nominatim_url"]; ok && strings.TrimSpace(v) != "" {
+		out.NominatimURL = strings.TrimSpace(v)
 	}
 	if v, ok := plain["quiet_hours"]; ok {
 		out.QuietHours = strings.TrimSpace(v)
@@ -326,8 +347,14 @@ func (r *PGRepo) SaveRuntimeSettings(ctx context.Context, upd RuntimeSettingsUpd
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	nominatimURL := strings.TrimSpace(s.NominatimURL)
+	if nominatimURL == "" {
+		nominatimURL = geo.DefaultNominatimURL
+	}
 	plainKV := map[string]string{
 		"grafana_url":             strings.TrimSpace(s.GrafanaURL),
+		"geocoding_enabled":       formatSettingBool(s.GeocodingEnabled),
+		"nominatim_url":           nominatimURL,
 		"quiet_hours":             strings.TrimSpace(s.QuietHours),
 		"safe_fallback_minutes":   strconv.Itoa(s.SafeFallbackMinutes),
 		"idle_to_sleep_minutes":   strconv.Itoa(s.IdleToSleepMinutes),

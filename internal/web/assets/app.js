@@ -38,6 +38,9 @@
       if (targetID === "tab-logs" && typeof window.__mimateFetchLogs === "function") {
         window.__mimateFetchLogs();
       }
+      if (targetID === "tab-energy" && typeof window.__mimateRenderMap === "function") {
+        window.__mimateRenderMap();
+      }
     };
 
     const forcePanel = document.body.dataset.defaultTab;
@@ -441,5 +444,326 @@
         fetchLogs();
       }
     }, 3000);
+  }
+
+  // 10. Interactive OSM slippy-tile Geofence Map Picker (zero external JS, strict CSP).
+  const mapEl = document.getElementById("geofence-map");
+  if (mapEl) {
+    const tilesLayer = mapEl.querySelector(".map-tiles");
+    const canvas = mapEl.querySelector(".map-overlay");
+    const latInput = document.getElementById("geo-lat");
+    const lonInput = document.getElementById("geo-lon");
+    const radInput = document.getElementById("geo-rad");
+    const radSlider = document.getElementById("geo-rad-slider");
+    const nameInput = document.getElementById("geo-name");
+    const zoomInBtn = document.getElementById("map-zoom-in");
+    const zoomOutBtn = document.getElementById("map-zoom-out");
+    const locateBtn = document.getElementById("map-locate-car");
+    const zoomLabel = document.getElementById("map-zoom-label");
+
+    let cfg = {
+      defaultLat: 39.9042,
+      defaultLon: 116.4074,
+      hasVehicle: false,
+      vehicleLat: 39.9042,
+      vehicleLon: 116.4074,
+      geofences: [],
+    };
+    try {
+      const parsed = JSON.parse(mapEl.dataset.mapInit || "{}");
+      cfg = { ...cfg, ...parsed };
+    } catch {
+      // keep defaults
+    }
+
+    if (locateBtn && !cfg.hasVehicle) {
+      locateBtn.disabled = true;
+    }
+
+    let centerLat = cfg.defaultLat;
+    let centerLon = cfg.defaultLon;
+    let zoom = cfg.hasVehicle ? 15 : 13;
+    let selectedLat = Number.isFinite(parseFloat(latInput?.value)) ? parseFloat(latInput.value) : null;
+    let selectedLon = Number.isFinite(parseFloat(lonInput?.value)) ? parseFloat(lonInput.value) : null;
+
+    const tileCache = new Map();
+
+    const latLonToWorld = (lat, lon, z) => {
+      const clampedLat = Math.max(-85.0511, Math.min(85.0511, lat));
+      const sinLat = Math.sin((clampedLat * Math.PI) / 180);
+      const scale = 256 * Math.pow(2, z);
+      const x = ((lon + 180) / 360) * scale;
+      const y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * scale;
+      return { x, y };
+    };
+
+    const worldToLatLon = (wx, wy, z) => {
+      const scale = 256 * Math.pow(2, z);
+      const lon = (wx / scale) * 360 - 180;
+      const n = Math.PI - (2 * Math.PI * wy) / scale;
+      const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+      return { lat, lon };
+    };
+
+    const metersToPx = (meters, lat, z) => {
+      const metersPerPx = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, z);
+      return metersPerPx > 0 ? meters / metersPerPx : 0;
+    };
+
+    const drawOverlay = (w, h, cWorld) => {
+      if (!canvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      // Existing geofences (blue)
+      for (const f of cfg.geofences || []) {
+        const pt = latLonToWorld(f.lat, f.lon, zoom);
+        const px = pt.x - cWorld.x + w / 2;
+        const py = pt.y - cWorld.y + h / 2;
+        const r = Math.max(4, metersToPx(f.radius || 150, f.lat, zoom));
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(37, 99, 235, 0.16)";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "rgba(37, 99, 235, 0.85)";
+        ctx.stroke();
+
+        ctx.font = "600 12px system-ui, sans-serif";
+        ctx.fillStyle = "#1d4ed8";
+        ctx.fillText(String(f.name || ""), px + 6, py - 6);
+      }
+
+      // Latest vehicle dot (green)
+      if (cfg.hasVehicle) {
+        const vpt = latLonToWorld(cfg.vehicleLat, cfg.vehicleLon, zoom);
+        const vx = vpt.x - cWorld.x + w / 2;
+        const vy = vpt.y - cWorld.y + h / 2;
+        ctx.beginPath();
+        ctx.arc(vx, vy, 7, 0, Math.PI * 2);
+        ctx.fillStyle = "#16a34a";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+      }
+
+      // Selected geofence preview (orange/brand)
+      if (selectedLat !== null && selectedLon !== null) {
+        const spt = latLonToWorld(selectedLat, selectedLon, zoom);
+        const sx = spt.x - cWorld.x + w / 2;
+        const sy = spt.y - cWorld.y + h / 2;
+        const radM = Math.max(10, parseFloat(radInput?.value) || 150);
+        const r = Math.max(6, metersToPx(radM, selectedLat, zoom));
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(234, 88, 12, 0.22)";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ea580c";
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+        ctx.fillStyle = "#ea580c";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+      }
+    };
+
+    const renderMap = () => {
+      const rect = mapEl.getBoundingClientRect();
+      const w = rect.width;
+      const h = rect.height;
+      if (w < 10 || h < 10) return;
+
+      const cWorld = latLonToWorld(centerLat, centerLon, zoom);
+      const maxTile = Math.pow(2, zoom);
+      const minTX = Math.floor((cWorld.x - w / 2) / 256);
+      const maxTX = Math.floor((cWorld.x + w / 2) / 256);
+      const minTY = Math.max(0, Math.floor((cWorld.y - h / 2) / 256));
+      const maxTY = Math.min(maxTile - 1, Math.floor((cWorld.y + h / 2) / 256));
+
+      if (tilesLayer) {
+        const active = new Set();
+        for (let tx = minTX; tx <= maxTX; tx++) {
+          const wrappedX = ((tx % maxTile) + maxTile) % maxTile;
+          for (let ty = minTY; ty <= maxTY; ty++) {
+            const key = `${zoom}/${tx}/${ty}`;
+            active.add(key);
+            let img = tileCache.get(key);
+            if (!img) {
+              img = document.createElement("img");
+              img.className = "map-tile";
+              img.alt = "";
+              img.draggable = false;
+              img.decoding = "async";
+              img.src = `https://tile.openstreetmap.org/${zoom}/${wrappedX}/${ty}.png`;
+              tileCache.set(key, img);
+              tilesLayer.append(img);
+            }
+            const left = Math.round(tx * 256 - (cWorld.x - w / 2));
+            const top = Math.round(ty * 256 - (cWorld.y - h / 2));
+            img.style.transform = `translate(${left}px, ${top}px)`;
+          }
+        }
+        for (const [key, img] of tileCache.entries()) {
+          if (!active.has(key)) {
+            img.remove();
+            tileCache.delete(key);
+          }
+        }
+      }
+      if (zoomLabel) {
+        zoomLabel.textContent = `缩放 Z${zoom} · 点击地图选中心点 · 拖动平移 · 滑块调整半径`;
+      }
+      drawOverlay(w, h, cWorld);
+    };
+
+    window.__mimateRenderMap = renderMap;
+
+    const setSelection = (lat, lon, pan = false, nextZoom = null) => {
+      selectedLat = Math.max(-85, Math.min(85, lat));
+      selectedLon = Math.max(-180, Math.min(180, lon));
+      if (latInput) latInput.value = selectedLat.toFixed(6);
+      if (lonInput) lonInput.value = selectedLon.toFixed(6);
+      if (pan) {
+        centerLat = selectedLat;
+        centerLon = selectedLon;
+      }
+      if (nextZoom !== null) {
+        zoom = Math.max(5, Math.min(18, nextZoom));
+      }
+      renderMap();
+    };
+
+    let dragging = false;
+    let moved = false;
+    let startX = 0;
+    let startY = 0;
+    let startWorld = null;
+
+    mapEl.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      dragging = true;
+      moved = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      startWorld = latLonToWorld(centerLat, centerLon, zoom);
+      mapEl.setPointerCapture(e.pointerId);
+    });
+    mapEl.addEventListener("pointermove", (e) => {
+      if (!dragging || !startWorld) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (Math.hypot(dx, dy) > 5) moved = true;
+      if (moved) {
+        const next = worldToLatLon(startWorld.x - dx, startWorld.y - dy, zoom);
+        centerLat = Math.max(-85, Math.min(85, next.lat));
+        centerLon = Math.max(-180, Math.min(180, next.lon));
+        renderMap();
+      }
+    });
+    mapEl.addEventListener("pointerup", (e) => {
+      if (!dragging) return;
+      dragging = false;
+      if (!moved) {
+        const rect = mapEl.getBoundingClientRect();
+        const cWorld = latLonToWorld(centerLat, centerLon, zoom);
+        const wx = cWorld.x + (e.clientX - rect.left - rect.width / 2);
+        const wy = cWorld.y + (e.clientY - rect.top - rect.height / 2);
+        const ll = worldToLatLon(wx, wy, zoom);
+        setSelection(ll.lat, ll.lon, false);
+      }
+    });
+    mapEl.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 1 : -1;
+        const nextZ = Math.max(5, Math.min(18, zoom + delta));
+        if (nextZ !== zoom) {
+          zoom = nextZ;
+          renderMap();
+        }
+      },
+      { passive: false }
+    );
+
+    if (zoomInBtn) {
+      zoomInBtn.addEventListener("click", () => {
+        zoom = Math.min(18, zoom + 1);
+        renderMap();
+      });
+    }
+    if (zoomOutBtn) {
+      zoomOutBtn.addEventListener("click", () => {
+        zoom = Math.max(5, zoom - 1);
+        renderMap();
+      });
+    }
+    if (locateBtn) {
+      locateBtn.addEventListener("click", () => {
+        if (!cfg.hasVehicle) return;
+        setSelection(cfg.vehicleLat, cfg.vehicleLon, true, 16);
+      });
+    }
+    if (radSlider && radInput) {
+      radSlider.addEventListener("input", () => {
+        radInput.value = radSlider.value;
+        renderMap();
+      });
+      radInput.addEventListener("input", () => {
+        const v = Math.max(50, Math.min(1000, parseInt(radInput.value, 10) || 150));
+        radSlider.value = String(v);
+        renderMap();
+      });
+    }
+    const syncFromInputs = () => {
+      const la = parseFloat(latInput?.value || "");
+      const lo = parseFloat(lonInput?.value || "");
+      if (Number.isFinite(la) && Number.isFinite(lo)) {
+        selectedLat = la;
+        selectedLon = lo;
+        centerLat = la;
+        centerLon = lo;
+        renderMap();
+      }
+    };
+    if (latInput) latInput.addEventListener("change", syncFromInputs);
+    if (lonInput) lonInput.addEventListener("change", syncFromInputs);
+
+    window.addEventListener("resize", () => {
+      if (!document.getElementById("tab-energy")?.hidden) renderMap();
+    });
+
+    // Quick-create geofence from any charging record that has WGS-84 coordinates.
+    for (const btn of document.querySelectorAll("[data-pick-geofence]")) {
+      btn.addEventListener("click", () => {
+        const la = parseFloat(btn.dataset.lat || "");
+        const lo = parseFloat(btn.dataset.lon || "");
+        if (!Number.isFinite(la) || !Number.isFinite(lo)) return;
+        const energyTab = document.getElementById("t-energy");
+        if (energyTab) energyTab.click();
+        if (nameInput && !nameInput.value.trim() && btn.dataset.name) {
+          nameInput.value = btn.dataset.name;
+        }
+        setSelection(la, lo, true, 16);
+        mapEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+    }
+
+    if (!document.getElementById("tab-energy")?.hidden) {
+      renderMap();
+    }
   }
 })();

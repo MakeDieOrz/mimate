@@ -1118,6 +1118,84 @@
     color: var(--text-muted);
   }
 
+  .map-picker-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    margin-block-end: 0.6rem;
+  }
+
+  .map-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem 0.75rem;
+  }
+
+  .map-picker {
+    position: relative;
+    inline-size: 100%;
+    block-size: 22rem;
+    overflow: hidden;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-color);
+    background: var(--bg-subtle);
+    cursor: crosshair;
+    touch-action: none;
+    user-select: none;
+  }
+
+  .map-tiles,
+  .map-overlay {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    pointer-events: none;
+  }
+
+  .map-tile {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    inline-size: 256px;
+    block-size: 256px;
+    max-inline-size: none;
+    pointer-events: none;
+  }
+
+  .map-attrib {
+    position: absolute;
+    inset-block-end: 0.35rem;
+    inset-inline-end: 0.45rem;
+    padding: 0.12rem 0.4rem;
+    font-size: 0.7rem;
+    color: #334155;
+    background: rgb(255 255 255 / 0.8);
+    border-radius: 0.25rem;
+    pointer-events: none;
+  }
+
+  .range-row {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+  }
+
+  .range-row input[type="number"] {
+    inline-size: 5.5rem;
+    flex: 0 0 auto;
+  }
+
+  .range-row input[type="range"] {
+    flex: 1 1 auto;
+    min-inline-size: 5rem;
+  }
+
+  .ml-xs {
+    margin-inline-start: 0.35rem;
+  }
+
   .stack-sm {
     display: flex;
     flex-direction: column;
