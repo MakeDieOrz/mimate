@@ -70,6 +70,15 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
+      "title": "⏱️ 时间/OTA",
+      "type": "link",
+      "url": "/d/mimate-11-timeline-ota?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
       "title": "🩺 健康",
       "type": "link",
       "url": "/d/mimate-10-system-health"
@@ -99,6 +108,170 @@
       },
       "transparent": true,
       "type": "text"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 2
+      },
+      "id": 701,
+      "panels": [],
+      "title": "🔋 续航与电量趋势",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "对比表显动态续航、CLTC 标准续航与 SOC",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "unit": " km"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "电量(%)"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 3
+      },
+      "id": 6,
+      "options": {
+        "legend": {
+          "calcs": [
+            "min",
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT observed_at AS time, range_km AS \"动态续航(km)\", standard_range_km AS \"CLTC(km)\", soc_percent AS \"电量(%)\" FROM analytics.v_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(observed_at) ORDER BY observed_at;",
+          "refId": "A"
+        }
+      ],
+      "title": "续航里程 (左轴) 与 SOC 电量 (右轴)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "仅供参考季节与校准趋势，不代表电池真实 SOH",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "unit": " km"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 3
+      },
+      "id": 7,
+      "options": {
+        "legend": {
+          "calcs": [
+            "min",
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT observed_at AS time, (range_km / NULLIF(soc_percent / 100.0, 0)) AS \"估算满电续航(km)\" FROM analytics.v_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(observed_at) AND soc_percent \u003e= 20 AND range_km \u003e 0 ORDER BY observed_at;",
+          "refId": "A"
+        }
+      ],
+      "title": "估算满电续航趋势 (SOC ≥ 20%)",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 12
+      },
+      "id": 702,
+      "panels": [],
+      "title": "🛞 四轮胎压监测",
+      "type": "row"
     },
     {
       "datasource": {
@@ -144,7 +317,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 2
+        "y": 13
       },
       "id": 2,
       "options": {
@@ -218,7 +391,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 2
+        "y": 13
       },
       "id": 3,
       "options": {
@@ -292,7 +465,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 2
+        "y": 13
       },
       "id": 4,
       "options": {
@@ -366,7 +539,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 2
+        "y": 13
       },
       "id": 5,
       "options": {
@@ -395,144 +568,6 @@
       ],
       "title": "右后胎压 (RR)",
       "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
-      "description": "对比表显动态续航、CLTC 标准续航与 SOC",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "fillOpacity": 15,
-            "gradientMode": "opacity",
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never",
-            "spanNulls": true
-          },
-          "unit": " km"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "电量(%)"
-            },
-            "properties": [
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
-              },
-              {
-                "id": "unit",
-                "value": "percent"
-              },
-              {
-                "id": "min",
-                "value": 0
-              },
-              {
-                "id": "max",
-                "value": 100
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 0,
-        "y": 6
-      },
-      "id": 6,
-      "options": {
-        "legend": {
-          "calcs": [
-            "min",
-            "mean",
-            "max"
-          ],
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "format": "time_series",
-          "rawSql": "SELECT observed_at AS time, range_km AS \"动态续航(km)\", standard_range_km AS \"CLTC(km)\", soc_percent AS \"电量(%)\" FROM analytics.v_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(observed_at) ORDER BY observed_at;",
-          "refId": "A"
-        }
-      ],
-      "title": "续航里程 (左轴) 与 SOC 电量 (右轴)",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
-      "description": "仅供参考季节与校准趋势，不代表电池真实 SOH",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "fillOpacity": 15,
-            "gradientMode": "opacity",
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never",
-            "spanNulls": true
-          },
-          "unit": " km"
-        }
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 12,
-        "y": 6
-      },
-      "id": 7,
-      "options": {
-        "legend": {
-          "calcs": [
-            "min",
-            "mean",
-            "max"
-          ],
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "format": "time_series",
-          "rawSql": "SELECT observed_at AS time, (range_km / NULLIF(soc_percent / 100.0, 0)) AS \"估算满电续航(km)\" FROM analytics.v_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(observed_at) AND soc_percent \u003e= 20 AND range_km \u003e 0 ORDER BY observed_at;",
-          "refId": "A"
-        }
-      ],
-      "title": "估算满电续航趋势 (SOC ≥ 20%)",
-      "type": "timeseries"
     },
     {
       "datasource": {
@@ -624,10 +659,10 @@
         ]
       },
       "gridPos": {
-        "h": 10,
+        "h": 9,
         "w": 24,
         "x": 0,
-        "y": 15
+        "y": 17
       },
       "id": 8,
       "options": {
@@ -694,5 +729,5 @@
   "timezone": "browser",
   "title": "07 · 电池与胎压",
   "uid": "mimate-07-battery",
-  "version": 9
+  "version": 10
 }

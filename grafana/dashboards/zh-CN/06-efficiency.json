@@ -70,6 +70,15 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
+      "title": "⏱️ 时间/OTA",
+      "type": "link",
+      "url": "/d/mimate-11-timeline-ota?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
       "title": "🩺 健康",
       "type": "link",
       "url": "/d/mimate-10-system-health"
@@ -101,6 +110,240 @@
       "type": "text"
     },
     {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 2
+      },
+      "id": 601,
+      "panels": [],
+      "title": "⚡ 能耗深度分析",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "数值越低表示能耗效率越高（跟随右上角时间范围）",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "unit": " kWh/100km"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 3
+      },
+      "id": 5,
+      "options": {
+        "legend": {
+          "calcs": [
+            "min",
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT month AS time, avg_kwh_per_100km AS \"百公里电耗\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(month) ORDER BY month;",
+          "refId": "A"
+        }
+      ],
+      "title": "月均百公里电耗 (kWh/100km)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "优先使用小米月度统计，缺失时回退为当月行程平均值",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 86,
+            "gradientMode": "opacity",
+            "lineWidth": 0
+          },
+          "max": 100,
+          "unit": "percent"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 3
+      },
+      "id": 10,
+      "options": {
+        "barWidth": 0.88,
+        "groupWidth": 0.72,
+        "legend": {
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "auto",
+        "stacking": "normal",
+        "tooltip": {
+          "mode": "multi"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT month_label AS \"月份\", ROUND(COALESCE(driving_energy_pct, 0)::numeric, 1) AS \"驱动(%)\", ROUND(COALESCE(temp_ctrl_energy_pct, 0)::numeric, 1) AS \"温控(%)\", ROUND(COALESCE(device_energy_pct, 0)::numeric, 1) AS \"设备(%)\", ROUND(COALESCE(other_energy_pct, 0)::numeric, 1) AS \"其他(%)\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(month) AND (COALESCE(driving_energy_pct, 0) + COALESCE(temp_ctrl_energy_pct, 0) + COALESCE(device_energy_pct, 0) + COALESCE(other_energy_pct, 0)) \u003e 0 ORDER BY month_label;",
+          "refId": "A"
+        }
+      ],
+      "title": "月度能耗构成（驱动 / 温控 / 设备 / 其他）",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "筛选里程 ≥ 2km 的行程，对比不同均速下的平均百公里电耗",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 86,
+            "gradientMode": "opacity",
+            "lineWidth": 0
+          }
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 11
+      },
+      "id": 12,
+      "options": {
+        "barWidth": 0.88,
+        "groupWidth": 0.72,
+        "legend": {
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "auto",
+        "stacking": "none",
+        "tooltip": {
+          "mode": "multi"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT speed_band AS \"均速区间\", ROUND(AVG(avg_consumption)::numeric, 1) AS \"百公里电耗\", ROUND(AVG(driving_energy_pct)::numeric, 1) AS \"驱动占比(%)\" FROM analytics.v_efficiency_correlation WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND speed_band IS NOT NULL GROUP BY speed_band_order, speed_band ORDER BY speed_band_order;",
+          "refId": "A"
+        }
+      ],
+      "title": "均速区间 vs 百公里电耗",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "关联行程起止 ±30 分钟内的车外温度采样，分析冬季/夏季温控开销",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 86,
+            "gradientMode": "opacity",
+            "lineWidth": 0
+          }
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 11
+      },
+      "id": 13,
+      "options": {
+        "barWidth": 0.88,
+        "groupWidth": 0.72,
+        "legend": {
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "auto",
+        "stacking": "none",
+        "tooltip": {
+          "mode": "multi"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT temp_band AS \"室外温度\", ROUND(AVG(avg_consumption)::numeric, 1) AS \"百公里电耗\", ROUND(AVG(temp_ctrl_energy_pct)::numeric, 1) AS \"温控占比(%)\" FROM analytics.v_efficiency_correlation WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND temp_band IS NOT NULL GROUP BY temp_band_order, temp_band ORDER BY temp_band_order;",
+          "refId": "A"
+        }
+      ],
+      "title": "室外温度 vs 百公里电耗（实时采集行程）",
+      "type": "barchart"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 19
+      },
+      "id": 602,
+      "panels": [],
+      "title": "🧭 智驾里程与等级统计",
+      "type": "row"
+    },
+    {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
@@ -120,7 +363,7 @@
         "h": 4,
         "w": 8,
         "x": 0,
-        "y": 2
+        "y": 20
       },
       "id": 2,
       "options": {
@@ -169,7 +412,7 @@
         "h": 4,
         "w": 8,
         "x": 8,
-        "y": 2
+        "y": 20
       },
       "id": 3,
       "options": {
@@ -218,7 +461,7 @@
         "h": 4,
         "w": 8,
         "x": 16,
-        "y": 2
+        "y": 20
       },
       "id": 4,
       "options": {
@@ -347,7 +590,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 6
+        "y": 24
       },
       "id": 9,
       "options": {
@@ -381,62 +624,6 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "数值越低表示能耗效率越高（跟随右上角时间范围）",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "fillOpacity": 15,
-            "gradientMode": "opacity",
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never",
-            "spanNulls": true
-          },
-          "unit": " kWh/100km"
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 15
-      },
-      "id": 5,
-      "options": {
-        "legend": {
-          "calcs": [
-            "min",
-            "mean",
-            "max"
-          ],
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "format": "time_series",
-          "rawSql": "SELECT month AS time, avg_kwh_per_100km AS \"百公里电耗\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(month) ORDER BY month;",
-          "refId": "A"
-        }
-      ],
-      "title": "月均百公里电耗 (kWh/100km)",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
       "description": "对比每月官方总行驶距离与辅助驾驶里程（跟随右上角时间范围）",
       "fieldConfig": {
         "defaults": {
@@ -444,8 +631,8 @@
             "mode": "palette-classic"
           },
           "custom": {
-            "fillOpacity": 82,
-            "gradientMode": "scheme",
+            "fillOpacity": 86,
+            "gradientMode": "opacity",
             "lineWidth": 0
           },
           "unit": " km"
@@ -454,8 +641,8 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 12,
-        "y": 15
+        "x": 0,
+        "y": 33
       },
       "id": 6,
       "options": {
@@ -488,58 +675,6 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "优先使用小米月度统计，缺失时回退为当月行程平均值",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "fillOpacity": 82,
-            "gradientMode": "scheme",
-            "lineWidth": 0
-          },
-          "max": 100,
-          "unit": "percent"
-        }
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 0,
-        "y": 23
-      },
-      "id": 10,
-      "options": {
-        "barWidth": 0.88,
-        "groupWidth": 0.72,
-        "legend": {
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "orientation": "vertical",
-        "showValue": "auto",
-        "stacking": "normal",
-        "tooltip": {
-          "mode": "multi"
-        },
-        "xTickLabelRotation": 0
-      },
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT month_label AS \"月份\", ROUND(COALESCE(driving_energy_pct, 0)::numeric, 1) AS \"驱动(%)\", ROUND(COALESCE(temp_ctrl_energy_pct, 0)::numeric, 1) AS \"温控(%)\", ROUND(COALESCE(device_energy_pct, 0)::numeric, 1) AS \"设备(%)\", ROUND(COALESCE(other_energy_pct, 0)::numeric, 1) AS \"其他(%)\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(month) AND (COALESCE(driving_energy_pct, 0) + COALESCE(temp_ctrl_energy_pct, 0) + COALESCE(device_energy_pct, 0) + COALESCE(other_energy_pct, 0)) \u003e 0 ORDER BY month_label;",
-          "refId": "A"
-        }
-      ],
-      "title": "月度能耗构成（驱动 / 温控 / 设备 / 其他）",
-      "type": "barchart"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
       "description": "按互斥的细分智驾等级拆分（HNOA + CNOA = NOA，不重复统计）",
       "fieldConfig": {
         "defaults": {
@@ -550,10 +685,10 @@
         }
       },
       "gridPos": {
-        "h": 9,
+        "h": 8,
         "w": 12,
         "x": 12,
-        "y": 23
+        "y": 33
       },
       "id": 7,
       "options": {
@@ -656,7 +791,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 32
+        "y": 41
       },
       "id": 11,
       "options": {
@@ -691,7 +826,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 32
+        "y": 41
       },
       "id": 8,
       "options": {
@@ -710,106 +845,6 @@
       ],
       "title": "智驾累计里程快照",
       "type": "table"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
-      "description": "筛选里程 ≥ 2km 的行程，对比不同均速下的平均百公里电耗",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "fillOpacity": 82,
-            "gradientMode": "scheme",
-            "lineWidth": 0
-          }
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 40
-      },
-      "id": 12,
-      "options": {
-        "barWidth": 0.88,
-        "groupWidth": 0.72,
-        "legend": {
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "orientation": "vertical",
-        "showValue": "auto",
-        "stacking": "none",
-        "tooltip": {
-          "mode": "multi"
-        },
-        "xTickLabelRotation": 0
-      },
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT speed_band AS \"均速区间\", ROUND(AVG(avg_consumption)::numeric, 1) AS \"百公里电耗\", ROUND(AVG(driving_energy_pct)::numeric, 1) AS \"驱动占比(%)\" FROM analytics.v_efficiency_correlation WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND speed_band IS NOT NULL GROUP BY speed_band_order, speed_band ORDER BY speed_band_order;",
-          "refId": "A"
-        }
-      ],
-      "title": "均速区间 vs 百公里电耗",
-      "type": "barchart"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
-      "description": "关联行程起止 ±30 分钟内的车外温度采样，分析冬季/夏季温控开销",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "fillOpacity": 82,
-            "gradientMode": "scheme",
-            "lineWidth": 0
-          }
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 40
-      },
-      "id": 13,
-      "options": {
-        "barWidth": 0.88,
-        "groupWidth": 0.72,
-        "legend": {
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "orientation": "vertical",
-        "showValue": "auto",
-        "stacking": "none",
-        "tooltip": {
-          "mode": "multi"
-        },
-        "xTickLabelRotation": 0
-      },
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT temp_band AS \"室外温度\", ROUND(AVG(avg_consumption)::numeric, 1) AS \"百公里电耗\", ROUND(AVG(temp_ctrl_energy_pct)::numeric, 1) AS \"温控占比(%)\" FROM analytics.v_efficiency_correlation WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND temp_band IS NOT NULL GROUP BY temp_band_order, temp_band ORDER BY temp_band_order;",
-          "refId": "A"
-        }
-      ],
-      "title": "室外温度 vs 百公里电耗（实时采集行程）",
-      "type": "barchart"
     }
   ],
   "refresh": "10m",
@@ -849,5 +884,5 @@
   "timezone": "browser",
   "title": "06 · 能耗与智驾",
   "uid": "mimate-06-efficiency",
-  "version": 9
+  "version": 10
 }

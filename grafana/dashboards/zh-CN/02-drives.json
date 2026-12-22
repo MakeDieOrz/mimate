@@ -70,6 +70,15 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
+      "title": "⏱️ 时间/OTA",
+      "type": "link",
+      "url": "/d/mimate-11-timeline-ota?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
       "title": "🩺 健康",
       "type": "link",
       "url": "/d/mimate-10-system-health"
@@ -101,6 +110,19 @@
       "type": "text"
     },
     {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 2
+      },
+      "id": 201,
+      "panels": [],
+      "title": "🛣️ 行驶概览",
+      "type": "row"
+    },
+    {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
@@ -119,7 +141,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 2
+        "y": 3
       },
       "id": 2,
       "options": {
@@ -169,7 +191,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 2
+        "y": 3
       },
       "id": 3,
       "options": {
@@ -239,7 +261,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 2
+        "y": 3
       },
       "id": 4,
       "options": {
@@ -289,7 +311,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 2
+        "y": 3
       },
       "id": 5,
       "options": {
@@ -346,7 +368,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 6
+        "y": 7
       },
       "id": 6,
       "options": {
@@ -374,6 +396,255 @@
       ],
       "title": "每日行驶里程",
       "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 15
+      },
+      "id": 202,
+      "panels": [],
+      "title": "🕒 用车时间规律与极值榜",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "识别早晚高峰与夜间出行习惯",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 86,
+            "gradientMode": "opacity",
+            "lineWidth": 0
+          }
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 16
+      },
+      "id": 8,
+      "options": {
+        "barWidth": 0.88,
+        "groupWidth": 0.72,
+        "legend": {
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "auto",
+        "stacking": "none",
+        "tooltip": {
+          "mode": "multi"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT hour_label AS \"小时\", COUNT(*) AS \"行程次数\", ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS \"里程(km)\" FROM analytics.v_drive_time_stats WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY hour_num, hour_label ORDER BY hour_num;",
+          "refId": "A"
+        }
+      ],
+      "title": "按小时出行分布 (0–23h · CST)",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "对比工作日与周末里程及电耗差异",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 86,
+            "gradientMode": "opacity",
+            "lineWidth": 0
+          }
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 16
+      },
+      "id": 9,
+      "options": {
+        "barWidth": 0.88,
+        "groupWidth": 0.72,
+        "legend": {
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "auto",
+        "stacking": "none",
+        "tooltip": {
+          "mode": "multi"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT CASE dow_num WHEN 1 THEN '周一' WHEN 2 THEN '周二' WHEN 3 THEN '周三' WHEN 4 THEN '周四' WHEN 5 THEN '周五' WHEN 6 THEN '周六' ELSE '周日' END AS \"星期\", ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS \"里程(km)\", ROUND(COALESCE(AVG(avg_consumption), 0)::numeric, 1) AS \"电耗\" FROM analytics.v_drive_time_stats WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY dow_num ORDER BY dow_num;",
+          "refId": "A"
+        }
+      ],
+      "title": "按星期出行里程与平均电耗",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "点击 ID 跳转至对应轨迹与能耗详情",
+      "fieldConfig": {
+        "defaults": {
+          "filterable": true
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ID"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "targetBlank": false,
+                    "title": "查看行程详情",
+                    "url": "/d/mimate-03-trip-detail?var-vehicle_id=${vehicle_id}\u0026var-trip_id=${__value.raw}\u0026from=${__from}\u0026to=${__to}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ID"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 64
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "里程(km)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " km"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "电耗(kWh/100km)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 16
+                    },
+                    {
+                      "color": "orange",
+                      "value": 20
+                    },
+                    {
+                      "color": "red",
+                      "value": 24
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      },
+      "id": 10,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"开始时间\", distance_km AS \"里程(km)\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"时长\", avg_consumption AS \"电耗(kWh/100km)\", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_city, ''), '-') AS \"起点\", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_city, ''), '-') AS \"终点\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND distance_km IS NOT NULL ORDER BY distance_km DESC LIMIT 10;",
+          "refId": "A"
+        }
+      ],
+      "title": "单程里程 Top 10 排行榜",
+      "type": "table"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 31
+      },
+      "id": 203,
+      "panels": [],
+      "title": "📋 最近行程明细",
+      "type": "row"
     },
     {
       "datasource": {
@@ -514,7 +785,7 @@
         "h": 11,
         "w": 24,
         "x": 0,
-        "y": 14
+        "y": 32
       },
       "id": 7,
       "options": {
@@ -571,5 +842,5 @@
   "timezone": "browser",
   "title": "02 · 行程记录",
   "uid": "mimate-02-drives",
-  "version": 9
+  "version": 10
 }

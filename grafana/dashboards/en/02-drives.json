@@ -70,6 +70,15 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
+      "title": "⏱️ Timeline/OTA",
+      "type": "link",
+      "url": "/d/mimate-en-11-timeline-ota?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
       "title": "🩺 Health",
       "type": "link",
       "url": "/d/mimate-en-10-system-health"
@@ -101,6 +110,19 @@
       "type": "text"
     },
     {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 2
+      },
+      "id": 201,
+      "panels": [],
+      "title": "🛣️ Driving Overview",
+      "type": "row"
+    },
+    {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
@@ -119,7 +141,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 2
+        "y": 3
       },
       "id": 2,
       "options": {
@@ -169,7 +191,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 2
+        "y": 3
       },
       "id": 3,
       "options": {
@@ -239,7 +261,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 2
+        "y": 3
       },
       "id": 4,
       "options": {
@@ -289,7 +311,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 2
+        "y": 3
       },
       "id": 5,
       "options": {
@@ -346,7 +368,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 6
+        "y": 7
       },
       "id": 6,
       "options": {
@@ -374,6 +396,255 @@
       ],
       "title": "Daily Distance",
       "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 15
+      },
+      "id": 202,
+      "panels": [],
+      "title": "🕒 Time Patterns \u0026 Records",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Shows peak commute and late-night driving habits",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 86,
+            "gradientMode": "opacity",
+            "lineWidth": 0
+          }
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 16
+      },
+      "id": 8,
+      "options": {
+        "barWidth": 0.88,
+        "groupWidth": 0.72,
+        "legend": {
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "auto",
+        "stacking": "none",
+        "tooltip": {
+          "mode": "multi"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT hour_label AS \"Hour\", COUNT(*) AS \"Trips\", ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS \"Distance (km)\" FROM analytics.v_drive_time_stats WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY hour_num, hour_label ORDER BY hour_num;",
+          "refId": "A"
+        }
+      ],
+      "title": "Trips by Hour of Day (0-23h CST)",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Compare weekday vs weekend distance and consumption",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 86,
+            "gradientMode": "opacity",
+            "lineWidth": 0
+          }
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 16
+      },
+      "id": 9,
+      "options": {
+        "barWidth": 0.88,
+        "groupWidth": 0.72,
+        "legend": {
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "auto",
+        "stacking": "none",
+        "tooltip": {
+          "mode": "multi"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT CASE dow_num WHEN 1 THEN 'Mon' WHEN 2 THEN 'Tue' WHEN 3 THEN 'Wed' WHEN 4 THEN 'Thu' WHEN 5 THEN 'Fri' WHEN 6 THEN 'Sat' ELSE 'Sun' END AS \"Day\", ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS \"Distance (km)\", ROUND(COALESCE(AVG(avg_consumption), 0)::numeric, 1) AS \"kWh/100km\" FROM analytics.v_drive_time_stats WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY dow_num ORDER BY dow_num;",
+          "refId": "A"
+        }
+      ],
+      "title": "Distance \u0026 Consumption by Weekday",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Click ID to open route \u0026 energy breakdown",
+      "fieldConfig": {
+        "defaults": {
+          "filterable": true
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ID"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "targetBlank": false,
+                    "title": "Open Trip Detail",
+                    "url": "/d/mimate-en-03-trip-detail?var-vehicle_id=${vehicle_id}\u0026var-trip_id=${__value.raw}\u0026from=${__from}\u0026to=${__to}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ID"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 64
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Distance (km)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " km"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "kWh/100km"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 16
+                    },
+                    {
+                      "color": "orange",
+                      "value": 20
+                    },
+                    {
+                      "color": "red",
+                      "value": 24
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      },
+      "id": 10,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"Started At\", distance_km AS \"Distance (km)\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\", avg_consumption AS \"kWh/100km\", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_city, ''), '-') AS \"Start\", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_city, ''), '-') AS \"End\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND distance_km IS NOT NULL ORDER BY distance_km DESC LIMIT 10;",
+          "refId": "A"
+        }
+      ],
+      "title": "Top 10 Longest Drives",
+      "type": "table"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 31
+      },
+      "id": 203,
+      "panels": [],
+      "title": "📋 Recent Drives Log",
+      "type": "row"
     },
     {
       "datasource": {
@@ -514,7 +785,7 @@
         "h": 11,
         "w": 24,
         "x": 0,
-        "y": 14
+        "y": 32
       },
       "id": 7,
       "options": {
@@ -571,5 +842,5 @@
   "timezone": "browser",
   "title": "02 · Drives",
   "uid": "mimate-en-02-drives",
-  "version": 9
+  "version": 10
 }

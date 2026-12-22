@@ -70,6 +70,15 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
+      "title": "⏱️ Timeline/OTA",
+      "type": "link",
+      "url": "/d/mimate-en-11-timeline-ota?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
       "title": "🩺 Health",
       "type": "link",
       "url": "/d/mimate-en-10-system-health"
@@ -101,6 +110,240 @@
       "type": "text"
     },
     {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 2
+      },
+      "id": 601,
+      "panels": [],
+      "title": "⚡ Energy Consumption Analysis",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Lower values indicate higher efficiency",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "unit": " kWh/100km"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 3
+      },
+      "id": 5,
+      "options": {
+        "legend": {
+          "calcs": [
+            "min",
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT month AS time, avg_kwh_per_100km AS \"kWh/100km\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(month) ORDER BY month;",
+          "refId": "A"
+        }
+      ],
+      "title": "Monthly Avg Consumption (kWh/100km)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Official monthly stats when available, otherwise trip average",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 86,
+            "gradientMode": "opacity",
+            "lineWidth": 0
+          },
+          "max": 100,
+          "unit": "percent"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 3
+      },
+      "id": 10,
+      "options": {
+        "barWidth": 0.88,
+        "groupWidth": 0.72,
+        "legend": {
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "auto",
+        "stacking": "normal",
+        "tooltip": {
+          "mode": "multi"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT month_label AS \"Month\", ROUND(COALESCE(driving_energy_pct, 0)::numeric, 1) AS \"Drive (%)\", ROUND(COALESCE(temp_ctrl_energy_pct, 0)::numeric, 1) AS \"HVAC (%)\", ROUND(COALESCE(device_energy_pct, 0)::numeric, 1) AS \"Device (%)\", ROUND(COALESCE(other_energy_pct, 0)::numeric, 1) AS \"Other (%)\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(month) AND (COALESCE(driving_energy_pct, 0) + COALESCE(temp_ctrl_energy_pct, 0) + COALESCE(device_energy_pct, 0) + COALESCE(other_energy_pct, 0)) \u003e 0 ORDER BY month_label;",
+          "refId": "A"
+        }
+      ],
+      "title": "Monthly Energy Breakdown (Drive / HVAC / Device / Other)",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Trips \u003e= 2km grouped by average speed band",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 86,
+            "gradientMode": "opacity",
+            "lineWidth": 0
+          }
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 11
+      },
+      "id": 12,
+      "options": {
+        "barWidth": 0.88,
+        "groupWidth": 0.72,
+        "legend": {
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "auto",
+        "stacking": "none",
+        "tooltip": {
+          "mode": "multi"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT speed_band AS \"Speed Band\", ROUND(AVG(avg_consumption)::numeric, 1) AS \"kWh/100km\", ROUND(AVG(driving_energy_pct)::numeric, 1) AS \"Drive (%)\" FROM analytics.v_efficiency_correlation WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND speed_band IS NOT NULL GROUP BY speed_band_order, speed_band ORDER BY speed_band_order;",
+          "refId": "A"
+        }
+      ],
+      "title": "Consumption by Speed Band",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Matches outside temp samples within +/-30 min of live trips",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 86,
+            "gradientMode": "opacity",
+            "lineWidth": 0
+          }
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 11
+      },
+      "id": 13,
+      "options": {
+        "barWidth": 0.88,
+        "groupWidth": 0.72,
+        "legend": {
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "auto",
+        "stacking": "none",
+        "tooltip": {
+          "mode": "multi"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT temp_band AS \"Outside Temp\", ROUND(AVG(avg_consumption)::numeric, 1) AS \"kWh/100km\", ROUND(AVG(temp_ctrl_energy_pct)::numeric, 1) AS \"HVAC (%)\" FROM analytics.v_efficiency_correlation WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND temp_band IS NOT NULL GROUP BY temp_band_order, temp_band ORDER BY temp_band_order;",
+          "refId": "A"
+        }
+      ],
+      "title": "Consumption by Outside Temp (Live Polls)",
+      "type": "barchart"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 19
+      },
+      "id": 602,
+      "panels": [],
+      "title": "🧭 Assisted Driving Statistics",
+      "type": "row"
+    },
+    {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
@@ -120,7 +363,7 @@
         "h": 4,
         "w": 8,
         "x": 0,
-        "y": 2
+        "y": 20
       },
       "id": 2,
       "options": {
@@ -169,7 +412,7 @@
         "h": 4,
         "w": 8,
         "x": 8,
-        "y": 2
+        "y": 20
       },
       "id": 3,
       "options": {
@@ -218,7 +461,7 @@
         "h": 4,
         "w": 8,
         "x": 16,
-        "y": 2
+        "y": 20
       },
       "id": 4,
       "options": {
@@ -347,7 +590,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 6
+        "y": 24
       },
       "id": 9,
       "options": {
@@ -381,62 +624,6 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Lower values indicate higher efficiency",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "fillOpacity": 15,
-            "gradientMode": "opacity",
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never",
-            "spanNulls": true
-          },
-          "unit": " kWh/100km"
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 15
-      },
-      "id": 5,
-      "options": {
-        "legend": {
-          "calcs": [
-            "min",
-            "mean",
-            "max"
-          ],
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "format": "time_series",
-          "rawSql": "SELECT month AS time, avg_kwh_per_100km AS \"kWh/100km\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(month) ORDER BY month;",
-          "refId": "A"
-        }
-      ],
-      "title": "Monthly Avg Consumption (kWh/100km)",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
       "description": "Official total vs assisted driving distance per month",
       "fieldConfig": {
         "defaults": {
@@ -444,8 +631,8 @@
             "mode": "palette-classic"
           },
           "custom": {
-            "fillOpacity": 82,
-            "gradientMode": "scheme",
+            "fillOpacity": 86,
+            "gradientMode": "opacity",
             "lineWidth": 0
           },
           "unit": " km"
@@ -454,8 +641,8 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 12,
-        "y": 15
+        "x": 0,
+        "y": 33
       },
       "id": 6,
       "options": {
@@ -488,58 +675,6 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Official monthly stats when available, otherwise trip average",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "fillOpacity": 82,
-            "gradientMode": "scheme",
-            "lineWidth": 0
-          },
-          "max": 100,
-          "unit": "percent"
-        }
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 0,
-        "y": 23
-      },
-      "id": 10,
-      "options": {
-        "barWidth": 0.88,
-        "groupWidth": 0.72,
-        "legend": {
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "orientation": "vertical",
-        "showValue": "auto",
-        "stacking": "normal",
-        "tooltip": {
-          "mode": "multi"
-        },
-        "xTickLabelRotation": 0
-      },
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT month_label AS \"Month\", ROUND(COALESCE(driving_energy_pct, 0)::numeric, 1) AS \"Drive (%)\", ROUND(COALESCE(temp_ctrl_energy_pct, 0)::numeric, 1) AS \"HVAC (%)\", ROUND(COALESCE(device_energy_pct, 0)::numeric, 1) AS \"Device (%)\", ROUND(COALESCE(other_energy_pct, 0)::numeric, 1) AS \"Other (%)\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(month) AND (COALESCE(driving_energy_pct, 0) + COALESCE(temp_ctrl_energy_pct, 0) + COALESCE(device_energy_pct, 0) + COALESCE(other_energy_pct, 0)) \u003e 0 ORDER BY month_label;",
-          "refId": "A"
-        }
-      ],
-      "title": "Monthly Energy Breakdown (Drive / HVAC / Device / Other)",
-      "type": "barchart"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
       "description": "Mutually exclusive leaf tiers (HNOA, CNOA, LCC, ACC; omits aggregate NOA)",
       "fieldConfig": {
         "defaults": {
@@ -550,10 +685,10 @@
         }
       },
       "gridPos": {
-        "h": 9,
+        "h": 8,
         "w": 12,
         "x": 12,
-        "y": 23
+        "y": 33
       },
       "id": 7,
       "options": {
@@ -656,7 +791,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 32
+        "y": 41
       },
       "id": 11,
       "options": {
@@ -691,7 +826,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 32
+        "y": 41
       },
       "id": 8,
       "options": {
@@ -710,106 +845,6 @@
       ],
       "title": "Assisted Driving Cumulative Snapshots",
       "type": "table"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
-      "description": "Trips \u003e= 2km grouped by average speed band",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "fillOpacity": 82,
-            "gradientMode": "scheme",
-            "lineWidth": 0
-          }
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 40
-      },
-      "id": 12,
-      "options": {
-        "barWidth": 0.88,
-        "groupWidth": 0.72,
-        "legend": {
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "orientation": "vertical",
-        "showValue": "auto",
-        "stacking": "none",
-        "tooltip": {
-          "mode": "multi"
-        },
-        "xTickLabelRotation": 0
-      },
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT speed_band AS \"Speed Band\", ROUND(AVG(avg_consumption)::numeric, 1) AS \"kWh/100km\", ROUND(AVG(driving_energy_pct)::numeric, 1) AS \"Drive (%)\" FROM analytics.v_efficiency_correlation WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND speed_band IS NOT NULL GROUP BY speed_band_order, speed_band ORDER BY speed_band_order;",
-          "refId": "A"
-        }
-      ],
-      "title": "Consumption by Speed Band",
-      "type": "barchart"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
-      "description": "Matches outside temp samples within +/-30 min of live trips",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "fillOpacity": 82,
-            "gradientMode": "scheme",
-            "lineWidth": 0
-          }
-        }
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 40
-      },
-      "id": 13,
-      "options": {
-        "barWidth": 0.88,
-        "groupWidth": 0.72,
-        "legend": {
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "orientation": "vertical",
-        "showValue": "auto",
-        "stacking": "none",
-        "tooltip": {
-          "mode": "multi"
-        },
-        "xTickLabelRotation": 0
-      },
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT temp_band AS \"Outside Temp\", ROUND(AVG(avg_consumption)::numeric, 1) AS \"kWh/100km\", ROUND(AVG(temp_ctrl_energy_pct)::numeric, 1) AS \"HVAC (%)\" FROM analytics.v_efficiency_correlation WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND temp_band IS NOT NULL GROUP BY temp_band_order, temp_band ORDER BY temp_band_order;",
-          "refId": "A"
-        }
-      ],
-      "title": "Consumption by Outside Temp (Live Polls)",
-      "type": "barchart"
     }
   ],
   "refresh": "10m",
@@ -849,5 +884,5 @@
   "timezone": "browser",
   "title": "06 · Efficiency \u0026 AD",
   "uid": "mimate-en-06-efficiency",
-  "version": 9
+  "version": 10
 }

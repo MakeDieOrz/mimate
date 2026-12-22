@@ -165,3 +165,24 @@ func TestV18AnnualTieredAndWallboxTariffMigration(t *testing.T) {
 		}
 	}
 }
+
+func TestV19OTAAndTimelineMigration(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0013_v19_ota_and_timeline_views.sql"))
+	if err != nil {
+		t.Fatalf("read 0013 migration: %v", err)
+	}
+	sqlText := string(raw)
+	for _, want := range []string{
+		"core.software_updates",
+		"analytics.v_software_updates",
+		"analytics.v_state_timeline",
+		"analytics.v_timeline",
+		"analytics.v_drive_time_stats",
+		"analytics.v_charge_time_stats",
+		"GRANT SELECT ON ALL TABLES IN SCHEMA analytics TO mimate_grafana_ro",
+	} {
+		if !strings.Contains(sqlText, want) {
+			t.Fatalf("0013_v19_ota_and_timeline_views.sql missing %q", want)
+		}
+	}
+}

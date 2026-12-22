@@ -1,0 +1,745 @@
+{
+  "editable": false,
+  "graphTooltip": 1,
+  "links": [
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
+      "title": "🚗 Overview",
+      "type": "link",
+      "url": "/d/mimate-en-01-overview?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
+      "title": "🛣️ Drives",
+      "type": "link",
+      "url": "/d/mimate-en-02-drives?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
+      "title": "⚡ Charging",
+      "type": "link",
+      "url": "/d/mimate-en-04-charging?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
+      "title": "📊 Efficiency",
+      "type": "link",
+      "url": "/d/mimate-en-06-efficiency?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
+      "title": "🔋 Battery",
+      "type": "link",
+      "url": "/d/mimate-en-07-battery?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
+      "title": "🌙 Drain",
+      "type": "link",
+      "url": "/d/mimate-en-08-parking-drain?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
+      "title": "🗺️ Footprint",
+      "type": "link",
+      "url": "/d/mimate-en-09-footprint?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
+      "title": "⏱️ Timeline/OTA",
+      "type": "link",
+      "url": "/d/mimate-en-11-timeline-ota?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
+      "title": "🩺 Health",
+      "type": "link",
+      "url": "/d/mimate-en-10-system-health"
+    },
+    {
+      "icon": "globe",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false,
+      "title": "🌐 中文",
+      "type": "link",
+      "url": "/d/mimate-11-timeline-ota?var-vehicle_id=${vehicle_id}"
+    }
+  ],
+  "panels": [
+    {
+      "gridPos": {
+        "h": 2,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "content": "**Timeline \u0026 OTA**: Mirrors TeslaMate's Timeline, Updates, and Mileage views — continuous collector state timeline, unified drive/charge ledger, OTA firmware version history with cross-version consumption comparison, and cumulative odometer curve.",
+        "mode": "markdown"
+      },
+      "transparent": true,
+      "type": "text"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 2
+      },
+      "id": 1101,
+      "panels": [],
+      "title": "⏱️ State Timeline \u0026 Activity Log",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Continuous timeline of Driving / Charging / Idle / SleepPending / Suspended",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0
+          },
+          "mappings": [
+            {
+              "options": {
+                "AuthExpired": {
+                  "color": "red",
+                  "index": 6,
+                  "text": "鉴权失效 / AuthExpired"
+                },
+                "Charging": {
+                  "color": "green",
+                  "index": 1,
+                  "text": "充电 / Charging"
+                },
+                "Driving": {
+                  "color": "blue",
+                  "index": 0,
+                  "text": "行驶 / Driving"
+                },
+                "Idle": {
+                  "color": "yellow",
+                  "index": 2,
+                  "text": "静置 / Idle"
+                },
+                "Offline": {
+                  "color": "dark-red",
+                  "index": 5,
+                  "text": "离线 / Offline"
+                },
+                "RateLimited": {
+                  "color": "semi-dark-orange",
+                  "index": 7,
+                  "text": "限流 / RateLimited"
+                },
+                "SleepPending": {
+                  "color": "orange",
+                  "index": 3,
+                  "text": "等待休眠 / SleepPending"
+                },
+                "Suspended": {
+                  "color": "purple",
+                  "index": 4,
+                  "text": "休眠挂起 / Suspended"
+                }
+              },
+              "type": "value"
+            }
+          ]
+        }
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 3
+      },
+      "id": 2,
+      "options": {
+        "alignValue": "center",
+        "legend": {
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "mergeValues": true,
+        "rowHeight": 0.85,
+        "showValue": "auto",
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT started_at AS time, collector_state AS \"State\" FROM analytics.v_state_timeline WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at;",
+          "refId": "A"
+        }
+      ],
+      "title": "Vehicle \u0026 Collector State Timeline",
+      "type": "state-timeline"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Chronological combined log of drives and charging sessions",
+      "fieldConfig": {
+        "defaults": {
+          "filterable": true
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Started At"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 155
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Type"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 85
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ID"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 64
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Distance (km)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " km"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Energy (kWh)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " kWh"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cost (CNY)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyRMB"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      },
+      "id": 3,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT started_at AS \"Started At\", CASE event_type WHEN 'drive' THEN '🚗 Drive' ELSE '⚡ Charge' END AS \"Type\", detail_id AS \"ID\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\", ROUND(distance_km::numeric, 1) AS \"Distance (km)\", ROUND(energy_kwh::numeric, 2) AS \"Energy (kWh)\", ROUND(cost_rmb::numeric, 2) AS \"Cost (CNY)\", summary AS \"Route / Place\" FROM analytics.v_timeline WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 60;",
+          "refId": "A"
+        }
+      ],
+      "title": "Unified Drives \u0026 Charges Timeline",
+      "type": "table"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 19
+      },
+      "id": 1102,
+      "panels": [],
+      "title": "⬆️ OTA Update History \u0026 Comparison",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
+          "noValue": "-"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 0,
+        "y": 20
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/.*/",
+          "values": false
+        },
+        "text": {
+          "titleSize": 13
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT version AS \"Version\" FROM analytics.v_software_updates WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY detected_at DESC LIMIT 1;",
+          "refId": "A"
+        }
+      ],
+      "title": "Current Version",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
+          "noValue": "-"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 8,
+        "y": 20
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "titleSize": 13
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT COUNT(*) AS \"Count\" FROM analytics.v_software_updates WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END);",
+          "refId": "A"
+        }
+      ],
+      "title": "Versions Logged",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
+          "noValue": "-",
+          "unit": " d"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 16,
+        "y": 20
+      },
+      "id": 6,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "titleSize": 13
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT days_on_version AS \"Days\" FROM analytics.v_software_updates WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY detected_at DESC LIMIT 1;",
+          "refId": "A"
+        }
+      ],
+      "title": "Days on Current",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Compare kWh/100km and AD ratio across firmware versions",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 86,
+            "gradientMode": "opacity",
+            "lineWidth": 0
+          }
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 24
+      },
+      "id": 7,
+      "options": {
+        "barWidth": 0.88,
+        "groupWidth": 0.72,
+        "legend": {
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "auto",
+        "stacking": "none",
+        "tooltip": {
+          "mode": "multi"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT version AS \"Version\", ROUND(COALESCE(avg_kwh_per_100km, 0)::numeric, 1) AS \"kWh/100km\", ROUND(COALESCE(ad_ratio_pct, 0)::numeric, 1) AS \"AD (%)\" FROM analytics.v_software_updates WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY detected_at ASC;",
+          "refId": "A"
+        }
+      ],
+      "title": "Avg Consumption \u0026 AD Ratio by Version",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Tracks each firmware version, odometer, duration, and trip stats",
+      "fieldConfig": {
+        "defaults": {
+          "filterable": true
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Detected At"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 155
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Days"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " d"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Odometer"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " km"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Distance"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " km"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "AD (%)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 24
+      },
+      "id": 8,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT version AS \"Version\", detected_at AS \"Detected At\", days_on_version AS \"Days\", ROUND(odometer_km::numeric, 1) AS \"Odometer\", trip_count AS \"Drives\", ROUND(distance_km::numeric, 1) AS \"Distance\", avg_kwh_per_100km AS \"kWh/100km\", ad_ratio_pct AS \"AD (%)\", COALESCE(NULLIF(release_notes, ''), '-') AS \"Notes\" FROM analytics.v_software_updates WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY detected_at DESC LIMIT 30;",
+          "refId": "A"
+        }
+      ],
+      "title": "Software Update History",
+      "type": "table"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 32
+      },
+      "id": 1103,
+      "panels": [],
+      "title": "🏆 Cumulative Odometer Growth",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Long-term cumulative mileage trend",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "unit": " km"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 33
+      },
+      "id": 9,
+      "options": {
+        "legend": {
+          "calcs": [
+            "min",
+            "max",
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT date_trunc('day', observed_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, MAX(odometer_km) AS \"Odometer (km)\" FROM analytics.v_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND odometer_km IS NOT NULL AND $__timeFilter(observed_at) GROUP BY 1 ORDER BY 1;",
+          "refId": "A"
+        }
+      ],
+      "title": "Daily Max Odometer (km)",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "5m",
+  "schemaVersion": 39,
+  "tags": [
+    "mimate",
+    "mimate-en",
+    "timeline",
+    "ota",
+    "mileage"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {},
+        "datasource": {
+          "type": "postgres",
+          "uid": "mimate-pg-ro"
+        },
+        "definition": "",
+        "includeAll": false,
+        "label": "Vehicle",
+        "multi": false,
+        "name": "vehicle_id",
+        "options": [],
+        "query": "SELECT id AS __value, COALESCE(NULLIF(display_name, ''), model, 'Vehicle #' || id) AS __text FROM analytics.v_vehicles ORDER BY id;",
+        "refresh": 1,
+        "skipUrlSync": false,
+        "sort": 0,
+        "type": "query"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "title": "11 · Timeline \u0026 OTA",
+  "uid": "mimate-en-11-timeline-ota",
+  "version": 10
+}

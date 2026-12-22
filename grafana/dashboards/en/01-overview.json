@@ -70,6 +70,15 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
+      "title": "⏱️ Timeline/OTA",
+      "type": "link",
+      "url": "/d/mimate-en-11-timeline-ota?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
       "title": "🩺 Health",
       "type": "link",
       "url": "/d/mimate-en-10-system-health"
@@ -99,6 +108,19 @@
       },
       "transparent": true,
       "type": "text"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 2
+      },
+      "id": 101,
+      "panels": [],
+      "title": "🚗 Live Vehicle Status \u0026 Location",
+      "type": "row"
     },
     {
       "datasource": {
@@ -141,7 +163,7 @@
         "h": 5,
         "w": 4,
         "x": 0,
-        "y": 2
+        "y": 3
       },
       "id": 2,
       "options": {
@@ -186,7 +208,7 @@
         "h": 5,
         "w": 4,
         "x": 4,
-        "y": 2
+        "y": 3
       },
       "id": 3,
       "options": {
@@ -236,7 +258,7 @@
         "h": 5,
         "w": 4,
         "x": 8,
-        "y": 2
+        "y": 3
       },
       "id": 4,
       "options": {
@@ -286,7 +308,7 @@
         "h": 5,
         "w": 4,
         "x": 12,
-        "y": 2
+        "y": 3
       },
       "id": 5,
       "options": {
@@ -336,7 +358,7 @@
         "h": 5,
         "w": 4,
         "x": 16,
-        "y": 2
+        "y": 3
       },
       "id": 6,
       "options": {
@@ -385,7 +407,7 @@
         "h": 5,
         "w": 4,
         "x": 20,
-        "y": 2
+        "y": 3
       },
       "id": 7,
       "options": {
@@ -422,7 +444,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 7
+        "y": 8
       },
       "id": 8,
       "options": {
@@ -518,7 +540,7 @@
         "h": 4,
         "w": 12,
         "x": 12,
-        "y": 7
+        "y": 8
       },
       "id": 9,
       "options": {
@@ -579,7 +601,7 @@
         "h": 5,
         "w": 12,
         "x": 12,
-        "y": 11
+        "y": 12
       },
       "id": 10,
       "options": {
@@ -618,9 +640,9 @@
       },
       "gridPos": {
         "h": 6,
-        "w": 14,
+        "w": 24,
         "x": 0,
-        "y": 16
+        "y": 17
       },
       "id": 11,
       "options": {
@@ -639,6 +661,19 @@
       ],
       "title": "Latest Vehicle States",
       "type": "table"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 23
+      },
+      "id": 102,
+      "panels": [],
+      "title": "🏠 Wallbox, Equities \u0026 Vehicle Care",
+      "type": "row"
     },
     {
       "datasource": {
@@ -703,9 +738,9 @@
       },
       "gridPos": {
         "h": 6,
-        "w": 10,
-        "x": 14,
-        "y": 16
+        "w": 12,
+        "x": 0,
+        "y": 24
       },
       "id": 12,
       "options": {
@@ -763,10 +798,10 @@
         ]
       },
       "gridPos": {
-        "h": 7,
+        "h": 6,
         "w": 12,
-        "x": 0,
-        "y": 22
+        "x": 12,
+        "y": 24
       },
       "id": 13,
       "options": {
@@ -799,9 +834,9 @@
       },
       "gridPos": {
         "h": 7,
-        "w": 12,
-        "x": 12,
-        "y": 22
+        "w": 24,
+        "x": 0,
+        "y": 30
       },
       "id": 14,
       "options": {
@@ -858,5 +893,5 @@
   "timezone": "browser",
   "title": "01 · Overview",
   "uid": "mimate-en-01-overview",
-  "version": 9
+  "version": 10
 }

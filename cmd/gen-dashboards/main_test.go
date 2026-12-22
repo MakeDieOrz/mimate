@@ -11,8 +11,8 @@ import (
 
 func TestGeneratedDashboardsIntegrity(t *testing.T) {
 	specs := allSpecs()
-	if len(specs) != 10 {
-		t.Fatalf("expected 10 dashboard specs, got %d", len(specs))
+	if len(specs) != 11 {
+		t.Fatalf("expected 11 dashboard specs, got %d", len(specs))
 	}
 
 	root := filepath.Join("..", "..", "grafana", "dashboards")
@@ -46,12 +46,12 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 			uids[d.UID] = p
 			loaded[p] = d
 
-			if len(d.Links) != 9 {
-				t.Fatalf("expected 9 single-row navigation links in %s, got %d", p, len(d.Links))
+			if len(d.Links) != 10 {
+				t.Fatalf("expected 10 single-row navigation links in %s, got %d", p, len(d.Links))
 			}
 
 			rawStr := string(raw)
-			for _, bad := range []string{`"currencyCNY"`, `"lengthkm"`, `"kwatth"`, `"background_solid"`} {
+			for _, bad := range []string{`"currencyCNY"`, `"lengthkm"`, `"kwatth"`, `"background_solid"`, `"gradientMode": "scheme"`} {
 				if strings.Contains(rawStr, bad) {
 					t.Fatalf("dashboard %s must not contain %s", p, bad)
 				}
@@ -101,6 +101,19 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 				}
 				if spec.Slug == "08-parking-drain" && !strings.Contains(rawStr, "v_vehicle_daily_metrics") {
 					t.Fatalf("08-parking-drain in %s must query analytics.v_vehicle_daily_metrics", p)
+				}
+				if spec.Slug == "02-drives" && !strings.Contains(rawStr, "v_drive_time_stats") {
+					t.Fatalf("02-drives in %s must query analytics.v_drive_time_stats", p)
+				}
+				if spec.Slug == "04-charging" && !strings.Contains(rawStr, "v_charge_time_stats") {
+					t.Fatalf("04-charging in %s must query analytics.v_charge_time_stats", p)
+				}
+				if spec.Slug == "11-timeline-ota" {
+					for _, token := range []string{"v_state_timeline", "v_timeline", "v_software_updates"} {
+						if !strings.Contains(rawStr, token) {
+							t.Fatalf("11-timeline-ota in %s must query %s", p, token)
+						}
+					}
 				}
 				if spec.Slug == "01-overview" && panel["id"] == float64(7) {
 					opts, _ := panel["options"].(map[string]interface{})

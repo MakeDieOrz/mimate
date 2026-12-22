@@ -70,6 +70,15 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
+      "title": "⏱️ Timeline/OTA",
+      "type": "link",
+      "url": "/d/mimate-en-11-timeline-ota?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
       "title": "🩺 Health",
       "type": "link",
       "url": "/d/mimate-en-10-system-health"
@@ -99,6 +108,170 @@
       },
       "transparent": true,
       "type": "text"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 2
+      },
+      "id": 701,
+      "panels": [],
+      "title": "🔋 Range \u0026 Battery Trends",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Compares dynamic range, CLTC range, and SOC",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "unit": " km"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "SOC (%)"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 3
+      },
+      "id": 6,
+      "options": {
+        "legend": {
+          "calcs": [
+            "min",
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT observed_at AS time, range_km AS \"Dynamic Range (km)\", standard_range_km AS \"CLTC(km)\", soc_percent AS \"SOC (%)\" FROM analytics.v_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(observed_at) ORDER BY observed_at;",
+          "refId": "A"
+        }
+      ],
+      "title": "Range (Left) \u0026 SOC (Right)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Trend only; not true BMS SOH",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "unit": " km"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 3
+      },
+      "id": 7,
+      "options": {
+        "legend": {
+          "calcs": [
+            "min",
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT observed_at AS time, (range_km / NULLIF(soc_percent / 100.0, 0)) AS \"Est. Full Range (km)\" FROM analytics.v_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(observed_at) AND soc_percent \u003e= 20 AND range_km \u003e 0 ORDER BY observed_at;",
+          "refId": "A"
+        }
+      ],
+      "title": "Est. Full-Charge Range Trend (SOC ≥ 20%)",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 12
+      },
+      "id": 702,
+      "panels": [],
+      "title": "🛞 Tire Pressure Monitoring",
+      "type": "row"
     },
     {
       "datasource": {
@@ -144,7 +317,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 2
+        "y": 13
       },
       "id": 2,
       "options": {
@@ -218,7 +391,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 2
+        "y": 13
       },
       "id": 3,
       "options": {
@@ -292,7 +465,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 2
+        "y": 13
       },
       "id": 4,
       "options": {
@@ -366,7 +539,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 2
+        "y": 13
       },
       "id": 5,
       "options": {
@@ -395,144 +568,6 @@
       ],
       "title": "Tire RR",
       "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
-      "description": "Compares dynamic range, CLTC range, and SOC",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "fillOpacity": 15,
-            "gradientMode": "opacity",
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never",
-            "spanNulls": true
-          },
-          "unit": " km"
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "SOC (%)"
-            },
-            "properties": [
-              {
-                "id": "custom.axisPlacement",
-                "value": "right"
-              },
-              {
-                "id": "unit",
-                "value": "percent"
-              },
-              {
-                "id": "min",
-                "value": 0
-              },
-              {
-                "id": "max",
-                "value": 100
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 0,
-        "y": 6
-      },
-      "id": 6,
-      "options": {
-        "legend": {
-          "calcs": [
-            "min",
-            "mean",
-            "max"
-          ],
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "format": "time_series",
-          "rawSql": "SELECT observed_at AS time, range_km AS \"Dynamic Range (km)\", standard_range_km AS \"CLTC(km)\", soc_percent AS \"SOC (%)\" FROM analytics.v_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(observed_at) ORDER BY observed_at;",
-          "refId": "A"
-        }
-      ],
-      "title": "Range (Left) \u0026 SOC (Right)",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
-      "description": "Trend only; not true BMS SOH",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "line",
-            "fillOpacity": 15,
-            "gradientMode": "opacity",
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never",
-            "spanNulls": true
-          },
-          "unit": " km"
-        }
-      },
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 12,
-        "y": 6
-      },
-      "id": 7,
-      "options": {
-        "legend": {
-          "calcs": [
-            "min",
-            "mean",
-            "max"
-          ],
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "format": "time_series",
-          "rawSql": "SELECT observed_at AS time, (range_km / NULLIF(soc_percent / 100.0, 0)) AS \"Est. Full Range (km)\" FROM analytics.v_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(observed_at) AND soc_percent \u003e= 20 AND range_km \u003e 0 ORDER BY observed_at;",
-          "refId": "A"
-        }
-      ],
-      "title": "Est. Full-Charge Range Trend (SOC ≥ 20%)",
-      "type": "timeseries"
     },
     {
       "datasource": {
@@ -624,10 +659,10 @@
         ]
       },
       "gridPos": {
-        "h": 10,
+        "h": 9,
         "w": 24,
         "x": 0,
-        "y": 15
+        "y": 17
       },
       "id": 8,
       "options": {
@@ -694,5 +729,5 @@
   "timezone": "browser",
   "title": "07 · Battery \u0026 Tires",
   "uid": "mimate-en-07-battery",
-  "version": 9
+  "version": 10
 }

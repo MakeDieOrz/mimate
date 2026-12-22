@@ -70,6 +70,15 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
+      "title": "⏱️ 时间/OTA",
+      "type": "link",
+      "url": "/d/mimate-11-timeline-ota?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
       "title": "🩺 健康",
       "type": "link",
       "url": "/d/mimate-10-system-health"
@@ -297,304 +306,17 @@
       "type": "stat"
     },
     {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
-      "description": "优先显示围栏名，其次 OSM 地址（区·街道/地标）",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "fillOpacity": 82,
-            "gradientMode": "scheme",
-            "lineWidth": 0
-          }
-        }
-      },
+      "collapsed": false,
       "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 0,
-        "y": 6
-      },
-      "id": 9,
-      "options": {
-        "legend": {
-          "showLegend": false
-        },
-        "orientation": "horizontal",
-        "showValue": "always",
-        "tooltip": {
-          "mode": "single"
-        },
-        "xTickLabelRotation": 0
-      },
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT place_name AS \"地点\", SUM(visit_count) AS \"到访次数\" FROM analytics.v_visited_places WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) GROUP BY place_name ORDER BY 2 DESC LIMIT 15;",
-          "refId": "A"
-        }
-      ],
-      "title": "常去地点排行 (Top 15)",
-      "type": "barchart"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
-      "description": "免 Key OpenStreetMap 底图标记车辆最新坐标",
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 12,
-        "y": 6
-      },
-      "id": 4,
-      "options": {
-        "basemap": {
-          "config": {},
-          "name": "OpenStreetMap",
-          "type": "osm-standard"
-        },
-        "controls": {
-          "mouseWheelZoom": true,
-          "showAttribution": true,
-          "showDebug": false,
-          "showMeasure": false,
-          "showScale": true,
-          "showZoom": true
-        },
-        "layers": [
-          {
-            "config": {
-              "showLegend": false,
-              "style": {
-                "color": {
-                  "fixed": "blue"
-                },
-                "opacity": 0.9,
-                "size": {
-                  "fixed": 10
-                },
-                "symbol": {
-                  "fixed": "img/icons/marker/circle.svg",
-                  "mode": "fixed"
-                }
-              }
-            },
-            "location": {
-              "latitude": "latitude",
-              "longitude": "longitude",
-              "mode": "coords"
-            },
-            "name": "车辆位置",
-            "type": "markers"
-          }
-        ],
-        "tooltip": {
-          "mode": "details"
-        },
-        "view": {
-          "allLayers": true,
-          "id": "fit",
-          "lastOnly": false,
-          "lat": 35,
-          "lon": 105,
-          "padding": 10,
-          "zoom": 15
-        }
-      },
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT display_name AS \"车辆\", wgs84_lat AS latitude, wgs84_lon AS longitude FROM analytics.v_latest_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND wgs84_lat IS NOT NULL AND wgs84_lon IS NOT NULL;",
-          "refId": "A"
-        }
-      ],
-      "title": "最新车辆位置 (OpenStreetMap · WGS-84)",
-      "type": "geomap"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
-      "description": "按区县维度聚合抵达次数",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "fillOpacity": 82,
-            "gradientMode": "scheme",
-            "lineWidth": 0
-          }
-        }
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 12,
-        "x": 0,
-        "y": 15
-      },
-      "id": 10,
-      "options": {
-        "legend": {
-          "showLegend": false
-        },
-        "orientation": "horizontal",
-        "showValue": "always",
-        "tooltip": {
-          "mode": "single"
-        },
-        "xTickLabelRotation": 0
-      },
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT district AS \"区县\", SUM(visit_count) AS \"到访次数\" FROM analytics.v_visited_districts WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) GROUP BY district ORDER BY 2 DESC LIMIT 12;",
-          "refId": "A"
-        }
-      ],
-      "title": "常去区县排行 (Top 12)",
-      "type": "barchart"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
-      "description": "按城市维度聚合抵达次数",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "fillOpacity": 82,
-            "gradientMode": "scheme",
-            "lineWidth": 0
-          }
-        }
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 12,
-        "x": 12,
-        "y": 15
-      },
-      "id": 5,
-      "options": {
-        "legend": {
-          "showLegend": false
-        },
-        "orientation": "horizontal",
-        "showValue": "always",
-        "tooltip": {
-          "mode": "single"
-        },
-        "xTickLabelRotation": 0
-      },
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT city AS \"城市\", visit_count AS \"到访次数\" FROM analytics.v_footprint WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY visit_count DESC LIMIT 12;",
-          "refId": "A"
-        }
-      ],
-      "title": "常去城市排行 (Top 12)",
-      "type": "barchart"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
-      "description": "包括 OTA 升级提醒、哨兵告警及云端通知（已过滤 HTML 标签）",
-      "fieldConfig": {
-        "defaults": {
-          "filterable": true
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "发生时间"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 155
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "来源"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 95
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "分类"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 95
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "标题"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 140
-              }
-            ]
-          }
-        ]
-      },
-      "gridPos": {
-        "h": 9,
+        "h": 1,
         "w": 24,
         "x": 0,
-        "y": 22
+        "y": 6
       },
-      "id": 6,
-      "options": {
-        "cellHeight": "sm",
-        "footer": {
-          "show": false
-        },
-        "showHeader": true
-      },
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT occurred_at AS \"发生时间\", CASE source WHEN 'ota' THEN 'OTA 升级' WHEN 'inbox' THEN '消息中心' WHEN 'sentry' THEN '哨兵告警' ELSE COALESCE(source, '-') END AS \"来源\", CASE category WHEN 'ota_update' THEN '版本更新' WHEN 'vehicle_safety' THEN '车辆安全' WHEN 'charge_status' THEN '充电状态' WHEN 'vehicle_notification' THEN '车况通知' ELSE COALESCE(category, '-') END AS \"分类\", title AS \"标题\", BTRIM(regexp_replace(regexp_replace(regexp_replace(COALESCE(content, ''), '\u003c(br\\s*/?|/li|/p)\u003e', ' · ', 'gi'), '\u003c[^\u003e]+\u003e', '', 'g'), '\\s+', ' ', 'g'), ' ·') AS \"详情\" FROM analytics.v_vehicle_events WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY occurred_at DESC LIMIT 50;",
-          "refId": "A"
-        }
-      ],
-      "title": "车辆消息与 OTA 事件",
-      "type": "table"
+      "id": 901,
+      "panels": [],
+      "title": "🗺️ 全历史行驶足迹热力图与常去地点",
+      "type": "row"
     },
     {
       "datasource": {
@@ -606,7 +328,7 @@
         "h": 11,
         "w": 24,
         "x": 0,
-        "y": 31
+        "y": 7
       },
       "id": 11,
       "options": {
@@ -676,6 +398,319 @@
       ],
       "title": "全历史行驶足迹热力图 (OpenStreetMap · WGS-84)",
       "type": "geomap"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "优先显示围栏名，其次 OSM 地址（区·街道/地标）",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 86,
+            "gradientMode": "opacity",
+            "lineWidth": 0
+          }
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 18
+      },
+      "id": 9,
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "orientation": "horizontal",
+        "showValue": "always",
+        "tooltip": {
+          "mode": "single"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT place_name AS \"地点\", SUM(visit_count) AS \"到访次数\" FROM analytics.v_visited_places WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) GROUP BY place_name ORDER BY 2 DESC LIMIT 15;",
+          "refId": "A"
+        }
+      ],
+      "title": "常去地点排行 (Top 15)",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "按区县维度聚合抵达次数",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 86,
+            "gradientMode": "opacity",
+            "lineWidth": 0
+          }
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 18
+      },
+      "id": 10,
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "orientation": "horizontal",
+        "showValue": "always",
+        "tooltip": {
+          "mode": "single"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT district AS \"区县\", SUM(visit_count) AS \"到访次数\" FROM analytics.v_visited_districts WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) GROUP BY district ORDER BY 2 DESC LIMIT 12;",
+          "refId": "A"
+        }
+      ],
+      "title": "常去区县排行 (Top 12)",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "按城市维度聚合抵达次数",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 86,
+            "gradientMode": "opacity",
+            "lineWidth": 0
+          }
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 27
+      },
+      "id": 5,
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "orientation": "horizontal",
+        "showValue": "always",
+        "tooltip": {
+          "mode": "single"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT city AS \"城市\", visit_count AS \"到访次数\" FROM analytics.v_footprint WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY visit_count DESC LIMIT 12;",
+          "refId": "A"
+        }
+      ],
+      "title": "常去城市排行 (Top 12)",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "免 Key OpenStreetMap 底图标记车辆最新坐标",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 27
+      },
+      "id": 4,
+      "options": {
+        "basemap": {
+          "config": {},
+          "name": "OpenStreetMap",
+          "type": "osm-standard"
+        },
+        "controls": {
+          "mouseWheelZoom": true,
+          "showAttribution": true,
+          "showDebug": false,
+          "showMeasure": false,
+          "showScale": true,
+          "showZoom": true
+        },
+        "layers": [
+          {
+            "config": {
+              "showLegend": false,
+              "style": {
+                "color": {
+                  "fixed": "blue"
+                },
+                "opacity": 0.9,
+                "size": {
+                  "fixed": 10
+                },
+                "symbol": {
+                  "fixed": "img/icons/marker/circle.svg",
+                  "mode": "fixed"
+                }
+              }
+            },
+            "location": {
+              "latitude": "latitude",
+              "longitude": "longitude",
+              "mode": "coords"
+            },
+            "name": "车辆位置",
+            "type": "markers"
+          }
+        ],
+        "tooltip": {
+          "mode": "details"
+        },
+        "view": {
+          "allLayers": true,
+          "id": "fit",
+          "lastOnly": false,
+          "lat": 35,
+          "lon": 105,
+          "padding": 10,
+          "zoom": 15
+        }
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT display_name AS \"车辆\", wgs84_lat AS latitude, wgs84_lon AS longitude FROM analytics.v_latest_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND wgs84_lat IS NOT NULL AND wgs84_lon IS NOT NULL;",
+          "refId": "A"
+        }
+      ],
+      "title": "最新车辆位置 (OpenStreetMap · WGS-84)",
+      "type": "geomap"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 35
+      },
+      "id": 902,
+      "panels": [],
+      "title": "🔔 车辆消息与通知",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "包括 OTA 升级提醒、哨兵告警及云端通知（已过滤 HTML 标签）",
+      "fieldConfig": {
+        "defaults": {
+          "filterable": true
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "发生时间"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 155
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "来源"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "分类"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 95
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "标题"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 36
+      },
+      "id": 6,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT occurred_at AS \"发生时间\", CASE source WHEN 'ota' THEN 'OTA 升级' WHEN 'inbox' THEN '消息中心' WHEN 'sentry' THEN '哨兵告警' ELSE COALESCE(source, '-') END AS \"来源\", CASE category WHEN 'ota_update' THEN '版本更新' WHEN 'vehicle_safety' THEN '车辆安全' WHEN 'charge_status' THEN '充电状态' WHEN 'vehicle_notification' THEN '车况通知' ELSE COALESCE(category, '-') END AS \"分类\", title AS \"标题\", BTRIM(regexp_replace(regexp_replace(regexp_replace(COALESCE(content, ''), '\u003c(br\\s*/?|/li|/p)\u003e', ' · ', 'gi'), '\u003c[^\u003e]+\u003e', '', 'g'), '\\s+', ' ', 'g'), ' ·') AS \"详情\" FROM analytics.v_vehicle_events WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY occurred_at DESC LIMIT 50;",
+          "refId": "A"
+        }
+      ],
+      "title": "车辆消息与 OTA 事件",
+      "type": "table"
     }
   ],
   "refresh": "10m",
@@ -715,5 +750,5 @@
   "timezone": "browser",
   "title": "09 · 足迹与事件",
   "uid": "mimate-09-footprint",
-  "version": 9
+  "version": 10
 }

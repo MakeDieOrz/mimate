@@ -55,6 +55,7 @@ type memStore struct {
 	reminders     []provider.ServiceReminder
 	equities      []provider.EquityPackage
 	dailyMetrics  []storage.VehicleDailyMetricsRecord
+	otaVersions   []string
 	events        map[string]storage.VehicleEventRecord
 	photos        map[string]provider.ParkingPhoto
 	cursors       map[string]string
@@ -361,6 +362,12 @@ func (m *memStore) UpsertVehicleDailyMetrics(_ context.Context, _ int64, rec sto
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.dailyMetrics = append(m.dailyMetrics, rec)
+	return nil
+}
+func (m *memStore) UpsertSoftwareUpdate(_ context.Context, _ int64, version, _ string, _ time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.otaVersions = append(m.otaVersions, version)
 	return nil
 }
 func (m *memStore) UpsertVehicleEvents(_ context.Context, _ *int64, source string, events []storage.VehicleEventRecord) (int, error) {
@@ -1070,5 +1077,8 @@ func TestSyncCareEquitiesAndDailyMetrics(t *testing.T) {
 	}
 	if gotExtras.ADTodayKM == nil || *gotExtras.ADTodayKM != 25 || gotExtras.ADMonthKM == nil || *gotExtras.ADMonthKM != 25 {
 		t.Fatalf("expected ADTodayKM=25 ADMonthKM=25, got today=%v month=%v", gotExtras.ADTodayKM, gotExtras.ADMonthKM)
+	}
+	if len(store.otaVersions) != 1 || store.otaVersions[0] != "1.20.5" {
+		t.Fatalf("expected OTA version 1.20.5 recorded, got %v", store.otaVersions)
 	}
 }

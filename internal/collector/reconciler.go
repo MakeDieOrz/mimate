@@ -749,6 +749,7 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 			ocp := ota
 			extras.OTA = &ocp
 			hasExtras = true
+			_ = r.store.UpsertSoftwareUpdate(ctx, v.ID, ota.DisplayVersion, ota.ShortDescription, r.now())
 		}
 		prevVer, _ := r.store.GetSyncCursor(ctx, v.ID, "ota_version")
 		if ota.DisplayVersion != "" && ota.DisplayVersion != prevVer {

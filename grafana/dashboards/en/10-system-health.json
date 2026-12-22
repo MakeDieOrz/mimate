@@ -70,6 +70,15 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
+      "title": "⏱️ Timeline/OTA",
+      "type": "link",
+      "url": "/d/mimate-en-11-timeline-ota?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
       "title": "🩺 Health",
       "type": "link",
       "url": "/d/mimate-en-10-system-health"
@@ -548,5 +557,5 @@
   "timezone": "browser",
   "title": "10 · System Health",
   "uid": "mimate-en-10-system-health",
-  "version": 9
+  "version": 10
 }

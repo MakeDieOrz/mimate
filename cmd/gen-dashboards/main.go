@@ -41,6 +41,7 @@ var navOrder = []navItem{
 	{Slug: "07-battery", Label: locText{ZH: "🔋 电池", EN: "🔋 Battery"}, Icon: "dashboard"},
 	{Slug: "08-parking-drain", Label: locText{ZH: "🌙 掉电", EN: "🌙 Drain"}, Icon: "dashboard"},
 	{Slug: "09-footprint", Label: locText{ZH: "🗺️ 足迹", EN: "🗺️ Footprint"}, Icon: "dashboard"},
+	{Slug: "11-timeline-ota", Label: locText{ZH: "⏱️ 时间/OTA", EN: "⏱️ Timeline/OTA"}, Icon: "dashboard"},
 	{Slug: "10-system-health", Label: locText{ZH: "🩺 健康", EN: "🩺 Health"}, Icon: "dashboard"},
 }
 
@@ -334,8 +335,8 @@ func makeVerticalBarChartPanel(id int, title, desc string, gp map[string]int, sq
 	defaults := map[string]interface{}{
 		"color": map[string]interface{}{"mode": "palette-classic"},
 		"custom": map[string]interface{}{
-			"fillOpacity":  82,
-			"gradientMode": "scheme",
+			"fillOpacity":  86,
+			"gradientMode": "opacity",
 			"lineWidth":    0,
 		},
 	}
@@ -372,6 +373,61 @@ func makeVerticalBarChartPanel(id int, title, desc string, gp map[string]int, sq
 	}
 }
 
+func makeRowPanel(id int, title string, y int) map[string]interface{} {
+	return map[string]interface{}{
+		"id":        id,
+		"type":      "row",
+		"title":     title,
+		"collapsed": false,
+		"gridPos":   grid(0, y, 24, 1),
+		"panels":    []interface{}{},
+	}
+}
+
+func makeStateTimelinePanel(id int, title, desc string, gp map[string]int, sql string) map[string]interface{} {
+	return map[string]interface{}{
+		"id":          id,
+		"type":        "state-timeline",
+		"title":       title,
+		"description": desc,
+		"gridPos":     gp,
+		"datasource":  ds(),
+		"targets":     targetTable(sql),
+		"fieldConfig": map[string]interface{}{
+			"defaults": map[string]interface{}{
+				"color": map[string]interface{}{"mode": "thresholds"},
+				"custom": map[string]interface{}{
+					"fillOpacity": 85,
+					"lineWidth":   0,
+				},
+				"mappings": []map[string]interface{}{
+					{
+						"type": "value",
+						"options": map[string]interface{}{
+							"Driving":      map[string]interface{}{"color": "blue", "index": 0, "text": "行驶 / Driving"},
+							"Charging":     map[string]interface{}{"color": "green", "index": 1, "text": "充电 / Charging"},
+							"Idle":         map[string]interface{}{"color": "yellow", "index": 2, "text": "静置 / Idle"},
+							"SleepPending": map[string]interface{}{"color": "orange", "index": 3, "text": "等待休眠 / SleepPending"},
+							"Suspended":    map[string]interface{}{"color": "purple", "index": 4, "text": "休眠挂起 / Suspended"},
+							"Offline":      map[string]interface{}{"color": "dark-red", "index": 5, "text": "离线 / Offline"},
+							"AuthExpired":  map[string]interface{}{"color": "red", "index": 6, "text": "鉴权失效 / AuthExpired"},
+							"RateLimited":  map[string]interface{}{"color": "semi-dark-orange", "index": 7, "text": "限流 / RateLimited"},
+						},
+					},
+				},
+			},
+		},
+		"options": map[string]interface{}{
+			"mergeValues":    true,
+			"showValue":      "auto",
+			"alignValue":     "center",
+			"rowHeight":      0.85,
+			"legend":         map[string]interface{}{"showLegend": true, "placement": "bottom"},
+			"tooltip":        map[string]interface{}{"mode": "single"},
+		},
+	}
+}
+
 func makeHorizBarChartPanel(id int, title, desc string, gp map[string]int, sql string) map[string]interface{} {
 	return map[string]interface{}{
 		"id":          id,
@@ -385,8 +441,8 @@ func makeHorizBarChartPanel(id int, title, desc string, gp map[string]int, sql s
 			"defaults": map[string]interface{}{
 				"color": map[string]interface{}{"mode": "palette-classic"},
 				"custom": map[string]interface{}{
-					"fillOpacity":  82,
-					"gradientMode": "scheme",
+					"fillOpacity":  86,
+					"gradientMode": "opacity",
 					"lineWidth":    0,
 				},
 			},
@@ -1008,28 +1064,29 @@ func allSpecs() []dashSpec {
 				outsideLabel := tPair(l, "车外", "Outside")
 				return []map[string]interface{}{
 					makeGuidePanel(1, dashGuide(l, "01-overview")),
-					makeGaugePanel(2, tPair(l, "当前电量", "Battery SOC"), tPair(l, "最新采集的动力电池电量百分比", "Latest battery state of charge"), grid(0, 2, 4, 5),
+					makeRowPanel(101, tPair(l, "🚗 实时车况与位置", "🚗 Live Vehicle Status & Location"), 2),
+					makeGaugePanel(2, tPair(l, "当前电量", "Battery SOC"), tPair(l, "最新采集的动力电池电量百分比", "Latest battery state of charge"), grid(0, 3, 4, 5),
 						fmt.Sprintf(`SELECT soc_percent AS "SOC" FROM analytics.v_latest_states WHERE %s ORDER BY observed_at DESC LIMIT 1;`, vc),
 						"percent", socThresholds, 0, 100),
-					makeStatPanel(3, l, tPair(l, "动态续航", "Dynamic Range"), tPair(l, "车辆根据近期能耗估算的剩余续航", "Estimated remaining range"), grid(4, 2, 4, 5),
+					makeStatPanel(3, l, tPair(l, "动态续航", "Dynamic Range"), tPair(l, "车辆根据近期能耗估算的剩余续航", "Estimated remaining range"), grid(4, 3, 4, 5),
 						fmt.Sprintf(`SELECT range_km AS "Range" FROM analytics.v_latest_states WHERE %s ORDER BY observed_at DESC LIMIT 1;`, vc),
 						" km", nil, nil, nil, "value"),
-					makeStatPanel(4, l, tPair(l, "CLTC 标准续航", "CLTC Range"), tPair(l, "标准工况下的表显剩余续航", "Standard CLTC remaining range"), grid(8, 2, 4, 5),
+					makeStatPanel(4, l, tPair(l, "CLTC 标准续航", "CLTC Range"), tPair(l, "标准工况下的表显剩余续航", "Standard CLTC remaining range"), grid(8, 3, 4, 5),
 						fmt.Sprintf(`SELECT standard_range_km AS "CLTC" FROM analytics.v_latest_states WHERE %s ORDER BY observed_at DESC LIMIT 1;`, vc),
 						" km", nil, nil, nil, "value"),
-					makeStatPanel(5, l, tPair(l, "总里程", "Odometer"), tPair(l, "车辆累计行驶总里程", "Lifetime vehicle odometer"), grid(12, 2, 4, 5),
+					makeStatPanel(5, l, tPair(l, "总里程", "Odometer"), tPair(l, "车辆累计行驶总里程", "Lifetime vehicle odometer"), grid(12, 3, 4, 5),
 						fmt.Sprintf(`SELECT odometer_km AS "Odo" FROM analytics.v_latest_states WHERE %s ORDER BY observed_at DESC LIMIT 1;`, vc),
 						" km", nil, nil, nil, "value"),
-					makeStatPanel(6, l, tPair(l, "车内 / 车外温度", "Inside / Outside Temp"), tPair(l, "最新采集的车舱内外温度", "Cabin and ambient temperature"), grid(16, 2, 4, 5),
+					makeStatPanel(6, l, tPair(l, "车内 / 车外温度", "Inside / Outside Temp"), tPair(l, "最新采集的车舱内外温度", "Cabin and ambient temperature"), grid(16, 3, 4, 5),
 						fmt.Sprintf(`SELECT inside_temp_c AS "%s", outside_temp_c AS "%s" FROM analytics.v_latest_states WHERE %s ORDER BY observed_at DESC LIMIT 1;`, insideLabel, outsideLabel, vc),
 						"celsius", nil, nil, nil, "value"),
-					makeTextStatPanel(7, tPair(l, "车位 & 哨兵", "Spot & Sentry"), tPair(l, "地下车库识别车位及哨兵模式状态", "Parking spot and sentry mode"), grid(20, 2, 4, 5),
+					makeTextStatPanel(7, tPair(l, "车位 & 哨兵", "Spot & Sentry"), tPair(l, "地下车库识别车位及哨兵模式状态", "Parking spot and sentry mode"), grid(20, 3, 4, 5),
 						fmt.Sprintf(`SELECT COALESCE(NULLIF(parking_spot, ''), '-') AS "%s", %s AS "%s" FROM analytics.v_latest_states WHERE %s ORDER BY observed_at DESC LIMIT 1;`,
 							spotLabel, boolLabelSQL("sentry_mode_on", l, "开启", "关闭", "ON", "OFF"), sentryLabel, vc)),
 
 					makeGeomapPanel(8, tPair(l, "当前车辆位置 (OpenStreetMap · WGS-84)", "Current Vehicle Position (OpenStreetMap · WGS-84)"),
 						tPair(l, "使用免 API Key 的 OpenStreetMap 标准底图显示最新定位", "Key-free OpenStreetMap showing latest WGS-84 coordinates"),
-						grid(0, 7, 12, 9),
+						grid(0, 8, 12, 9),
 						fmt.Sprintf(`SELECT display_name AS "%s", wgs84_lat AS latitude, wgs84_lon AS longitude, soc_percent AS "%s", COALESCE(parking_spot, '-') AS "%s" FROM analytics.v_latest_states WHERE %s AND wgs84_lat IS NOT NULL AND wgs84_lon IS NOT NULL;`,
 							tPair(l, "车辆", "Vehicle"), tPair(l, "电量(%)", "SOC (%)"), tPair(l, "车位", "Spot"), vc),
 						[]map[string]interface{}{
@@ -1038,7 +1095,7 @@ func allSpecs() []dashSpec {
 
 					makeTablePanel(9, tPair(l, "车辆与采集状态机", "Vehicles & Collector State"),
 						tPair(l, "展示 MiMate 休眠保护采集状态（休眠挂起 = 暂停主动查询以省电）", "Sleep-safe collector FSM state"),
-						grid(12, 7, 12, 4),
+						grid(12, 8, 12, 4),
 						fmt.Sprintf(`SELECT display_name AS "%s", model AS "%s", plate AS "%s", %s AS "%s", %s AS "%s", updated_at AS "%s" FROM analytics.v_vehicles WHERE %s ORDER BY id;`,
 							tPair(l, "名称", "Name"), tPair(l, "车型", "Model"), tPair(l, "车牌", "Plate"),
 							collectorStateSQL("collector_state", l), tPair(l, "采集策略", "Collector State"),
@@ -1050,13 +1107,13 @@ func allSpecs() []dashSpec {
 
 					makeBarGaugePanel(10, tPair(l, "保养耗材剩余寿命", "Maintenance Consumable Life"),
 						tPair(l, "绿 ≥60% · 黄 ≥35% · 橙 ≥15% · 红 <15%", "Green >=60% · Yellow >=35% · Orange >=15% · Red <15%"),
-						grid(12, 11, 12, 5),
+						grid(12, 12, 12, 5),
 						fmt.Sprintf(`SELECT name AS metric, remaining_pct AS value FROM analytics.v_maintenance WHERE %s ORDER BY remaining_pct ASC;`, vc),
 						"percent", maintThresholds, fptr(0), fptr(100), "lcd"),
 
 					makeTablePanel(11, tPair(l, "最新车况快照", "Latest Vehicle States"),
 						tPair(l, "包含车速、挡位、车锁、空调、哨兵与采样时间", "Speed, gear, lock, AC, sentry, and observed timestamp"),
-						grid(0, 16, 14, 6),
+						grid(0, 17, 24, 6),
 						fmt.Sprintf(`SELECT display_name AS "%s", soc_percent AS "%s", range_km AS "%s", standard_range_km AS "CLTC(km)", speed_kmh AS "%s", gear AS "%s", %s AS "%s", %s AS "%s", %s AS "%s", inside_temp_c AS "%s", outside_temp_c AS "%s", observed_at AS "%s" FROM analytics.v_latest_states WHERE %s ORDER BY vehicle_id;`,
 							tPair(l, "车辆", "Vehicle"), tPair(l, "电量(%)", "SOC (%)"), tPair(l, "续航(km)", "Range (km)"),
 							tPair(l, "车速(km/h)", "Speed"), tPair(l, "挡位", "Gear"),
@@ -1066,9 +1123,10 @@ func allSpecs() []dashSpec {
 							tPair(l, "车内(°C)", "In (°C)"), tPair(l, "车外(°C)", "Out (°C)"),
 							tPair(l, "采样时间", "Observed At"), vc), nil),
 
+					makeRowPanel(102, tPair(l, "🏠 家充、权益与车机状态", "🏠 Wallbox, Equities & Vehicle Care"), 23),
 					makeTablePanel(12, tPair(l, "家充桩状态", "Home Wallbox Chargers"),
 						tPair(l, "账号下绑定的家用充电桩在线状态与本月/本年电量", "Bound residential wallbox online status and energy totals"),
-						grid(14, 16, 10, 6),
+						grid(0, 24, 12, 6),
 						fmt.Sprintf(`SELECT name AS "%s", model AS "%s", firmware_version AS "%s", %s AS "%s", month_kwh AS "%s", year_kwh AS "%s", updated_at AS "%s" FROM analytics.v_home_chargers ORDER BY id;`,
 							tPair(l, "名称", "Name"), tPair(l, "型号", "Model"), tPair(l, "固件", "Firmware"),
 							onlineStatusSQL("online_status", l), tPair(l, "状态", "Status"),
@@ -1083,7 +1141,7 @@ func allSpecs() []dashSpec {
 
 					makeTablePanel(13, tPair(l, "服务与权益到期提醒", "Service Reminders & Equities"),
 						tPair(l, "汇总保险、保养提醒与质保权益到期倒计时", "Upcoming service reminders and warranty/equity expiration"),
-						grid(0, 22, 12, 7),
+						grid(12, 24, 12, 6),
 						fmt.Sprintf(`SELECT '%s' AS "%s", title AS "%s", COALESCE(NULLIF(description, ''), '-') AS "%s", due_at AS "%s", days_remaining AS "%s" FROM analytics.v_service_reminders WHERE %s
 UNION ALL
 SELECT '%s', title, COALESCE(NULLIF(status_text, ''), '-'), ended_at, days_remaining FROM analytics.v_equity_packages WHERE %s
@@ -1098,7 +1156,7 @@ ORDER BY 5 ASC NULLS LAST LIMIT 20;`,
 
 					makeTablePanel(14, tPair(l, "车机流量与哨兵状态 (近 14 天)", "Vehicle Network & Sentry (14d)"),
 						tPair(l, "每日记录的车载网络剩余天数与哨兵事件计数", "Daily network quota balance and sentry event counts"),
-						grid(12, 22, 12, 7),
+						grid(0, 30, 24, 7),
 						fmt.Sprintf(`SELECT stat_date AS "%s", traffic_surplus AS "%s", traffic_unit AS "%s", sentry_day_count AS "%s", sentry_total_count AS "%s" FROM analytics.v_vehicle_daily_metrics WHERE %s ORDER BY stat_date DESC LIMIT 14;`,
 							tPair(l, "日期", "Date"), tPair(l, "流量剩余", "Network Left"),
 							tPair(l, "单位", "Unit"), tPair(l, "当日哨兵", "Sentry Today"), tPair(l, "累计哨兵", "Sentry Total"), vc), nil),
@@ -1125,25 +1183,58 @@ ORDER BY 5 ASC NULLS LAST LIMIT 20;`,
 				drillURL := fmt.Sprintf("/d/%s03-trip-detail?var-vehicle_id=${vehicle_id}&var-trip_id=${__value.raw}&from=${__from}&to=${__to}", uidPrefix)
 				return []map[string]interface{}{
 					makeGuidePanel(1, dashGuide(l, "02-drives")),
-					makeStatPanel(2, l, tPair(l, "行程次数", "Total Drives"), tPair(l, "所选时间范围内的行程总数", "Trips in range"), grid(0, 2, 6, 4),
+					makeRowPanel(201, tPair(l, "🛣️ 行驶概览", "🛣️ Driving Overview"), 2),
+					makeStatPanel(2, l, tPair(l, "行程次数", "Total Drives"), tPair(l, "所选时间范围内的行程总数", "Trips in range"), grid(0, 3, 6, 4),
 						fmt.Sprintf(`SELECT COUNT(*) AS "Drives" FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at);`, vc), "", nil, nil, nil, "value"),
-					makeStatPanel(3, l, tPair(l, "总行驶里程", "Total Distance"), tPair(l, "所选时间范围内的累计行驶里程", "Total distance driven"), grid(6, 2, 6, 4),
+					makeStatPanel(3, l, tPair(l, "总行驶里程", "Total Distance"), tPair(l, "所选时间范围内的累计行驶里程", "Total distance driven"), grid(6, 3, 6, 4),
 						fmt.Sprintf(`SELECT ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS "Distance" FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at);`, vc), " km", nil, nil, nil, "value"),
-					makeStatPanel(4, l, tPair(l, "平均电耗", "Avg Consumption"), tPair(l, "有效行程的平均百公里电耗", "Mean kWh/100km"), grid(12, 2, 6, 4),
+					makeStatPanel(4, l, tPair(l, "平均电耗", "Avg Consumption"), tPair(l, "有效行程的平均百公里电耗", "Mean kWh/100km"), grid(12, 3, 6, 4),
 						fmt.Sprintf(`SELECT ROUND(AVG(avg_consumption)::numeric, 2) AS "Avg" FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at) AND avg_consumption IS NOT NULL;`, vc), " kWh/100km", effThresholds, nil, nil, "value"),
-					makeStatPanel(5, l, tPair(l, "智驾累计里程", "Assisted Driving"), tPair(l, "所选时间范围内的辅助驾驶里程", "Total AD distance"), grid(18, 2, 6, 4),
+					makeStatPanel(5, l, tPair(l, "智驾累计里程", "Assisted Driving"), tPair(l, "所选时间范围内的辅助驾驶里程", "Total AD distance"), grid(18, 3, 6, 4),
 						fmt.Sprintf(`SELECT ROUND(COALESCE(SUM(assisted_drive_km), 0)::numeric, 1) AS "AD" FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at);`, vc), " km", nil, nil, nil, "value"),
 
 					makeTimeseriesPanel(6, tPair(l, "每日行驶里程", "Daily Distance"),
 						tPair(l, "按天汇总行驶距离", "Distance driven grouped by day"),
-						grid(0, 6, 24, 8),
+						grid(0, 7, 24, 8),
 						fmt.Sprintf(`SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, COALESCE(SUM(distance_km), 0) AS "%s" FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;`,
 							tPair(l, "日里程(km)", "Distance (km)"), vc),
 						" km", nil, "bars", []string{"sum", "mean", "max"}),
 
+					makeRowPanel(202, tPair(l, "🕒 用车时间规律与极值榜", "🕒 Time Patterns & Records"), 15),
+					makeGroupedBarChartPanel(8, tPair(l, "按小时出行分布 (0–23h · CST)", "Trips by Hour of Day (0-23h CST)"),
+						tPair(l, "识别早晚高峰与夜间出行习惯", "Shows peak commute and late-night driving habits"),
+						grid(0, 16, 12, 8),
+						fmt.Sprintf(`SELECT hour_label AS "%s", COUNT(*) AS "%s", ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS "%s" FROM analytics.v_drive_time_stats WHERE %s AND $__timeFilter(started_at) GROUP BY hour_num, hour_label ORDER BY hour_num;`,
+							tPair(l, "小时", "Hour"), tPair(l, "行程次数", "Trips"), tPair(l, "里程(km)", "Distance (km)"), vc),
+						""),
+
+					makeGroupedBarChartPanel(9, tPair(l, "按星期出行里程与平均电耗", "Distance & Consumption by Weekday"),
+						tPair(l, "对比工作日与周末里程及电耗差异", "Compare weekday vs weekend distance and consumption"),
+						grid(12, 16, 12, 8),
+						fmt.Sprintf(`SELECT CASE dow_num WHEN 1 THEN '%s' WHEN 2 THEN '%s' WHEN 3 THEN '%s' WHEN 4 THEN '%s' WHEN 5 THEN '%s' WHEN 6 THEN '%s' ELSE '%s' END AS "%s", ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS "%s", ROUND(COALESCE(AVG(avg_consumption), 0)::numeric, 1) AS "%s" FROM analytics.v_drive_time_stats WHERE %s AND $__timeFilter(started_at) GROUP BY dow_num ORDER BY dow_num;`,
+							tPair(l, "周一", "Mon"), tPair(l, "周二", "Tue"), tPair(l, "周三", "Wed"),
+							tPair(l, "周四", "Thu"), tPair(l, "周五", "Fri"), tPair(l, "周六", "Sat"), tPair(l, "周日", "Sun"),
+							tPair(l, "星期", "Day"), tPair(l, "里程(km)", "Distance (km)"), tPair(l, "电耗", "kWh/100km"), vc),
+						""),
+
+					makeTablePanel(10, tPair(l, "单程里程 Top 10 排行榜", "Top 10 Longest Drives"),
+						tPair(l, "点击 ID 跳转至对应轨迹与能耗详情", "Click ID to open route & energy breakdown"),
+						grid(0, 24, 24, 7),
+						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", distance_km AS "%s", %s AS "%s", avg_consumption AS "%s", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_city, ''), '-') AS "%s", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_city, ''), '-') AS "%s" FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at) AND distance_km IS NOT NULL ORDER BY distance_km DESC LIMIT 10;`,
+							tPair(l, "开始时间", "Started At"), tPair(l, "里程(km)", "Distance (km)"),
+							formatDurationSQL("duration_sec"), durCol, consCol,
+							tPair(l, "起点", "Start"), tPair(l, "终点", "End"), vc),
+						[]map[string]interface{}{
+							overrideDataLink("ID", tPair(l, "查看行程详情", "Open Trip Detail"), drillURL),
+							overrideWidth("ID", 64),
+							overrideUnit(tPair(l, "里程(km)", "Distance (km)"), " km"),
+							overrideColorThresholds(consCol, effThresholds, "color-text"),
+						}),
+
+					makeRowPanel(203, tPair(l, "📋 最近行程明细", "📋 Recent Drives Log"), 31),
 					makeTablePanel(7, tPair(l, "最近行程（点击 ID 查看轨迹详情）", "Recent Drives (Click ID for Route Detail)"),
 						tPair(l, "点击最左侧 ID 可跳转至行程详情，表格表头支持搜索过滤", "Click ID for detail; headers support column filtering"),
-						grid(0, 14, 24, 11),
+						grid(0, 32, 24, 11),
 						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", ended_at AS "%s", %s AS "%s", distance_km AS "%s", energy_used_kwh AS "%s", avg_consumption AS "%s", avg_speed_kmh AS "%s", max_speed_kmh AS "%s", assisted_drive_km AS "%s", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_district, ''), NULLIF(start_city, ''), '-') AS "%s", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_district, ''), NULLIF(end_city, ''), '-') AS "%s", %s AS "%s" FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;`,
 							tPair(l, "开始时间", "Started At"), tPair(l, "结束时间", "Ended At"),
 							formatDurationSQL("duration_sec"), durCol,
@@ -1197,28 +1288,10 @@ ORDER BY 5 ASC NULLS LAST LIMIT 20;`,
 					makeStatPanel(5, l, tPair(l, "均速 / 极速", "Avg / Max Speed"), "", grid(18, 2, 6, 4),
 						fmt.Sprintf(`SELECT avg_speed_kmh AS "%s", max_speed_kmh AS "%s" FROM analytics.v_drives WHERE %s;`, tPair(l, "均速", "Avg"), tPair(l, "极速", "Max"), tc), "velocitykmh", nil, nil, nil, "value"),
 
-					makeTablePanel(6, tPair(l, "行程摘要", "Trip Summary"),
-						tPair(l, "当前所选行程的关键统计指标与能耗占比", "Key summary metrics and energy share for selected trip"),
-						grid(0, 6, 24, 4),
-						fmt.Sprintf(`SELECT id AS "ID", display_name AS "%s", started_at AS "%s", ended_at AS "%s", %s AS "%s", distance_km AS "%s", energy_used_kwh AS "%s", idle_energy_kwh AS "%s", avg_consumption AS "%s", driving_energy_pct AS "%s", temp_ctrl_energy_pct AS "%s", assisted_drive_km AS "%s", start_soc AS "%s", end_soc AS "%s", %s AS "%s" FROM analytics.v_drives WHERE %s;`,
-							tPair(l, "车辆", "Vehicle"), tPair(l, "开始时间", "Started At"), tPair(l, "结束时间", "Ended At"),
-							formatDurationSQL("duration_sec"), durCol,
-							tPair(l, "里程(km)", "Distance (km)"), tPair(l, "耗电(kWh)", "Energy (kWh)"), idleCol,
-							tPair(l, "电耗(kWh/100km)", "kWh/100km"), drivePctCol, hvacPctCol, tPair(l, "智驾(km)", "AD (km)"),
-							tPair(l, "出发SOC(%)", "Start SOC"), tPair(l, "到达SOC(%)", "End SOC"),
-							qualitySQL("quality", l), tPair(l, "质量", "Quality"), tc),
-						[]map[string]interface{}{
-							overrideWidth("ID", 64),
-							overrideUnit(tPair(l, "里程(km)", "Distance (km)"), " km"),
-							overrideUnit(tPair(l, "耗电(kWh)", "Energy (kWh)"), " kWh"),
-							overrideUnit(idleCol, " kWh"),
-							overrideUnit(drivePctCol, "percent"),
-							overrideUnit(hvacPctCol, "percent"),
-						}),
-
+					makeRowPanel(301, tPair(l, "🗺️ 轨迹、能耗构成与驾驶评分", "🗺️ Route, Energy Breakdown & Driving Scores"), 6),
 					makeGeomapPanel(7, tPair(l, "行驶轨迹地图 (OpenStreetMap · WGS-84)", "GPS Trajectory (OpenStreetMap · WGS-84)"),
 						tPair(l, "免 Key OpenStreetMap 底图，蓝色轨迹线 + 车速着色点，自动缩放到全程范围", "Key-free OpenStreetMap with blue route line and speed-colored points"),
-						grid(0, 10, 12, 12),
+						grid(0, 7, 12, 12),
 						fmt.Sprintf(`SELECT observed_at AS "%s", wgs84_lat AS latitude, wgs84_lon AS longitude, speed_kmh AS "%s", soc_percent AS "%s" FROM analytics.v_drive_positions WHERE %s AND wgs84_lat IS NOT NULL AND wgs84_lon IS NOT NULL ORDER BY observed_at;`,
 							tPair(l, "时间", "Time"), spdCol, socCol, tpc),
 						[]map[string]interface{}{
@@ -1226,19 +1299,9 @@ ORDER BY 5 ASC NULLS LAST LIMIT 20;`,
 							speedColoredMarkerLayer(tPair(l, "轨迹点(车速)", "Track Points"), spdCol, 6),
 						}),
 
-					makeTimeseriesPanel(8, tPair(l, "车速 (左轴) 与 SOC 电量 (右轴) · 仅实时采集", "Speed (Left) & SOC (Right) · Live Polls Only"),
-						tPair(l, "云端回补轨迹仅包含经纬度坐标；MiMate 实时轮询行程才会绘制车速与 SOC 曲线", "Cloud-backfilled tracks contain coordinates only; live-polled drives populate speed & SOC curves"),
-						grid(12, 10, 12, 12),
-						fmt.Sprintf(`SELECT observed_at AS time, speed_kmh AS "%s", soc_percent AS "%s" FROM analytics.v_drive_positions WHERE %s AND (speed_kmh IS NOT NULL OR soc_percent IS NOT NULL) ORDER BY observed_at;`,
-							spdCol, socCol, tpc),
-						"velocitykmh",
-						[]map[string]interface{}{
-							overrideAxisRight(socCol, "percent", fptr(0), fptr(100)),
-						}, "line", []string{"min", "mean", "max"}),
-
 					makePieChartPanel(9, tPair(l, "本次行程能耗构成（驱动 / 温控 / 设备 / 其他）", "Trip Energy Breakdown (Drive / HVAC / Device / Other)"),
 						tPair(l, "来自小米云端行程详情 energyPerformance", "From Xiaomi cloud trip detail energyPerformance"),
-						grid(0, 22, 12, 8),
+						grid(12, 7, 12, 6),
 						fmt.Sprintf(`WITH tr AS (
   SELECT driving_energy_pct, temp_ctrl_energy_pct, device_energy_pct, other_energy_pct
   FROM analytics.v_drives WHERE %s
@@ -1256,9 +1319,39 @@ UNION ALL SELECT '%s', other_energy_pct FROM tr WHERE COALESCE(other_energy_pct,
 
 					makeBarGaugePanel(10, tPair(l, "本次驾驶评分（安全 / 节能 / 舒适 / 智能 / 文明）", "Trip Driving Scores"),
 						tPair(l, "来自小米云端行程详情 drivingPerformance（0–100 分）", "From Xiaomi cloud trip detail drivingPerformance (0-100)"),
-						grid(12, 22, 12, 8),
+						grid(12, 13, 12, 6),
 						fmt.Sprintf(`SELECT elem->>'item' AS metric, (elem->>'score')::double precision AS value FROM analytics.v_drives, LATERAL jsonb_array_elements(COALESCE(driving_scores, '[]'::jsonb)) AS elem WHERE %s AND jsonb_typeof(driving_scores) = 'array';`, tc),
 						"", scoreThresholds, fptr(0), fptr(100), "gradient"),
+
+					makeRowPanel(302, tPair(l, "📋 行程摘要与实时曲线", "📋 Trip Summary & Live Curves"), 19),
+					makeTablePanel(6, tPair(l, "行程摘要", "Trip Summary"),
+						tPair(l, "当前所选行程的关键统计指标与能耗占比", "Key summary metrics and energy share for selected trip"),
+						grid(0, 20, 24, 4),
+						fmt.Sprintf(`SELECT id AS "ID", display_name AS "%s", started_at AS "%s", ended_at AS "%s", %s AS "%s", distance_km AS "%s", energy_used_kwh AS "%s", idle_energy_kwh AS "%s", avg_consumption AS "%s", driving_energy_pct AS "%s", temp_ctrl_energy_pct AS "%s", assisted_drive_km AS "%s", start_soc AS "%s", end_soc AS "%s", %s AS "%s" FROM analytics.v_drives WHERE %s;`,
+							tPair(l, "车辆", "Vehicle"), tPair(l, "开始时间", "Started At"), tPair(l, "结束时间", "Ended At"),
+							formatDurationSQL("duration_sec"), durCol,
+							tPair(l, "里程(km)", "Distance (km)"), tPair(l, "耗电(kWh)", "Energy (kWh)"), idleCol,
+							tPair(l, "电耗(kWh/100km)", "kWh/100km"), drivePctCol, hvacPctCol, tPair(l, "智驾(km)", "AD (km)"),
+							tPair(l, "出发SOC(%)", "Start SOC"), tPair(l, "到达SOC(%)", "End SOC"),
+							qualitySQL("quality", l), tPair(l, "质量", "Quality"), tc),
+						[]map[string]interface{}{
+							overrideWidth("ID", 64),
+							overrideUnit(tPair(l, "里程(km)", "Distance (km)"), " km"),
+							overrideUnit(tPair(l, "耗电(kWh)", "Energy (kWh)"), " kWh"),
+							overrideUnit(idleCol, " kWh"),
+							overrideUnit(drivePctCol, "percent"),
+							overrideUnit(hvacPctCol, "percent"),
+						}),
+
+					makeTimeseriesPanel(8, tPair(l, "车速 (左轴) 与 SOC 电量 (右轴) · 仅实时采集", "Speed (Left) & SOC (Right) · Live Polls Only"),
+						tPair(l, "云端回补轨迹仅包含经纬度坐标；MiMate 实时轮询行程才会绘制车速与 SOC 曲线", "Cloud-backfilled tracks contain coordinates only; live-polled drives populate speed & SOC curves"),
+						grid(0, 24, 24, 9),
+						fmt.Sprintf(`SELECT observed_at AS time, speed_kmh AS "%s", soc_percent AS "%s" FROM analytics.v_drive_positions WHERE %s AND (speed_kmh IS NOT NULL OR soc_percent IS NOT NULL) ORDER BY observed_at;`,
+							spdCol, socCol, tpc),
+						"velocitykmh",
+						[]map[string]interface{}{
+							overrideAxisRight(socCol, "percent", fptr(0), fptr(100)),
+						}, "line", []string{"min", "mean", "max"}),
 				}
 			},
 		},
@@ -1290,23 +1383,44 @@ UNION ALL SELECT '%s', other_energy_pct FROM tr WHERE COALESCE(other_energy_pct,
 					makeStatPanel(5, l, tPair(l, "平均度电成本", "Avg Unit Cost"), tPair(l, "总费用 / 总有效电量（配置围栏电价或补录实付后自动计算）", "Total cost divided by energy"), grid(18, 2, 6, 4),
 						fmt.Sprintf(`SELECT CASE WHEN SUM(effective_energy_kwh) > 0 THEN ROUND((SUM(effective_cost) / SUM(effective_energy_kwh))::numeric, 3) ELSE NULL END AS "Avg" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) AND effective_cost IS NOT NULL;`, vc), " ¥/kWh", nil, nil, nil, "value"),
 
+					makeRowPanel(401, tPair(l, "⚡ 充电趋势、来源与时段分布", "⚡ Charging Trend, Origin & Time Distribution"), 6),
 					makeTimeseriesPanel(6, tPair(l, "每日充电电量", "Daily Charging Energy"),
 						tPair(l, "按日汇总有效充电电量（跟随右上角时间范围）", "Charging energy grouped by day"),
-						grid(0, 6, 14, 8),
+						grid(0, 7, 14, 8),
 						fmt.Sprintf(`SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, COALESCE(SUM(effective_energy_kwh), 0) AS "%s" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;`,
 							tPair(l, "日充电量(kWh)", "Energy (kWh)"), vc),
 						" kWh", nil, "bars", []string{"sum", "mean", "max"}),
 
 					makePieChartPanel(7, tPair(l, "充电来源分布 (按桩/地点 · kWh)", "Charging Origin Share (kWh)"),
 						tPair(l, "优先按地理围栏与充电桩/超充站名归类，未关联时显示充电类型", "Grouped by geofence, wallbox name, supercharger station, or charge type"),
-						grid(14, 6, 10, 8),
+						grid(14, 7, 10, 8),
 						fmt.Sprintf(`SELECT %s AS metric, ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 2) AS value FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 2 DESC;`,
 							chargeOriginSQL(l), vc),
 						" kWh"),
 
+					makeGroupedBarChartPanel(9, tPair(l, "按小时充电启动分布 (0–23h · CST)", "Charging Start Hour (0-23h CST)"),
+						tPair(l, "检验是否集中在夜间低谷电价时段启动充电", "Shows whether sessions start during off-peak hours"),
+						grid(0, 15, 14, 8),
+						fmt.Sprintf(`SELECT hour_label AS "%s", COUNT(*) AS "%s", ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 1) AS "%s" FROM analytics.v_charge_time_stats WHERE %s AND $__timeFilter(started_at) GROUP BY hour_num, hour_label ORDER BY hour_num;`,
+							tPair(l, "小时", "Hour"), tPair(l, "次数", "Sessions"), tPair(l, "电量(kWh)", "Energy (kWh)"), vc),
+						""),
+
+					makeTablePanel(10, tPair(l, "单次充电量 Top 10", "Top 10 Charges by Energy"),
+						tPair(l, "按有效充入电量降序排行，点击 ID 查看详情", "Largest sessions by effective energy"),
+						grid(14, 15, 10, 8),
+						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", effective_energy_kwh AS "%s", effective_cost AS "%s", COALESCE(NULLIF(geofence_name, ''), NULLIF(location_name, ''), '-') AS "%s" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) AND effective_energy_kwh IS NOT NULL ORDER BY effective_energy_kwh DESC LIMIT 10;`,
+							tPair(l, "时间", "Started At"), tPair(l, "电量(kWh)", "Energy (kWh)"), tPair(l, "费用(¥)", "Cost (CNY)"), tPair(l, "地点", "Place"), vc),
+						[]map[string]interface{}{
+							overrideDataLink("ID", tPair(l, "查看充电详情", "Open Charging Detail"), drillURL),
+							overrideWidth("ID", 58),
+							overrideUnit(tPair(l, "电量(kWh)", "Energy (kWh)"), " kWh"),
+							overrideUnit(tPair(l, "费用(¥)", "Cost (CNY)"), "currencyRMB"),
+						}),
+
+					makeRowPanel(402, tPair(l, "📋 充电明细", "📋 Charging Sessions Log"), 23),
 					makeTablePanel(8, tPair(l, "充电记录（点击 ID 查看明细与曲线）", "Charging Sessions (Click ID for Detail)"),
 						tPair(l, "点击最左侧 ID 跳转至详情页查看关联桩记录、超充账单与曲线", "Click ID to open detail view"),
-						grid(0, 14, 24, 10),
+						grid(0, 24, 24, 10),
 						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", ended_at AS "%s", %s AS "%s", COALESCE(NULLIF(charge_type, ''), '-') AS "%s", effective_energy_kwh AS "%s", energy_input_kwh AS "%s", charge_loss_pct AS "%s", effective_cost AS "%s", COALESCE(NULLIF(geofence_name, ''), NULLIF(location_name, ''), '-') AS "%s", COALESCE(NULLIF(geofence_name, ''), '-') AS "%s", %s AS "%s" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;`,
 							tPair(l, "开始时间", "Started At"), tPair(l, "结束时间", "Ended At"),
 							formatDurationSQL("duration_sec"), durCol,
@@ -1453,41 +1567,17 @@ UNION ALL SELECT '%s', other_energy_pct FROM tr WHERE COALESCE(other_energy_pct,
 				totDayCol := tPair(l, "总里程(km)", "Total (km)")
 				return []map[string]interface{}{
 					makeGuidePanel(1, dashGuide(l, "06-efficiency")),
-					makeStatPanel(2, l, tPair(l, "累计智驾里程", "Latest Total AD"), "", grid(0, 2, 8, 4),
-						fmt.Sprintf(`SELECT total_mileage_km FROM analytics.v_ad_progress WHERE %s ORDER BY snapshot_date DESC LIMIT 1;`, vc), " km", nil, nil, nil, "value"),
-					makeStatPanel(3, l, tPair(l, "智驾活跃天数", "AD Active Days"), "", grid(8, 2, 8, 4),
-						fmt.Sprintf(`SELECT active_days FROM analytics.v_ad_progress WHERE %s ORDER BY snapshot_date DESC LIMIT 1;`, vc), "", nil, nil, nil, "value"),
-					makeStatPanel(4, l, tPair(l, "累计自动泊车", "Auto Parkings"), "", grid(16, 2, 8, 4),
-						fmt.Sprintf(`SELECT parking_count FROM analytics.v_ad_progress WHERE %s ORDER BY snapshot_date DESC LIMIT 1;`, vc), "", nil, nil, nil, "value"),
 
-					makeTimeseriesPanel(9, tPair(l, "近 30 天每日智驾里程 vs 人驾里程 & 智驾占比", "Daily Assisted vs Manual Driving & AD Ratio (30d)"),
-						tPair(l, "左轴为每日堆叠里程（智驾 + 人驾），右轴折线为智驾占比（%）", "Stacked daily AD + manual distance (left) with AD ratio % line (right)"),
-						grid(0, 6, 24, 9),
-						fmt.Sprintf(`SELECT day_ts AS time, ROUND(ad_mileage_km::numeric, 1) AS "%s", ROUND(human_mileage_km::numeric, 1) AS "%s", ROUND(ad_mileage_pct::numeric, 1) AS "%s" FROM analytics.v_daily_ad WHERE %s AND $__timeFilter(day_ts) ORDER BY stat_date;`,
-							adCol, humanCol, pctCol, vc),
-						" km",
-						[]map[string]interface{}{
-							overrideSeriesStack(adCol, "A"),
-							overrideSeriesStack(humanCol, "A"),
-							overrideSeriesLineRight(pctCol, "percent", fptr(0), fptr(100)),
-						}, "bars", []string{"mean", "max", "sum"}),
-
+					makeRowPanel(601, tPair(l, "⚡ 能耗深度分析", "⚡ Energy Consumption Analysis"), 2),
 					makeTimeseriesPanel(5, tPair(l, "月均百公里电耗 (kWh/100km)", "Monthly Avg Consumption (kWh/100km)"),
 						tPair(l, "数值越低表示能耗效率越高（跟随右上角时间范围）", "Lower values indicate higher efficiency"),
-						grid(0, 15, 12, 8),
+						grid(0, 3, 12, 8),
 						fmt.Sprintf(`SELECT month AS time, avg_kwh_per_100km AS "%s" FROM analytics.v_efficiency WHERE %s AND $__timeFilter(month) ORDER BY month;`,
 							tPair(l, "百公里电耗", "kWh/100km"), vc), " kWh/100km", nil, "line", []string{"min", "mean", "max"}),
 
-					makeGroupedBarChartPanel(6, tPair(l, "月度总里程 vs 智驾里程", "Monthly Distance vs AD"),
-						tPair(l, "对比每月官方总行驶距离与辅助驾驶里程（跟随右上角时间范围）", "Official total vs assisted driving distance per month"),
-						grid(12, 15, 12, 8),
-						fmt.Sprintf(`SELECT month_label AS "%s", ROUND(total_distance_km::numeric, 1) AS "%s", ROUND(total_assisted_km::numeric, 1) AS "%s" FROM analytics.v_efficiency WHERE %s AND $__timeFilter(month) ORDER BY month_label;`,
-							tPair(l, "月份", "Month"), tPair(l, "总里程(km)", "Total (km)"), tPair(l, "智驾里程(km)", "AD (km)"), vc),
-						" km"),
-
 					makeStackedBarChartPanel(10, tPair(l, "月度能耗构成（驱动 / 温控 / 设备 / 其他）", "Monthly Energy Breakdown (Drive / HVAC / Device / Other)"),
 						tPair(l, "优先使用小米月度统计，缺失时回退为当月行程平均值", "Official monthly stats when available, otherwise trip average"),
-						grid(0, 23, 12, 9),
+						grid(12, 3, 12, 8),
 						fmt.Sprintf(`SELECT month_label AS "%s", ROUND(COALESCE(driving_energy_pct, 0)::numeric, 1) AS "%s", ROUND(COALESCE(temp_ctrl_energy_pct, 0)::numeric, 1) AS "%s", ROUND(COALESCE(device_energy_pct, 0)::numeric, 1) AS "%s", ROUND(COALESCE(other_energy_pct, 0)::numeric, 1) AS "%s" FROM analytics.v_efficiency WHERE %s AND $__timeFilter(month) AND (COALESCE(driving_energy_pct, 0) + COALESCE(temp_ctrl_energy_pct, 0) + COALESCE(device_energy_pct, 0) + COALESCE(other_energy_pct, 0)) > 0 ORDER BY month_label;`,
 							tPair(l, "月份", "Month"),
 							tPair(l, "驱动(%)", "Drive (%)"),
@@ -1497,9 +1587,50 @@ UNION ALL SELECT '%s', other_energy_pct FROM tr WHERE COALESCE(other_energy_pct,
 							vc),
 						"percent", fptr(100)),
 
+					makeGroupedBarChartPanel(12, tPair(l, "均速区间 vs 百公里电耗", "Consumption by Speed Band"),
+						tPair(l, "筛选里程 ≥ 2km 的行程，对比不同均速下的平均百公里电耗", "Trips >= 2km grouped by average speed band"),
+						grid(0, 11, 12, 8),
+						fmt.Sprintf(`SELECT speed_band AS "%s", ROUND(AVG(avg_consumption)::numeric, 1) AS "%s", ROUND(AVG(driving_energy_pct)::numeric, 1) AS "%s" FROM analytics.v_efficiency_correlation WHERE %s AND speed_band IS NOT NULL GROUP BY speed_band_order, speed_band ORDER BY speed_band_order;`,
+							tPair(l, "均速区间", "Speed Band"), tPair(l, "百公里电耗", "kWh/100km"), tPair(l, "驱动占比(%)", "Drive (%)"), vc),
+						""),
+
+					makeGroupedBarChartPanel(13, tPair(l, "室外温度 vs 百公里电耗（实时采集行程）", "Consumption by Outside Temp (Live Polls)"),
+						tPair(l, "关联行程起止 ±30 分钟内的车外温度采样，分析冬季/夏季温控开销", "Matches outside temp samples within +/-30 min of live trips"),
+						grid(12, 11, 12, 8),
+						fmt.Sprintf(`SELECT temp_band AS "%s", ROUND(AVG(avg_consumption)::numeric, 1) AS "%s", ROUND(AVG(temp_ctrl_energy_pct)::numeric, 1) AS "%s" FROM analytics.v_efficiency_correlation WHERE %s AND temp_band IS NOT NULL GROUP BY temp_band_order, temp_band ORDER BY temp_band_order;`,
+							tPair(l, "室外温度", "Outside Temp"), tPair(l, "百公里电耗", "kWh/100km"), tPair(l, "温控占比(%)", "HVAC (%)"), vc),
+						""),
+
+					makeRowPanel(602, tPair(l, "🧭 智驾里程与等级统计", "🧭 Assisted Driving Statistics"), 19),
+					makeStatPanel(2, l, tPair(l, "累计智驾里程", "Latest Total AD"), "", grid(0, 20, 8, 4),
+						fmt.Sprintf(`SELECT total_mileage_km FROM analytics.v_ad_progress WHERE %s ORDER BY snapshot_date DESC LIMIT 1;`, vc), " km", nil, nil, nil, "value"),
+					makeStatPanel(3, l, tPair(l, "智驾活跃天数", "AD Active Days"), "", grid(8, 20, 8, 4),
+						fmt.Sprintf(`SELECT active_days FROM analytics.v_ad_progress WHERE %s ORDER BY snapshot_date DESC LIMIT 1;`, vc), "", nil, nil, nil, "value"),
+					makeStatPanel(4, l, tPair(l, "累计自动泊车", "Auto Parkings"), "", grid(16, 20, 8, 4),
+						fmt.Sprintf(`SELECT parking_count FROM analytics.v_ad_progress WHERE %s ORDER BY snapshot_date DESC LIMIT 1;`, vc), "", nil, nil, nil, "value"),
+
+					makeTimeseriesPanel(9, tPair(l, "近 30 天每日智驾里程 vs 人驾里程 & 智驾占比", "Daily Assisted vs Manual Driving & AD Ratio (30d)"),
+						tPair(l, "左轴为每日堆叠里程（智驾 + 人驾），右轴折线为智驾占比（%）", "Stacked daily AD + manual distance (left) with AD ratio % line (right)"),
+						grid(0, 24, 24, 9),
+						fmt.Sprintf(`SELECT day_ts AS time, ROUND(ad_mileage_km::numeric, 1) AS "%s", ROUND(human_mileage_km::numeric, 1) AS "%s", ROUND(ad_mileage_pct::numeric, 1) AS "%s" FROM analytics.v_daily_ad WHERE %s AND $__timeFilter(day_ts) ORDER BY stat_date;`,
+							adCol, humanCol, pctCol, vc),
+						" km",
+						[]map[string]interface{}{
+							overrideSeriesStack(adCol, "A"),
+							overrideSeriesStack(humanCol, "A"),
+							overrideSeriesLineRight(pctCol, "percent", fptr(0), fptr(100)),
+						}, "bars", []string{"mean", "max", "sum"}),
+
+					makeGroupedBarChartPanel(6, tPair(l, "月度总里程 vs 智驾里程", "Monthly Distance vs AD"),
+						tPair(l, "对比每月官方总行驶距离与辅助驾驶里程（跟随右上角时间范围）", "Official total vs assisted driving distance per month"),
+						grid(0, 33, 12, 8),
+						fmt.Sprintf(`SELECT month_label AS "%s", ROUND(total_distance_km::numeric, 1) AS "%s", ROUND(total_assisted_km::numeric, 1) AS "%s" FROM analytics.v_efficiency WHERE %s AND $__timeFilter(month) ORDER BY month_label;`,
+							tPair(l, "月份", "Month"), tPair(l, "总里程(km)", "Total (km)"), tPair(l, "智驾里程(km)", "AD (km)"), vc),
+						" km"),
+
 					makePieChartPanel(7, tPair(l, "智驾里程构成 (最新快照)", "AD Tier Breakdown (Latest)"),
 						tPair(l, "按互斥的细分智驾等级拆分（HNOA + CNOA = NOA，不重复统计）", "Mutually exclusive leaf tiers (HNOA, CNOA, LCC, ACC; omits aggregate NOA)"),
-						grid(12, 23, 12, 9),
+						grid(12, 33, 12, 8),
 						fmt.Sprintf(`WITH latest AS (SELECT * FROM analytics.v_ad_progress WHERE %s ORDER BY snapshot_date DESC LIMIT 1)
 SELECT 'HNOA' AS metric, COALESCE(hnoa_mileage_km, 0) AS value FROM latest
 UNION ALL SELECT 'CNOA', COALESCE(cnoa_mileage_km, 0) FROM latest
@@ -1509,7 +1640,7 @@ UNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;`, vc),
 
 					makeTablePanel(11, tPair(l, "近 30 天每日智驾明细", "Daily Assisted Driving Detail (30d)"),
 						tPair(l, "来自小米云端 getVehicleAdPeriodData dayAdData", "From Xiaomi cloud getVehicleAdPeriodData dayAdData"),
-						grid(0, 32, 12, 8),
+						grid(0, 41, 12, 8),
 						fmt.Sprintf(`SELECT stat_date AS "%s", ROUND(total_mileage_km::numeric, 1) AS "%s", ROUND(ad_mileage_km::numeric, 1) AS "%s", ROUND(human_mileage_km::numeric, 1) AS "%s", ROUND(ad_mileage_pct::numeric, 1) AS "%s" FROM analytics.v_daily_ad WHERE %s ORDER BY stat_date DESC LIMIT 35;`,
 							tPair(l, "日期", "Date"), totDayCol, adCol, humanCol, pctCol, vc),
 						[]map[string]interface{}{
@@ -1521,24 +1652,10 @@ UNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;`, vc),
 
 					makeTablePanel(8, tPair(l, "智驾累计里程快照", "Assisted Driving Cumulative Snapshots"),
 						tPair(l, "来自云端智驾统计快照", "Historical assisted driving snapshots"),
-						grid(12, 32, 12, 8),
+						grid(12, 41, 12, 8),
 						fmt.Sprintf(`SELECT snapshot_date AS "%s", active_days AS "%s", total_mileage_km AS "%s", hnoa_mileage_km AS "HNOA(km)", cnoa_mileage_km AS "CNOA(km)", noa_mileage_km AS "NOA(km)", lcc_mileage_km AS "LCC(km)", acc_mileage_km AS "ACC(km)", parking_count AS "%s" FROM analytics.v_ad_progress WHERE %s ORDER BY snapshot_date DESC LIMIT 60;`,
 							tPair(l, "日期", "Date"), tPair(l, "活跃天数", "Active Days"),
 							tPair(l, "累计智驾(km)", "Total AD (km)"), tPair(l, "自动泊车(次)", "Auto Parkings"), vc), nil),
-
-					makeGroupedBarChartPanel(12, tPair(l, "均速区间 vs 百公里电耗", "Consumption by Speed Band"),
-						tPair(l, "筛选里程 ≥ 2km 的行程，对比不同均速下的平均百公里电耗", "Trips >= 2km grouped by average speed band"),
-						grid(0, 40, 12, 8),
-						fmt.Sprintf(`SELECT speed_band AS "%s", ROUND(AVG(avg_consumption)::numeric, 1) AS "%s", ROUND(AVG(driving_energy_pct)::numeric, 1) AS "%s" FROM analytics.v_efficiency_correlation WHERE %s AND speed_band IS NOT NULL GROUP BY speed_band_order, speed_band ORDER BY speed_band_order;`,
-							tPair(l, "均速区间", "Speed Band"), tPair(l, "百公里电耗", "kWh/100km"), tPair(l, "驱动占比(%)", "Drive (%)"), vc),
-						""),
-
-					makeGroupedBarChartPanel(13, tPair(l, "室外温度 vs 百公里电耗（实时采集行程）", "Consumption by Outside Temp (Live Polls)"),
-						tPair(l, "关联行程起止 ±30 分钟内的车外温度采样，分析冬季/夏季温控开销", "Matches outside temp samples within +/-30 min of live trips"),
-						grid(12, 40, 12, 8),
-						fmt.Sprintf(`SELECT temp_band AS "%s", ROUND(AVG(avg_consumption)::numeric, 1) AS "%s", ROUND(AVG(temp_ctrl_energy_pct)::numeric, 1) AS "%s" FROM analytics.v_efficiency_correlation WHERE %s AND temp_band IS NOT NULL GROUP BY temp_band_order, temp_band ORDER BY temp_band_order;`,
-							tPair(l, "室外温度", "Outside Temp"), tPair(l, "百公里电耗", "kWh/100km"), tPair(l, "温控占比(%)", "HVAC (%)"), vc),
-						""),
 				}
 			},
 		},
@@ -1560,18 +1677,10 @@ UNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;`, vc),
 				socCol := tPair(l, "电量(%)", "SOC (%)")
 				return []map[string]interface{}{
 					makeGuidePanel(1, dashGuide(l, "07-battery")),
-					makeStatPanel(2, l, tPair(l, "左前胎压 (FL)", "Tire FL"), "", grid(0, 2, 6, 4),
-						fmt.Sprintf(`SELECT tire_fl_bar FROM analytics.v_latest_states WHERE %s ORDER BY observed_at DESC LIMIT 1;`, vc), "pressurebar", tireThresholds, nil, nil, "value"),
-					makeStatPanel(3, l, tPair(l, "右前胎压 (FR)", "Tire FR"), "", grid(6, 2, 6, 4),
-						fmt.Sprintf(`SELECT tire_fr_bar FROM analytics.v_latest_states WHERE %s ORDER BY observed_at DESC LIMIT 1;`, vc), "pressurebar", tireThresholds, nil, nil, "value"),
-					makeStatPanel(4, l, tPair(l, "左后胎压 (RL)", "Tire RL"), "", grid(12, 2, 6, 4),
-						fmt.Sprintf(`SELECT tire_rl_bar FROM analytics.v_latest_states WHERE %s ORDER BY observed_at DESC LIMIT 1;`, vc), "pressurebar", tireThresholds, nil, nil, "value"),
-					makeStatPanel(5, l, tPair(l, "右后胎压 (RR)", "Tire RR"), "", grid(18, 2, 6, 4),
-						fmt.Sprintf(`SELECT tire_rr_bar FROM analytics.v_latest_states WHERE %s ORDER BY observed_at DESC LIMIT 1;`, vc), "pressurebar", tireThresholds, nil, nil, "value"),
-
+					makeRowPanel(701, tPair(l, "🔋 续航与电量趋势", "🔋 Range & Battery Trends"), 2),
 					makeTimeseriesPanel(6, tPair(l, "续航里程 (左轴) 与 SOC 电量 (右轴)", "Range (Left) & SOC (Right)"),
 						tPair(l, "对比表显动态续航、CLTC 标准续航与 SOC", "Compares dynamic range, CLTC range, and SOC"),
-						grid(0, 6, 12, 9),
+						grid(0, 3, 12, 9),
 						fmt.Sprintf(`SELECT observed_at AS time, range_km AS "%s", standard_range_km AS "CLTC(km)", soc_percent AS "%s" FROM analytics.v_states WHERE %s AND $__timeFilter(observed_at) ORDER BY observed_at;`,
 							tPair(l, "动态续航(km)", "Dynamic Range (km)"), socCol, vc),
 						" km",
@@ -1581,14 +1690,24 @@ UNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;`, vc),
 
 					makeTimeseriesPanel(7, tPair(l, "估算满电续航趋势 (SOC ≥ 20%)", "Est. Full-Charge Range Trend (SOC ≥ 20%)"),
 						tPair(l, "仅供参考季节与校准趋势，不代表电池真实 SOH", "Trend only; not true BMS SOH"),
-						grid(12, 6, 12, 9),
+						grid(12, 3, 12, 9),
 						fmt.Sprintf(`SELECT observed_at AS time, (range_km / NULLIF(soc_percent / 100.0, 0)) AS "%s" FROM analytics.v_states WHERE %s AND $__timeFilter(observed_at) AND soc_percent >= 20 AND range_km > 0 ORDER BY observed_at;`,
 							tPair(l, "估算满电续航(km)", "Est. Full Range (km)"), vc),
 						" km", nil, "line", []string{"min", "mean", "max"}),
 
+					makeRowPanel(702, tPair(l, "🛞 四轮胎压监测", "🛞 Tire Pressure Monitoring"), 12),
+					makeStatPanel(2, l, tPair(l, "左前胎压 (FL)", "Tire FL"), "", grid(0, 13, 6, 4),
+						fmt.Sprintf(`SELECT tire_fl_bar FROM analytics.v_latest_states WHERE %s ORDER BY observed_at DESC LIMIT 1;`, vc), "pressurebar", tireThresholds, nil, nil, "value"),
+					makeStatPanel(3, l, tPair(l, "右前胎压 (FR)", "Tire FR"), "", grid(6, 13, 6, 4),
+						fmt.Sprintf(`SELECT tire_fr_bar FROM analytics.v_latest_states WHERE %s ORDER BY observed_at DESC LIMIT 1;`, vc), "pressurebar", tireThresholds, nil, nil, "value"),
+					makeStatPanel(4, l, tPair(l, "左后胎压 (RL)", "Tire RL"), "", grid(12, 13, 6, 4),
+						fmt.Sprintf(`SELECT tire_rl_bar FROM analytics.v_latest_states WHERE %s ORDER BY observed_at DESC LIMIT 1;`, vc), "pressurebar", tireThresholds, nil, nil, "value"),
+					makeStatPanel(5, l, tPair(l, "右后胎压 (RR)", "Tire RR"), "", grid(18, 13, 6, 4),
+						fmt.Sprintf(`SELECT tire_rr_bar FROM analytics.v_latest_states WHERE %s ORDER BY observed_at DESC LIMIT 1;`, vc), "pressurebar", tireThresholds, nil, nil, "value"),
+
 					makeTimeseriesPanel(8, tPair(l, "四轮胎压历史曲线 (bar)", "Tire Pressure History (bar)"),
 						tPair(l, "追踪左前 / 右前 / 左后 / 右后胎压变化（Y 轴锁定 1.8–3.2 bar）", "Tracks FL / FR / RL / RR tire pressures (Y-axis 1.8–3.2 bar)"),
-						grid(0, 15, 24, 10),
+						grid(0, 17, 24, 9),
 						fmt.Sprintf(`SELECT observed_at AS time, tire_fl_bar AS "%s", tire_fr_bar AS "%s", tire_rl_bar AS "%s", tire_rr_bar AS "%s" FROM analytics.v_states WHERE %s AND $__timeFilter(observed_at) ORDER BY observed_at;`,
 							tPair(l, "左前(FL)", "FL"), tPair(l, "右前(FR)", "FR"), tPair(l, "左后(RL)", "RL"), tPair(l, "右后(RR)", "RR"), vc),
 						"pressurebar",
@@ -1628,9 +1747,10 @@ UNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;`, vc),
 					makeStatPanel(4, l, tPair(l, "哨兵累计运行时长", "Total Sentry Hours"), tPair(l, "哨兵模式处于开启状态的累计时长", "Total Sentry Mode active hours"), grid(16, 2, 8, 5),
 						fmt.Sprintf(`SELECT ROUND((COALESCE(SUM(sentry_active_sec), 0) / 3600.0)::numeric, 1) AS "Sentry" FROM analytics.v_vampire_drain WHERE %s AND $__timeFilter(started_at);`, vc), " h", nil, nil, nil, "value"),
 
+					makeRowPanel(801, tPair(l, "🌙 静置掉电与哨兵趋势", "🌙 Standby Drain & Sentry Trends"), 7),
 					makeTablePanel(5, tPair(l, "哨兵开启 vs 自然静置 掉电对比", "Sentry ON vs Natural Standby Drain"),
 						tPair(l, "直观看清哨兵模式每小时多消耗多少电量", "Average hourly SOC drop by mode"),
-						grid(0, 7, 12, 6),
+						grid(0, 8, 12, 6),
 						fmt.Sprintf(`SELECT CASE WHEN sentry_enabled THEN '%s' ELSE '%s' END AS "%s", COUNT(*) AS "%s", ROUND((COALESCE(SUM(duration_sec), 0) / 3600.0)::numeric, 2) AS "%s", ROUND(COALESCE(AVG(soc_lost_pct / NULLIF(duration_sec / 3600.0, 0)), 0)::numeric, 3) AS "%s", ROUND(COALESCE(SUM(energy_lost_kwh), 0)::numeric, 2) AS "%s" FROM analytics.v_vampire_drain WHERE %s AND $__timeFilter(started_at) AND soc_lost_pct IS NOT NULL GROUP BY sentry_enabled ORDER BY sentry_enabled DESC;`,
 							tPair(l, "哨兵开启", "Sentry ON"), tPair(l, "自然静置", "Natural Standby"),
 							tPair(l, "模式", "Mode"), tPair(l, "次数", "Sessions"),
@@ -1640,14 +1760,22 @@ UNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;`, vc),
 
 					makeTimeseriesPanel(6, tPair(l, "单次停车电量损耗 (%)", "Parking SOC Lost (%)"),
 						tPair(l, "每次停车期间损失的 SOC 百分比", "SOC lost per parking session"),
-						grid(12, 7, 12, 6),
+						grid(12, 8, 12, 6),
 						fmt.Sprintf(`SELECT started_at AS time, soc_lost_pct AS "%s" FROM analytics.v_vampire_drain WHERE %s AND $__timeFilter(started_at) AND soc_lost_pct IS NOT NULL ORDER BY started_at;`,
 							tPair(l, "损耗电量(%)", "SOC Lost (%)"), vc),
 						"percent", nil, "bars", []string{"sum", "mean", "max"}),
 
+					makeTimeseriesPanel(8, tPair(l, "每日哨兵触发次数趋势", "Daily Sentry Events"),
+						tPair(l, "来自小米云端哨兵统计，配合上方停车掉电排查高耗电时段", "Daily sentry trigger counts from cloud stats"),
+						grid(0, 14, 24, 7),
+						fmt.Sprintf(`SELECT day_ts AS time, sentry_day_count AS "%s" FROM analytics.v_vehicle_daily_metrics WHERE %s AND sentry_day_count IS NOT NULL AND $__timeFilter(day_ts) ORDER BY stat_date;`,
+							tPair(l, "触发次数", "Events"), vc),
+						"", nil, "bars", []string{"sum", "max", "mean"}),
+
+					makeRowPanel(802, tPair(l, "📋 停车会话明细", "📋 Parking Sessions Log"), 21),
 					makeTablePanel(7, tPair(l, "停车明细", "Parking Sessions"),
 						tPair(l, "每段停车的起始/结束 SOC、车位与地理围栏", "Per-session parking duration, sentry time, SOC drop, and location"),
-						grid(0, 13, 24, 9),
+						grid(0, 22, 24, 9),
 						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", ended_at AS "%s", %s AS "%s", %s AS "%s", %s AS "%s", start_soc AS "%s", end_soc AS "%s", soc_lost_pct AS "%s", range_lost_km AS "%s", COALESCE(NULLIF(parking_spot, ''), '-') AS "%s", COALESCE(NULLIF(geofence_name, ''), '-') AS "%s" FROM analytics.v_vampire_drain WHERE %s AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;`,
 							tPair(l, "开始时间", "Started At"), tPair(l, "结束时间", "Ended At"),
 							formatDurationSQL("duration_sec"), durCol,
@@ -1661,13 +1789,6 @@ UNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;`, vc),
 							overrideWidth(tPair(l, "开始时间", "Started At"), 155),
 							overrideWidth(tPair(l, "结束时间", "Ended At"), 155),
 						}),
-
-					makeTimeseriesPanel(8, tPair(l, "每日哨兵触发次数趋势", "Daily Sentry Events"),
-						tPair(l, "来自小米云端哨兵统计，配合上方停车掉电排查高耗电时段", "Daily sentry trigger counts from cloud stats"),
-						grid(0, 22, 24, 7),
-						fmt.Sprintf(`SELECT day_ts AS time, sentry_day_count AS "%s" FROM analytics.v_vehicle_daily_metrics WHERE %s AND sentry_day_count IS NOT NULL AND $__timeFilter(day_ts) ORDER BY stat_date;`,
-							tPair(l, "触发次数", "Events"), vc),
-						"", nil, "bars", []string{"sum", "max", "mean"}),
 				}
 			},
 		},
@@ -1697,36 +1818,47 @@ UNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;`, vc),
 					makeStatPanel(8, l, tPair(l, "已记录地点", "Places Visited"), "", grid(18, 2, 6, 4),
 						fmt.Sprintf(`SELECT COUNT(DISTINCT place_name) AS "Places" FROM analytics.v_visited_places WHERE %s;`, vc), "", nil, nil, nil, "value"),
 
+					makeRowPanel(901, tPair(l, "🗺️ 全历史行驶足迹热力图与常去地点", "🗺️ Footprint Heatmap & Top Places"), 6),
+					makeGeomapPanel(11, tPair(l, "全历史行驶足迹热力图 (OpenStreetMap · WGS-84)", "All-Time Driving Footprint Heatmap (OpenStreetMap · WGS-84)"),
+						tPair(l, "按 ~110m 网格聚合全部历史轨迹点，圆点大小与颜色表示经过频次（最多展示前 2500 个热点网格）", "Aggregates all historical GPS tracks into ~110m cells sized and colored by visit frequency"),
+						grid(0, 7, 24, 11),
+						fmt.Sprintf(`SELECT wgs84_lat AS latitude, wgs84_lon AS longitude, hit_count AS "%s", trip_count AS "%s" FROM analytics.v_footprint_heatmap WHERE %s ORDER BY hit_count DESC LIMIT 2500;`,
+							tPair(l, "经过频次", "Hits"), tPair(l, "涉及行程", "Trips"), vc),
+						[]map[string]interface{}{
+							densityMarkerLayer(tPair(l, "足迹密度", "Density"), tPair(l, "经过频次", "Hits")),
+						}),
+
 					makeHorizBarChartPanel(9, tPair(l, "常去地点排行 (Top 15)", "Top Visited Places (Top 15)"),
 						tPair(l, "优先显示围栏名，其次 OSM 地址（区·街道/地标）", "Prioritizes geofence names, then OSM district · road/POI"),
-						grid(0, 6, 12, 9),
+						grid(0, 18, 12, 9),
 						fmt.Sprintf(`SELECT place_name AS "%s", SUM(visit_count) AS "%s" FROM analytics.v_visited_places WHERE %s GROUP BY place_name ORDER BY 2 DESC LIMIT 15;`,
 							tPair(l, "地点", "Place"), tPair(l, "到访次数", "Visits"), vc)),
 
+					makeHorizBarChartPanel(10, tPair(l, "常去区县排行 (Top 12)", "Top Visited Districts (Top 12)"),
+						tPair(l, "按区县维度聚合抵达次数", "Arrivals grouped by district"),
+						grid(12, 18, 12, 9),
+						fmt.Sprintf(`SELECT district AS "%s", SUM(visit_count) AS "%s" FROM analytics.v_visited_districts WHERE %s GROUP BY district ORDER BY 2 DESC LIMIT 12;`,
+							tPair(l, "区县", "District"), tPair(l, "到访次数", "Visits"), vc)),
+
+					makeHorizBarChartPanel(5, tPair(l, "常去城市排行 (Top 12)", "Top Visited Cities (Top 12)"),
+						tPair(l, "按城市维度聚合抵达次数", "Sorted by total arrivals"),
+						grid(0, 27, 12, 8),
+						fmt.Sprintf(`SELECT city AS "%s", visit_count AS "%s" FROM analytics.v_footprint WHERE %s ORDER BY visit_count DESC LIMIT 12;`,
+							tPair(l, "城市", "City"), tPair(l, "到访次数", "Visits"), vc)),
+
 					makeGeomapPanel(4, tPair(l, "最新车辆位置 (OpenStreetMap · WGS-84)", "Latest Vehicle Positions (OpenStreetMap · WGS-84)"),
 						tPair(l, "免 Key OpenStreetMap 底图标记车辆最新坐标", "Key-free OpenStreetMap showing latest coordinates"),
-						grid(12, 6, 12, 9),
+						grid(12, 27, 12, 8),
 						fmt.Sprintf(`SELECT display_name AS "%s", wgs84_lat AS latitude, wgs84_lon AS longitude FROM analytics.v_latest_states WHERE %s AND wgs84_lat IS NOT NULL AND wgs84_lon IS NOT NULL;`,
 							tPair(l, "车辆", "Vehicle"), vc),
 						[]map[string]interface{}{
 							markerLayer(tPair(l, "车辆位置", "Vehicle"), "blue", 10),
 						}),
 
-					makeHorizBarChartPanel(10, tPair(l, "常去区县排行 (Top 12)", "Top Visited Districts (Top 12)"),
-						tPair(l, "按区县维度聚合抵达次数", "Arrivals grouped by district"),
-						grid(0, 15, 12, 7),
-						fmt.Sprintf(`SELECT district AS "%s", SUM(visit_count) AS "%s" FROM analytics.v_visited_districts WHERE %s GROUP BY district ORDER BY 2 DESC LIMIT 12;`,
-							tPair(l, "区县", "District"), tPair(l, "到访次数", "Visits"), vc)),
-
-					makeHorizBarChartPanel(5, tPair(l, "常去城市排行 (Top 12)", "Top Visited Cities (Top 12)"),
-						tPair(l, "按城市维度聚合抵达次数", "Sorted by total arrivals"),
-						grid(12, 15, 12, 7),
-						fmt.Sprintf(`SELECT city AS "%s", visit_count AS "%s" FROM analytics.v_footprint WHERE %s ORDER BY visit_count DESC LIMIT 12;`,
-							tPair(l, "城市", "City"), tPair(l, "到访次数", "Visits"), vc)),
-
+					makeRowPanel(902, tPair(l, "🔔 车辆消息与通知", "🔔 Vehicle Messages & Notifications"), 35),
 					makeTablePanel(6, tPair(l, "车辆消息与 OTA 事件", "Recent Vehicle & OTA Events"),
 						tPair(l, "包括 OTA 升级提醒、哨兵告警及云端通知（已过滤 HTML 标签）", "Includes OTA updates, sentry alerts, and cloud inbox messages (HTML stripped)"),
-						grid(0, 22, 24, 9),
+						grid(0, 36, 24, 9),
 						fmt.Sprintf(`SELECT occurred_at AS "%s", %s AS "%s", %s AS "%s", title AS "%s", %s AS "%s" FROM analytics.v_vehicle_events WHERE %s ORDER BY occurred_at DESC LIMIT 50;`,
 							tPair(l, "发生时间", "Time"),
 							eventSourceSQL("source", l), tPair(l, "来源", "Source"),
@@ -1739,15 +1871,92 @@ UNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;`, vc),
 							overrideWidth(tPair(l, "分类", "Category"), 95),
 							overrideWidth(tPair(l, "标题", "Title"), 140),
 						}),
+				}
+			},
+		},
 
-					makeGeomapPanel(11, tPair(l, "全历史行驶足迹热力图 (OpenStreetMap · WGS-84)", "All-Time Driving Footprint Heatmap (OpenStreetMap · WGS-84)"),
-						tPair(l, "按 ~110m 网格聚合全部历史轨迹点，圆点大小与颜色表示经过频次（最多展示前 2500 个热点网格）", "Aggregates all historical GPS tracks into ~110m cells sized and colored by visit frequency"),
-						grid(0, 31, 24, 11),
-						fmt.Sprintf(`SELECT wgs84_lat AS latitude, wgs84_lon AS longitude, hit_count AS "%s", trip_count AS "%s" FROM analytics.v_footprint_heatmap WHERE %s ORDER BY hit_count DESC LIMIT 2500;`,
-							tPair(l, "经过频次", "Hits"), tPair(l, "涉及行程", "Trips"), vc),
+		// 11 · Timeline, OTA & Mileage
+		{
+			Slug:  "11-timeline-ota",
+			Tags:  []string{"timeline", "ota", "mileage"},
+			Title: locText{ZH: "11 · 时间轴与 OTA 历程", EN: "11 · Timeline & OTA"},
+			Time:  [2]string{"now-30d", "now"},
+			Ref:   "5m",
+			Vars:  []string{"vehicle"},
+			Guide: locText{
+				ZH: "**时间轴与 OTA 历程（对标 TeslaMate Timeline / Updates / Mileage）**：上方用色带展示**行驶 / 充电 / 静置 / 休眠状态时间轴**及统一行程/充电流水；中部追踪**每个 OTA 软件版本停留天数、行驶里程与百公里电耗对比**；底部展示**累计里程增长曲线**。",
+				EN: "**Timeline & OTA**: Mirrors TeslaMate's Timeline, Updates, and Mileage views — continuous collector state timeline, unified drive/charge ledger, OTA firmware version history with cross-version consumption comparison, and cumulative odometer curve.",
+			},
+			Panels: func(l lang, _, _ string) []map[string]interface{} {
+				vc := vehicleCond("vehicle_id")
+				return []map[string]interface{}{
+					makeGuidePanel(1, dashGuide(l, "11-timeline-ota")),
+
+					makeRowPanel(1101, tPair(l, "⏱️ 车辆状态时间轴与统一流水 (Timeline)", "⏱️ State Timeline & Activity Log"), 2),
+					makeStateTimelinePanel(2, tPair(l, "采集与车辆状态时间轴", "Vehicle & Collector State Timeline"),
+						tPair(l, "连续展示行驶 / 充电 / 静置 / 等待休眠 / 休眠挂起区间（跟随右上角时间范围）", "Continuous timeline of Driving / Charging / Idle / SleepPending / Suspended"),
+						grid(0, 3, 24, 6),
+						fmt.Sprintf(`SELECT started_at AS time, collector_state AS "%s" FROM analytics.v_state_timeline WHERE %s AND $__timeFilter(started_at) ORDER BY started_at;`,
+							tPair(l, "状态", "State"), vc)),
+
+					makeTablePanel(3, tPair(l, "统一行程与充电流水", "Unified Drives & Charges Timeline"),
+						tPair(l, "按时间倒序合并展示所有行驶与充电记录", "Chronological combined log of drives and charging sessions"),
+						grid(0, 9, 24, 10),
+						fmt.Sprintf(`SELECT started_at AS "%s", CASE event_type WHEN 'drive' THEN '%s' ELSE '%s' END AS "%s", detail_id AS "ID", %s AS "%s", ROUND(distance_km::numeric, 1) AS "%s", ROUND(energy_kwh::numeric, 2) AS "%s", ROUND(cost_rmb::numeric, 2) AS "%s", summary AS "%s" FROM analytics.v_timeline WHERE %s AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 60;`,
+							tPair(l, "开始时间", "Started At"),
+							tPair(l, "🚗 行驶", "🚗 Drive"), tPair(l, "⚡ 充电", "⚡ Charge"),
+							tPair(l, "类型", "Type"),
+							formatDurationSQL("duration_sec"), tPair(l, "时长", "Duration"),
+							tPair(l, "里程(km)", "Distance (km)"), tPair(l, "电量(kWh)", "Energy (kWh)"),
+							tPair(l, "费用(¥)", "Cost (CNY)"), tPair(l, "路线 / 地点", "Route / Place"), vc),
 						[]map[string]interface{}{
-							densityMarkerLayer(tPair(l, "足迹密度", "Density"), tPair(l, "经过频次", "Hits")),
+							overrideWidth(tPair(l, "开始时间", "Started At"), 155),
+							overrideWidth(tPair(l, "类型", "Type"), 85),
+							overrideWidth("ID", 64),
+							overrideUnit(tPair(l, "里程(km)", "Distance (km)"), " km"),
+							overrideUnit(tPair(l, "电量(kWh)", "Energy (kWh)"), " kWh"),
+							overrideUnit(tPair(l, "费用(¥)", "Cost (CNY)"), "currencyRMB"),
 						}),
+
+					makeRowPanel(1102, tPair(l, "⬆️ OTA 软件更新历程与跨版本对比 (Updates)", "⬆️ OTA Update History & Comparison"), 19),
+					makeStringStatPanel(4, tPair(l, "当前固件版本", "Current Version"), "", grid(0, 20, 8, 4),
+						fmt.Sprintf(`SELECT version AS "Version" FROM analytics.v_software_updates WHERE %s ORDER BY detected_at DESC LIMIT 1;`, vc)),
+					makeStatPanel(5, l, tPair(l, "已记录版本数", "Versions Logged"), "", grid(8, 20, 8, 4),
+						fmt.Sprintf(`SELECT COUNT(*) AS "Count" FROM analytics.v_software_updates WHERE %s;`, vc), "", nil, nil, nil, "value"),
+					makeStatPanel(6, l, tPair(l, "当前版本停留天数", "Days on Current"), "", grid(16, 20, 8, 4),
+						fmt.Sprintf(`SELECT days_on_version AS "Days" FROM analytics.v_software_updates WHERE %s ORDER BY detected_at DESC LIMIT 1;`, vc), " d", nil, nil, nil, "value"),
+
+					makeGroupedBarChartPanel(7, tPair(l, "跨版本百公里电耗与智驾占比对比", "Avg Consumption & AD Ratio by Version"),
+						tPair(l, "对比不同软件版本期间的实际百公里电耗与智驾占比", "Compare kWh/100km and AD ratio across firmware versions"),
+						grid(0, 24, 12, 8),
+						fmt.Sprintf(`SELECT version AS "%s", ROUND(COALESCE(avg_kwh_per_100km, 0)::numeric, 1) AS "%s", ROUND(COALESCE(ad_ratio_pct, 0)::numeric, 1) AS "%s" FROM analytics.v_software_updates WHERE %s ORDER BY detected_at ASC;`,
+							tPair(l, "版本", "Version"), tPair(l, "百公里电耗", "kWh/100km"), tPair(l, "智驾占比(%)", "AD (%)"), vc),
+						""),
+
+					makeTablePanel(8, tPair(l, "OTA 软件更新历史", "Software Update History"),
+						tPair(l, "记录每次观测到的新版本、里程节点、停留天数与版本期间行驶统计", "Tracks each firmware version, odometer, duration, and trip stats"),
+						grid(12, 24, 12, 8),
+						fmt.Sprintf(`SELECT version AS "%s", detected_at AS "%s", days_on_version AS "%s", ROUND(odometer_km::numeric, 1) AS "%s", trip_count AS "%s", ROUND(distance_km::numeric, 1) AS "%s", avg_kwh_per_100km AS "%s", ad_ratio_pct AS "%s", COALESCE(NULLIF(release_notes, ''), '-') AS "%s" FROM analytics.v_software_updates WHERE %s ORDER BY detected_at DESC LIMIT 30;`,
+							tPair(l, "版本", "Version"), tPair(l, "首次观测", "Detected At"),
+							tPair(l, "停留(天)", "Days"), tPair(l, "里程节点(km)", "Odometer"),
+							tPair(l, "行程数", "Drives"), tPair(l, "版本里程(km)", "Distance"),
+							tPair(l, "百公里电耗", "kWh/100km"), tPair(l, "智驾占比(%)", "AD (%)"),
+							tPair(l, "更新说明", "Notes"), vc),
+						[]map[string]interface{}{
+							overrideWidth(tPair(l, "首次观测", "Detected At"), 155),
+							overrideUnit(tPair(l, "停留(天)", "Days"), " d"),
+							overrideUnit(tPair(l, "里程节点(km)", "Odometer"), " km"),
+							overrideUnit(tPair(l, "版本里程(km)", "Distance"), " km"),
+							overrideUnit(tPair(l, "智驾占比(%)", "AD (%)"), "percent"),
+						}),
+
+					makeRowPanel(1103, tPair(l, "🏆 累计里程趋势 (Mileage)", "🏆 Cumulative Odometer Growth"), 32),
+					makeTimeseriesPanel(9, tPair(l, "每日最高表显总里程 (km)", "Daily Max Odometer (km)"),
+						tPair(l, "追踪车辆长期里程累积走势", "Long-term cumulative mileage trend"),
+						grid(0, 33, 24, 8),
+						fmt.Sprintf(`SELECT date_trunc('day', observed_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, MAX(odometer_km) AS "%s" FROM analytics.v_states WHERE %s AND odometer_km IS NOT NULL AND $__timeFilter(observed_at) GROUP BY 1 ORDER BY 1;`,
+							tPair(l, "总里程(km)", "Odometer (km)"), vc),
+						" km", nil, "line", []string{"min", "max", "lastNotNull"}),
 				}
 			},
 		},
@@ -1836,7 +2045,7 @@ func buildDashboard(spec dashSpec, l lang) map[string]interface{} {
 		"tags":          tags,
 		"timezone":      "browser",
 		"schemaVersion": 39,
-		"version":       9,
+		"version":       10,
 		"refresh":       spec.Ref,
 		"editable":      false,
 		"graphTooltip":  1,
@@ -1864,12 +2073,13 @@ func replaceSolidBG(v interface{}) map[string]interface{} {
 
 func main() {
 	baseDir := filepath.Join("grafana", "dashboards")
+	specs := allSpecs()
 	for _, l := range []lang{langZH, langEN} {
 		outDir := filepath.Join(baseDir, string(l))
 		if err := os.MkdirAll(outDir, 0o755); err != nil {
 			panic(err)
 		}
-		for _, spec := range allSpecs() {
+		for _, spec := range specs {
 			doc := buildDashboard(spec, l)
 			raw, err := json.MarshalIndent(doc, "", "  ")
 			if err != nil {
@@ -1885,5 +2095,5 @@ func main() {
 			}
 		}
 	}
-	fmt.Println("Generated 20 bilingual MiMate Grafana dashboards (zh-CN + en, v4 visuals).")
+	fmt.Printf("Generated %d bilingual MiMate Grafana dashboards (zh-CN + en, v4 visuals).\n", len(specs)*2)
 }

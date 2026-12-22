@@ -70,6 +70,15 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
+      "title": "⏱️ Timeline/OTA",
+      "type": "link",
+      "url": "/d/mimate-en-11-timeline-ota?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": false,
       "title": "🩺 Health",
       "type": "link",
       "url": "/d/mimate-en-10-system-health"
@@ -263,6 +272,19 @@
       "type": "stat"
     },
     {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 7
+      },
+      "id": 801,
+      "panels": [],
+      "title": "🌙 Standby Drain \u0026 Sentry Trends",
+      "type": "row"
+    },
+    {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
@@ -291,7 +313,7 @@
         "h": 6,
         "w": 12,
         "x": 0,
-        "y": 7
+        "y": 8
       },
       "id": 5,
       "options": {
@@ -338,7 +360,7 @@
         "h": 6,
         "w": 12,
         "x": 12,
-        "y": 7
+        "y": 8
       },
       "id": 6,
       "options": {
@@ -366,6 +388,74 @@
       ],
       "title": "Parking SOC Lost (%)",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Daily sentry trigger counts from cloud stats",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 78,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        }
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 14
+      },
+      "id": 8,
+      "options": {
+        "legend": {
+          "calcs": [
+            "sum",
+            "max",
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT day_ts AS time, sentry_day_count AS \"Events\" FROM analytics.v_vehicle_daily_metrics WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND sentry_day_count IS NOT NULL AND $__timeFilter(day_ts) ORDER BY stat_date;",
+          "refId": "A"
+        }
+      ],
+      "title": "Daily Sentry Events",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 21
+      },
+      "id": 802,
+      "panels": [],
+      "title": "📋 Parking Sessions Log",
+      "type": "row"
     },
     {
       "datasource": {
@@ -420,7 +510,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 13
+        "y": 22
       },
       "id": 7,
       "options": {
@@ -439,61 +529,6 @@
       ],
       "title": "Parking Sessions",
       "type": "table"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
-      "description": "Daily sentry trigger counts from cloud stats",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 78,
-            "gradientMode": "opacity",
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never",
-            "spanNulls": true
-          }
-        }
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 24,
-        "x": 0,
-        "y": 22
-      },
-      "id": 8,
-      "options": {
-        "legend": {
-          "calcs": [
-            "sum",
-            "max",
-            "mean"
-          ],
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
-        {
-          "format": "time_series",
-          "rawSql": "SELECT day_ts AS time, sentry_day_count AS \"Events\" FROM analytics.v_vehicle_daily_metrics WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND sentry_day_count IS NOT NULL AND $__timeFilter(day_ts) ORDER BY stat_date;",
-          "refId": "A"
-        }
-      ],
-      "title": "Daily Sentry Events",
-      "type": "timeseries"
     }
   ],
   "refresh": "5m",
@@ -534,5 +569,5 @@
   "timezone": "browser",
   "title": "08 · Parking \u0026 Drain",
   "uid": "mimate-en-08-parking-drain",
-  "version": 9
+  "version": 10
 }

@@ -134,6 +134,7 @@ type Store interface {
 	UpsertServiceReminders(ctx context.Context, vehicleID int64, items []provider.ServiceReminder) error
 	UpsertEquityPackages(ctx context.Context, vehicleID int64, items []provider.EquityPackage) error
 	UpsertVehicleDailyMetrics(ctx context.Context, vehicleID int64, rec VehicleDailyMetricsRecord) error
+	UpsertSoftwareUpdate(ctx context.Context, vehicleID int64, version, releaseNotes string, detectedAt time.Time) error
 	UpsertVehicleEvents(ctx context.Context, vehicleID *int64, source string, events []VehicleEventRecord) (int, error)
 	UpsertParkingPhotoMeta(ctx context.Context, vehicleID int64, photos []provider.ParkingPhoto) (int, error)
 
@@ -1479,6 +1480,38 @@ func (r *PGRepo) UpsertVehicleDailyMetrics(ctx context.Context, vehicleID int64,
 		rec.SentryDayCount, rec.SentryTotalCount,
 	)
 	return err
+}
+
+// UpsertSoftwareUpdate idempotently records an observed vehicle OTA firmware version
+// along with the latest cached odometer reading and keeps core.vehicles.ota_version fresh.
+func (r *PGRepo) UpsertSoftwareUpdate(ctx context.Context, vehicleID int64, version, releaseNotes string, detectedAt time.Time) error {
+	version = strings.TrimSpace(version)
+	if vehicleID <= 0 || version == "" {
+		return nil
+	}
+	if detectedAt.IsZero() {
+		detectedAt = time.Now().UTC()
+	}
+	var odo *float64
+	var odoVal float64
+	if err := r.pool.QueryRow(ctx, `
+		SELECT odometer_km FROM core.telemetry_samples
+		WHERE vehicle_id = $1 AND odometer_km IS NOT NULL
+		ORDER BY observed_at DESC LIMIT 1`, vehicleID).Scan(&odoVal); err == nil {
+		odo = &odoVal
+	}
+	if _, err := r.pool.Exec(ctx, `
+		INSERT INTO core.software_updates (vehicle_id, version, detected_at, odometer_km, release_notes, source)
+		VALUES ($1, $2, $3, $4, $5, 'ota_sync')
+		ON CONFLICT (vehicle_id, version) DO UPDATE SET
+			release_notes = COALESCE(NULLIF(EXCLUDED.release_notes, ''), core.software_updates.release_notes)`,
+		vehicleID, version, detectedAt.UTC(), odo, strings.TrimSpace(releaseNotes)); err != nil {
+		return err
+	}
+	_, _ = r.pool.Exec(ctx, `
+		UPDATE core.vehicles SET ota_version = $2, updated_at = now()
+		WHERE id = $1 AND ota_version IS DISTINCT FROM $2`, vehicleID, version)
+	return nil
 }
 
 // RepairGCJ02CloudHistoryOnce performs a one-time idempotent GCJ-02 -> WGS-84
