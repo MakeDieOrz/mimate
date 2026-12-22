@@ -191,3 +191,32 @@ func TestMatchAdminDistrictDatasetAndLookup(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchAdminDistrictByText(t *testing.T) {
+	cases := []struct {
+		name     string
+		text     string
+		cityHint string
+		wantCity string
+		wantDist string
+		wantOK   bool
+	}{
+		{"bj_full_addr", "北京市海淀区中关村", "", "北京市", "海淀区", true},
+		{"bj_with_hint", "丰台区科技园", "北京市", "北京市", "丰台区", true},
+		{"disambig_bj_chaoyang", "朝阳区望京", "北京市", "北京市", "朝阳区", true},
+		{"disambig_cc_chaoyang", "朝阳区红旗街", "长春市", "长春市", "朝阳区", true},
+		{"ambiguous_without_city", "朝阳区某路", "", "", "", false},
+		{"unique_district_only", "浦东新区世纪大道", "", "上海市", "浦东新区", true},
+		{"empty_text", "", "北京市", "", "", false},
+		{"unknown_text", "火星基地一号", "", "", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := MatchAdminDistrictByText(tc.text, tc.cityHint)
+		if ok != tc.wantOK {
+			t.Fatalf("%s: got ok=%v want %v (%+v)", tc.name, ok, tc.wantOK, got)
+		}
+		if ok && (got.City != tc.wantCity || got.District != tc.wantDist) {
+			t.Fatalf("%s: got %s/%s want %s/%s", tc.name, got.City, got.District, tc.wantCity, tc.wantDist)
+		}
+	}
+}

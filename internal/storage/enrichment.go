@@ -3,12 +3,9 @@ package storage
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"strings"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/mimate/mimate/internal/billing"
 	"github.com/mimate/mimate/internal/geo"
@@ -125,9 +122,52 @@ func ComputeChargeCost(
 	return bd, true
 }
 
-// resolveAddress looks up a ~110m WGS-84 grid cell in core.addresses first, and
-// falls back to the configured rate-limited Nominatim client within budget.
-func (r *PGRepo) resolveAddress(ctx context.Context, lat, lon float64, budget *int) (geo.ResolvedAddress, bool) {
+const nominatimMaxConsecutiveErrs = 2
+
+type nominatimBreaker struct {
+	budget          int
+	consecutiveErrs int
+	maxConsecutive  int
+	open            bool
+}
+
+func newNominatimBreaker(budget, maxConsecutive int) *nominatimBreaker {
+	if maxConsecutive <= 0 {
+		maxConsecutive = nominatimMaxConsecutiveErrs
+	}
+	return &nominatimBreaker{budget: budget, maxConsecutive: maxConsecutive}
+}
+
+func (b *nominatimBreaker) canCall() bool {
+	return b != nil && !b.open && b.budget > 0
+}
+
+func (b *nominatimBreaker) consume() {
+	if b != nil && b.budget > 0 {
+		b.budget--
+	}
+}
+
+func (b *nominatimBreaker) recordSuccess() {
+	if b != nil {
+		b.consecutiveErrs = 0
+	}
+}
+
+func (b *nominatimBreaker) recordError() bool {
+	if b == nil {
+		return false
+	}
+	b.consecutiveErrs++
+	if !b.open && b.consecutiveErrs >= b.maxConsecutive {
+		b.open = true
+		return true
+	}
+	return false
+}
+
+// lookupCachedAddress reads a ~110m WGS-84 grid cell strictly from core.addresses (no HTTP).
+func (r *PGRepo) lookupCachedAddress(ctx context.Context, lat, lon float64) (geo.ResolvedAddress, bool) {
 	key := geo.GridKey(lat, lon)
 	var cached geo.ResolvedAddress
 	err := r.pool.QueryRow(ctx, `
@@ -138,20 +178,13 @@ func (r *PGRepo) resolveAddress(ctx context.Context, lat, lon float64, budget *i
 		&cached.Province, &cached.City, &cached.District,
 		&cached.Road, &cached.POIName, &cached.Source,
 	)
-	if err == nil && cached.ShortName != "" {
+	if err == nil && (cached.ShortName != "" || cached.District != "") {
 		return cached, true
 	}
+	return geo.ResolvedAddress{}, false
+}
 
-	g := r.getGeocoder()
-	if g == nil || budget == nil || *budget <= 0 {
-		return geo.ResolvedAddress{}, false
-	}
-	*budget--
-	resolved, rerr := g.Reverse(ctx, lat, lon)
-	if rerr != nil {
-		slog.Warn("nominatim_reverse_failed", "module", "reconciler", "err", rerr.Error())
-		return geo.ResolvedAddress{}, false
-	}
+func (r *PGRepo) upsertAddressCache(ctx context.Context, lat, lon float64, resolved geo.ResolvedAddress) {
 	_, _ = r.pool.Exec(ctx, `
 		INSERT INTO core.addresses (
 			grid_key, wgs84_lat, wgs84_lon, display_name, short_name,
@@ -170,14 +203,25 @@ func (r *PGRepo) resolveAddress(ctx context.Context, lat, lon float64, budget *i
 		resolved.GridKey, lat, lon, resolved.DisplayName, resolved.ShortName,
 		resolved.Province, resolved.City, resolved.District, resolved.Road, resolved.POIName, resolved.Source,
 	)
-	slog.Debug("nominatim_reverse_ok", "module", "reconciler", "district", resolved.District)
-	return resolved, resolved.ShortName != "" || resolved.District != ""
 }
 
-// RecalculateEnrichment tags historical trips, parking sessions, and charging sessions
-// with configured geofences, offline China province/city divisions, cached OSM Nominatim
-// district/street addresses, and piecewise TOU electricity costs (leaving user/bill manual_cost untouched).
-func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, error) {
+func (r *PGRepo) lookupNearestTelemetryCoord(ctx context.Context, vehicleID int64, target time.Time, window time.Duration) (float64, float64, bool) {
+	var lat, lon float64
+	err := r.pool.QueryRow(ctx, `
+		SELECT wgs84_lat, wgs84_lon
+		FROM core.telemetry_samples
+		WHERE vehicle_id = $1
+		  AND wgs84_lat IS NOT NULL AND wgs84_lon IS NOT NULL
+		  AND observed_at BETWEEN $2 AND $3
+		ORDER BY ABS(EXTRACT(EPOCH FROM (observed_at - $4::timestamptz)))
+		LIMIT 1`, vehicleID, target.Add(-window), target.Add(window), target).Scan(&lat, &lon)
+	return lat, lon, err == nil
+}
+
+// RecalculateOfflineEnrichment performs Phase 1 enrichment using zero outbound network calls:
+// geofences, offline China province/city/district lookup (coords + text fallback), cached
+// core.addresses, and piecewise TOU/annual-tier billing. Safe to run synchronously on boot or HTTP requests.
+func (r *PGRepo) RecalculateOfflineEnrichment(ctx context.Context) (EnrichmentReport, error) {
 	_, _ = r.RepairGCJ02CloudHistoryOnce(ctx)
 	var rep EnrichmentReport
 	fences, err := r.ListGeofences(ctx)
@@ -197,50 +241,69 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 		fencePlan[f.ID] = f.TariffPlanID
 	}
 
-	geocoderBudget := 25
-	hasGeocoder := r.getGeocoder() != nil
-
-	// 1. Enrich trips missing geofence, city, district, or (when geocoder enabled) street/district address.
+	// 1. Enrich trips offline (trip_positions -> telemetry_samples -> cached addresses -> text district fallback).
 	tRows, err := r.pool.Query(ctx, `
-		SELECT id
+		SELECT id, vehicle_id, started_at, ended_at,
+		       COALESCE(start_city, ''), COALESCE(end_city, ''),
+		       COALESCE(start_address, ''), COALESCE(end_address, '')
 		FROM core.trips
 		WHERE ($1::boolean AND (start_geofence_id IS NULL OR end_geofence_id IS NULL))
 		   OR end_city IS NULL OR end_city = ''
 		   OR end_district IS NULL OR end_district = ''
 		   OR start_district IS NULL OR start_district = ''
-		   OR ($2::boolean AND (end_address IS NULL OR end_address = '' OR start_address IS NULL OR start_address = ''))
-		ORDER BY started_at DESC`, len(fences) > 0, hasGeocoder)
+		   OR end_address IS NULL OR end_address = ''
+		   OR start_address IS NULL OR start_address = ''
+		ORDER BY started_at DESC`, len(fences) > 0)
 	if err != nil {
 		return rep, err
 	}
-	var tripIDs []int64
+	type tripCandidate struct {
+		id         int64
+		vehicleID  int64
+		startedAt  time.Time
+		endedAt    *time.Time
+		startCity  string
+		endCity    string
+		startAddr  string
+		endAddr    string
+	}
+	var trips []tripCandidate
 	for tRows.Next() {
-		var id int64
-		if err := tRows.Scan(&id); err != nil {
+		var tc tripCandidate
+		if err := tRows.Scan(&tc.id, &tc.vehicleID, &tc.startedAt, &tc.endedAt, &tc.startCity, &tc.endCity, &tc.startAddr, &tc.endAddr); err != nil {
 			tRows.Close()
 			return rep, err
 		}
-		tripIDs = append(tripIDs, id)
+		trips = append(trips, tc)
 	}
 	tRows.Close()
 
-	for _, tid := range tripIDs {
+	for _, tc := range trips {
 		var sLat, sLon, eLat, eLon float64
-		errS := r.pool.QueryRow(ctx, `
+		hasStart := r.pool.QueryRow(ctx, `
 			SELECT wgs84_lat, wgs84_lon FROM core.trip_positions
-			WHERE trip_id = $1 ORDER BY observed_at ASC, id ASC LIMIT 1`, tid).Scan(&sLat, &sLon)
-		errE := r.pool.QueryRow(ctx, `
-			SELECT wgs84_lat, wgs84_lon FROM core.trip_positions
-			WHERE trip_id = $1 ORDER BY observed_at DESC, id DESC LIMIT 1`, tid).Scan(&eLat, &eLon)
-		if errors.Is(errS, pgx.ErrNoRows) && errors.Is(errE, pgx.ErrNoRows) {
-			continue
+			WHERE trip_id = $1 ORDER BY observed_at ASC, id ASC LIMIT 1`, tc.id).Scan(&sLat, &sLon) == nil
+		if !hasStart {
+			sLat, sLon, hasStart = r.lookupNearestTelemetryCoord(ctx, tc.vehicleID, tc.startedAt, 15*time.Minute)
 		}
+
+		hasEnd := r.pool.QueryRow(ctx, `
+			SELECT wgs84_lat, wgs84_lon FROM core.trip_positions
+			WHERE trip_id = $1 ORDER BY observed_at DESC, id DESC LIMIT 1`, tc.id).Scan(&eLat, &eLon) == nil
+		if !hasEnd {
+			endRef := tc.startedAt
+			if tc.endedAt != nil && !tc.endedAt.IsZero() {
+				endRef = *tc.endedAt
+			}
+			eLat, eLon, hasEnd = r.lookupNearestTelemetryCoord(ctx, tc.vehicleID, endRef, 15*time.Minute)
+		}
+
 		var sgID, egID *int64
 		var sProv, sCity, sCode, sDist, sAddr string
 		var eProv, eCity, eCode, eDist, eAddr string
-		if errS == nil {
+		if hasStart {
 			sgID = matchGeofenceID(sLat, sLon, fences)
-			if adm, ok := geo.MatchAdminDivision(sLat, sLon, ""); ok {
+			if adm, ok := geo.MatchAdminDivision(sLat, sLon, tc.startAddr); ok {
 				sProv, sCity, sCode = adm.Province, adm.City, adm.Adcode
 			}
 			if dist, ok := geo.MatchAdminDistrict(sLat, sLon, sCity); ok {
@@ -255,7 +318,7 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 					sCode = dist.Adcode
 				}
 			}
-			if addr, ok := r.resolveAddress(ctx, sLat, sLon, &geocoderBudget); ok {
+			if addr, ok := r.lookupCachedAddress(ctx, sLat, sLon); ok {
 				if addr.Province != "" {
 					sProv = addr.Province
 				}
@@ -270,9 +333,28 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 				}
 			}
 		}
-		if errE == nil {
+		if sDist == "" {
+			cityHint := sCity
+			if cityHint == "" {
+				cityHint = tc.startCity
+			}
+			if dist, ok := geo.MatchAdminDistrictByText(tc.startAddr, cityHint); ok {
+				sDist = dist.District
+				if sProv == "" {
+					sProv = dist.Province
+				}
+				if sCity == "" {
+					sCity = dist.City
+				}
+				if sCode == "" && dist.Adcode != "" {
+					sCode = dist.Adcode
+				}
+			}
+		}
+
+		if hasEnd {
 			egID = matchGeofenceID(eLat, eLon, fences)
-			if adm, ok := geo.MatchAdminDivision(eLat, eLon, ""); ok {
+			if adm, ok := geo.MatchAdminDivision(eLat, eLon, tc.endAddr); ok {
 				eProv, eCity, eCode = adm.Province, adm.City, adm.Adcode
 			}
 			if dist, ok := geo.MatchAdminDistrict(eLat, eLon, eCity); ok {
@@ -287,7 +369,7 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 					eCode = dist.Adcode
 				}
 			}
-			if addr, ok := r.resolveAddress(ctx, eLat, eLon, &geocoderBudget); ok {
+			if addr, ok := r.lookupCachedAddress(ctx, eLat, eLon); ok {
 				if addr.Province != "" {
 					eProv = addr.Province
 				}
@@ -302,6 +384,31 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 				}
 			}
 		}
+		if eDist == "" {
+			cityHint := eCity
+			if cityHint == "" {
+				cityHint = tc.endCity
+			}
+			if dist, ok := geo.MatchAdminDistrictByText(tc.endAddr, cityHint); ok {
+				eDist = dist.District
+				if eProv == "" {
+					eProv = dist.Province
+				}
+				if eCity == "" {
+					eCity = dist.City
+				}
+				if eCode == "" && dist.Adcode != "" {
+					eCode = dist.Adcode
+				}
+			}
+		}
+
+		if sgID == nil && egID == nil &&
+			sProv == "" && sCity == "" && sCode == "" && sDist == "" && sAddr == "" &&
+			eProv == "" && eCity == "" && eCode == "" && eDist == "" && eAddr == "" {
+			continue
+		}
+
 		tag, uerr := r.pool.Exec(ctx, `
 			UPDATE core.trips
 			SET start_geofence_id = COALESCE(start_geofence_id, $2),
@@ -331,7 +438,7 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 			      (COALESCE(end_district, '') = '' AND $12 <> '') OR
 			      (COALESCE(end_address, '') = '' AND $13 <> '')
 			  )`,
-			tid, sgID, egID, sProv, sCity, sCode, sDist, sAddr, eProv, eCity, eCode, eDist, eAddr)
+			tc.id, sgID, egID, sProv, sCity, sCode, sDist, sAddr, eProv, eCity, eCode, eDist, eAddr)
 		if uerr == nil && tag.RowsAffected() > 0 {
 			rep.TripsEnriched++
 		}
@@ -375,21 +482,21 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 		}
 	}
 
-	// 3. Enrich charging sessions: backfill coords (telemetry -> prior trip end),
-	//    match geofence, reverse-geocode missing location_name, and calculate TOU cost.
+	// 3. Enrich charging sessions offline: backfill coords (telemetry -> prior trip end),
+	//    match geofence, lookup cached location_name, and calculate TOU/annual-tier cost.
 	type chargeRow struct {
-		id              int64
-		vehicleID       int64
-		startedAt       time.Time
-		endedAt         *time.Time
-		durSec          int
-		energyKWh       float64
-		lat             *float64
-		lon             *float64
-		geofenceID      *int64
-		locName         string
-		hasManual       bool
-		wallboxPlanID   *int64
+		id            int64
+		vehicleID     int64
+		startedAt     time.Time
+		endedAt       *time.Time
+		durSec        int
+		energyKWh     float64
+		lat           *float64
+		lon           *float64
+		geofenceID    *int64
+		locName       string
+		hasManual     bool
+		wallboxPlanID *int64
 	}
 	cRows, err := r.pool.Query(ctx, `
 		SELECT c.id, c.vehicle_id, c.started_at, c.ended_at, COALESCE(c.duration_sec, 0),
@@ -431,22 +538,10 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 		lat, lon := c.lat, c.lon
 		hadCoords := lat != nil && lon != nil
 		if !hadCoords {
-			winStart := c.startedAt.Add(-30 * time.Minute)
-			winEnd := c.startedAt.Add(30 * time.Minute)
-			var tLat, tLon float64
-			if err := r.pool.QueryRow(ctx, `
-				SELECT wgs84_lat, wgs84_lon
-				FROM core.telemetry_samples
-				WHERE vehicle_id = $1
-				  AND wgs84_lat IS NOT NULL AND wgs84_lon IS NOT NULL
-				  AND observed_at BETWEEN $2 AND $3
-				ORDER BY ABS(EXTRACT(EPOCH FROM (observed_at - $4::timestamptz)))
-				LIMIT 1`, c.vehicleID, winStart, winEnd, c.startedAt).Scan(&tLat, &tLon); err == nil {
+			if tLat, tLon, ok := r.lookupNearestTelemetryCoord(ctx, c.vehicleID, c.startedAt, 30*time.Minute); ok {
 				lat, lon = &tLat, &tLon
 			}
 		}
-		// Fallback for historical cloud charging sessions: find the last GPS point of
-		// the most recent trip ending within [started_at - 2h, started_at + 15m].
 		if lat == nil || lon == nil {
 			tripWinStart := c.startedAt.Add(-2 * time.Hour)
 			tripWinEnd := c.startedAt.Add(15 * time.Minute)
@@ -478,7 +573,7 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 			}
 			newLoc := strings.TrimSpace(c.locName)
 			if newLoc == "" {
-				if addr, ok := r.resolveAddress(ctx, *lat, *lon, &geocoderBudget); ok && addr.ShortName != "" {
+				if addr, ok := r.lookupCachedAddress(ctx, *lat, *lon); ok && addr.ShortName != "" {
 					newLoc = addr.ShortName
 				}
 			}
@@ -504,7 +599,6 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 		if c.hasManual || c.energyKWh <= 0 {
 			continue
 		}
-		// Priority: direct wallbox charger tariff binding > matched geofence tariff binding.
 		planIDPtr := c.wallboxPlanID
 		if planIDPtr == nil && gid != nil {
 			planIDPtr = fencePlan[*gid]
@@ -517,7 +611,6 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 			continue
 		}
 
-		// Load live charging power samples if present.
 		sRows, serr := r.pool.Query(ctx, `
 			SELECT observed_at, power_kw
 			FROM core.charging_samples
@@ -566,6 +659,150 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 
 	r.reconcileParkingSessions(ctx)
 
+	return rep, nil
+}
+
+// EnrichAddressesOnline performs Phase 2 bounded reverse-geocoding via Nominatim
+// with a consecutive-failure circuit breaker so unreachable endpoints abort quickly.
+func (r *PGRepo) EnrichAddressesOnline(ctx context.Context, maxRequests int) int {
+	g := r.getGeocoder()
+	if g == nil || maxRequests <= 0 {
+		return 0
+	}
+	br := newNominatimBreaker(maxRequests, nominatimMaxConsecutiveErrs)
+	updated := 0
+
+	fetchOnline := func(lat, lon float64) (geo.ResolvedAddress, bool) {
+		if cached, ok := r.lookupCachedAddress(ctx, lat, lon); ok {
+			return cached, true
+		}
+		if !br.canCall() || ctx.Err() != nil {
+			return geo.ResolvedAddress{}, false
+		}
+		br.consume()
+		resolved, rerr := g.Reverse(ctx, lat, lon)
+		if rerr != nil {
+			slog.Warn("nominatim_reverse_failed", "module", "reconciler", "err", rerr.Error())
+			if br.recordError() {
+				slog.Warn("nominatim_circuit_open", "module", "reconciler", "consecutive_errors", br.consecutiveErrs)
+			}
+			return geo.ResolvedAddress{}, false
+		}
+		br.recordSuccess()
+		r.upsertAddressCache(ctx, lat, lon, resolved)
+		slog.Debug("nominatim_reverse_ok", "module", "reconciler", "district", resolved.District)
+		return resolved, resolved.ShortName != "" || resolved.District != ""
+	}
+
+	tRows, err := r.pool.Query(ctx, `
+		SELECT id
+		FROM core.trips
+		WHERE (end_address IS NULL OR end_address = '' OR start_address IS NULL OR start_address = '')
+		  AND EXISTS (SELECT 1 FROM core.trip_positions tp WHERE tp.trip_id = core.trips.id)
+		ORDER BY started_at DESC
+		LIMIT $1`, maxRequests)
+	if err == nil {
+		var tripIDs []int64
+		for tRows.Next() {
+			var id int64
+			if tRows.Scan(&id) == nil {
+				tripIDs = append(tripIDs, id)
+			}
+		}
+		tRows.Close()
+
+		for _, tid := range tripIDs {
+			if !br.canCall() || ctx.Err() != nil {
+				break
+			}
+			var sLat, sLon, eLat, eLon float64
+			errS := r.pool.QueryRow(ctx, `
+				SELECT wgs84_lat, wgs84_lon FROM core.trip_positions
+				WHERE trip_id = $1 ORDER BY observed_at ASC, id ASC LIMIT 1`, tid).Scan(&sLat, &sLon)
+			errE := r.pool.QueryRow(ctx, `
+				SELECT wgs84_lat, wgs84_lon FROM core.trip_positions
+				WHERE trip_id = $1 ORDER BY observed_at DESC, id DESC LIMIT 1`, tid).Scan(&eLat, &eLon)
+			var sProv, sCity, sDist, sAddr string
+			var eProv, eCity, eDist, eAddr string
+			if errS == nil && br.canCall() {
+				if addr, ok := fetchOnline(sLat, sLon); ok {
+					sProv, sCity, sDist, sAddr = addr.Province, addr.City, addr.District, addr.ShortName
+				}
+			}
+			if errE == nil && br.canCall() {
+				if addr, ok := fetchOnline(eLat, eLon); ok {
+					eProv, eCity, eDist, eAddr = addr.Province, addr.City, addr.District, addr.ShortName
+				}
+			}
+			if sProv == "" && sCity == "" && sDist == "" && sAddr == "" &&
+				eProv == "" && eCity == "" && eDist == "" && eAddr == "" {
+				continue
+			}
+			tag, uerr := r.pool.Exec(ctx, `
+				UPDATE core.trips
+				SET start_province = COALESCE(NULLIF(start_province, ''), NULLIF($2, '')),
+				    start_city     = COALESCE(NULLIF(start_city, ''), NULLIF($3, '')),
+				    start_district = COALESCE(NULLIF(start_district, ''), NULLIF($4, '')),
+				    start_address  = COALESCE(NULLIF(start_address, ''), NULLIF($5, '')),
+				    end_province   = COALESCE(NULLIF(end_province, ''), NULLIF($6, '')),
+				    end_city       = COALESCE(NULLIF(end_city, ''), NULLIF($7, '')),
+				    end_district   = COALESCE(NULLIF(end_district, ''), NULLIF($8, '')),
+				    end_address    = COALESCE(NULLIF(end_address, ''), NULLIF($9, ''))
+				WHERE id = $1`, tid, sProv, sCity, sDist, sAddr, eProv, eCity, eDist, eAddr)
+			if uerr == nil && tag.RowsAffected() > 0 {
+				updated++
+			}
+		}
+	}
+
+	if br.canCall() && ctx.Err() == nil {
+		cRows, cerr := r.pool.Query(ctx, `
+			SELECT id, wgs84_lat, wgs84_lon
+			FROM core.charging_sessions
+			WHERE wgs84_lat IS NOT NULL AND wgs84_lon IS NOT NULL
+			  AND (location_name IS NULL OR location_name = '')
+			ORDER BY started_at DESC
+			LIMIT 5`)
+		if cerr == nil {
+			type cCoord struct {
+				id       int64
+				lat, lon float64
+			}
+			var cList []cCoord
+			for cRows.Next() {
+				var c cCoord
+				if cRows.Scan(&c.id, &c.lat, &c.lon) == nil {
+					cList = append(cList, c)
+				}
+			}
+			cRows.Close()
+			for _, c := range cList {
+				if !br.canCall() || ctx.Err() != nil {
+					break
+				}
+				if addr, ok := fetchOnline(c.lat, c.lon); ok && addr.ShortName != "" {
+					tag, uerr := r.pool.Exec(ctx, `
+						UPDATE core.charging_sessions
+						SET location_name = COALESCE(NULLIF(location_name, ''), NULLIF($2, ''))
+						WHERE id = $1`, c.id, addr.ShortName)
+					if uerr == nil && tag.RowsAffected() > 0 {
+						updated++
+					}
+				}
+			}
+		}
+	}
+	return updated
+}
+
+// RecalculateEnrichment runs offline-first enrichment immediately followed by
+// bounded Nominatim reverse-geocoding with a consecutive-failure circuit breaker.
+func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, error) {
+	rep, err := r.RecalculateOfflineEnrichment(ctx)
+	if err != nil {
+		return rep, err
+	}
+	r.EnrichAddressesOnline(ctx, 15)
 	return rep, nil
 }
 

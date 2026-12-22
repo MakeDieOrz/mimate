@@ -238,6 +238,17 @@ func cmdServe(ctx context.Context, args []string) error {
 					} else if repaired > 0 {
 						slog.Info("gcj02_repair_done", "module", "boot", "rows", repaired)
 					}
+					if rep, eerr := repo.RecalculateOfflineEnrichment(ctx); eerr != nil {
+						slog.Warn("boot_offline_enrichment_failed", "module", "boot", "err", eerr.Error())
+					} else if rep.TripsEnriched > 0 || rep.ParkingEnriched > 0 || rep.ChargesGeofenced > 0 || rep.ChargesPriced > 0 {
+						slog.Info("boot_offline_enrichment_done",
+							"module", "boot",
+							"trips", rep.TripsEnriched,
+							"parking", rep.ParkingEnriched,
+							"charges_geofenced", rep.ChargesGeofenced,
+							"charges_priced", rep.ChargesPriced,
+						)
+					}
 
 					onSync = func(sctx context.Context) {
 						_ = runner.SyncHistoryOnce(sctx)

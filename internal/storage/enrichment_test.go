@@ -88,3 +88,27 @@ func TestComputeChargeCostAnnualTiers(t *testing.T) {
 		t.Fatalf("unexpected annual tiered cost: ok=%v bd=%+v", ok, bd)
 	}
 }
+
+func TestNominatimBreakerOpensAfterConsecutiveErrors(t *testing.T) {
+	br := newNominatimBreaker(10, 2)
+	if !br.canCall() {
+		t.Fatal("breaker should start closed with budget")
+	}
+	// First error keeps breaker closed.
+	br.consume()
+	if opened := br.recordError(); opened || !br.canCall() {
+		t.Fatalf("breaker opened too early: opened=%v canCall=%v", opened, br.canCall())
+	}
+	// A success resets consecutive error count.
+	br.consume()
+	br.recordSuccess()
+	br.consume()
+	if opened := br.recordError(); opened || !br.canCall() {
+		t.Fatalf("success should reset streak: opened=%v canCall=%v", opened, br.canCall())
+	}
+	// Second consecutive error opens breaker and blocks remaining budget.
+	br.consume()
+	if opened := br.recordError(); !opened || br.canCall() {
+		t.Fatalf("expected breaker to open on 2nd consecutive error: opened=%v canCall=%v", opened, br.canCall())
+	}
+}

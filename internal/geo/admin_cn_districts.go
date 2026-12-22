@@ -70,6 +70,82 @@ func MatchAdminDistrict(lat, lon float64, cityHint string) (AdminDistrict, bool)
 	return AdminDistrict{}, false
 }
 
+// MatchAdminDistrictByText resolves a China district/county offline from address text.
+// It prefers a match scoped to cityHint, then a city+district pair found in addressText,
+// and finally an unambiguous single district name when cityHint is empty.
+func MatchAdminDistrictByText(addressText, cityHint string) (AdminDistrict, bool) {
+	text := strings.TrimSpace(addressText)
+	if text == "" {
+		return AdminDistrict{}, false
+	}
+	hint := strings.TrimSpace(cityHint)
+	hintBase := trimDivisionSuffix(hint)
+
+	// Pass 1: city-scoped match (prefer longest district name).
+	if hint != "" {
+		bestIdx := -1
+		bestLen := 0
+		for i, d := range cnAdminDistricts {
+			cBase := trimDivisionSuffix(d.City)
+			if d.City != hint && (hintBase == "" || cBase != hintBase) {
+				continue
+			}
+			if strings.Contains(text, d.District) && len(d.District) > bestLen {
+				bestIdx = i
+				bestLen = len(d.District)
+			}
+		}
+		if bestIdx >= 0 {
+			return cnAdminDistricts[bestIdx], true
+		}
+	}
+
+	// Pass 2: text contains both city base name and district name (prefer longest district name).
+	bestIdx := -1
+	bestLen := 0
+	for i, d := range cnAdminDistricts {
+		cBase := trimDivisionSuffix(d.City)
+		if cBase == "" {
+			continue
+		}
+		if strings.Contains(text, cBase) && strings.Contains(text, d.District) && len(d.District) > bestLen {
+			bestIdx = i
+			bestLen = len(d.District)
+		}
+	}
+	if bestIdx >= 0 {
+		return cnAdminDistricts[bestIdx], true
+	}
+
+	// Pass 3: unambiguous unique district match when cityHint is empty.
+	if hint == "" {
+		matchIdx := -1
+		matchCity := ""
+		ambiguous := false
+		for i, d := range cnAdminDistricts {
+			if !strings.Contains(text, d.District) {
+				continue
+			}
+			if matchIdx == -1 {
+				matchIdx = i
+				matchCity = d.City
+				continue
+			}
+			if d.City != matchCity {
+				ambiguous = true
+				break
+			}
+			if len(d.District) > len(cnAdminDistricts[matchIdx].District) {
+				matchIdx = i
+			}
+		}
+		if matchIdx >= 0 && !ambiguous {
+			return cnAdminDistricts[matchIdx], true
+		}
+	}
+	return AdminDistrict{}, false
+}
+
 // cnAdminDistricts embeds approximate WGS-84 centroids for all districts of the
 // four municipalities plus major provincial capitals and Tier-1/New-Tier-1/Tier-2 cities.
 var cnAdminDistricts = []AdminDistrict{

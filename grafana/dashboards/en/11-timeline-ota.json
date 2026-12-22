@@ -283,7 +283,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "currencyRMB"
+                "value": "prefix:¥"
               }
             ]
           }
@@ -786,5 +786,5 @@
   "timezone": "browser",
   "title": "11 · Timeline \u0026 OTA",
   "uid": "mimate-en-11-timeline-ota",
-  "version": 12
+  "version": 13
 }

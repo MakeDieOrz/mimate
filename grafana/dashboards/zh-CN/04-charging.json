@@ -206,7 +206,7 @@
             "mode": "fixed"
           },
           "noValue": "-",
-          "unit": "currencyRMB"
+          "unit": "prefix:¥"
         }
       },
       "gridPos": {
@@ -372,7 +372,7 @@
               },
               {
                 "id": "unit",
-                "value": "currencyRMB"
+                "value": "prefix:¥"
               },
               {
                 "id": "color",
@@ -642,7 +642,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "currencyRMB"
+                "value": "prefix:¥"
               }
             ]
           }
@@ -797,7 +797,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "currencyRMB"
+                "value": "prefix:¥"
               }
             ]
           }
@@ -864,5 +864,5 @@
   "timezone": "browser",
   "title": "04 · 充电与费用",
   "uid": "mimate-04-charging",
-  "version": 12
+  "version": 13
 }

@@ -51,7 +51,7 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 			}
 
 			rawStr := string(raw)
-			for _, bad := range []string{`"currencyCNY"`, `"lengthkm"`, `"kwatth"`, `"background_solid"`, `"gradientMode": "scheme"`, `"filterable": true`} {
+			for _, bad := range []string{`"currencyCNY"`, `"currencyRMB"`, `"lengthkm"`, `"kwatth"`, `"background_solid"`, `"gradientMode": "scheme"`, `"filterable": true`} {
 				if strings.Contains(rawStr, bad) {
 					t.Fatalf("dashboard %s must not contain %s", p, bad)
 				}

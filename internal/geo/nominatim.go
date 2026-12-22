@@ -17,7 +17,7 @@ import (
 const (
 	// DefaultNominatimURL is the public OpenStreetMap Nominatim endpoint.
 	DefaultNominatimURL = "https://nominatim.openstreetmap.org"
-	defaultUserAgent    = "MiMate-EV-Logger/0.20 (+https://github.com/MakeDieOrz/mimate)"
+	defaultUserAgent    = "MiMate-EV-Logger/0.21 (+https://github.com/MakeDieOrz/mimate)"
 	defaultMinInterval  = 1100 * time.Millisecond
 	maxNominatimBody    = 256 << 10
 )
@@ -89,7 +89,7 @@ func NewNominatimClient(baseURL string, opts ...NominatimOption) (*NominatimClie
 	c := &NominatimClient{
 		baseURL: strings.TrimRight(raw, "/"),
 		httpClient: &http.Client{
-			Timeout: 10 * time.Second,
+			Timeout: 4 * time.Second,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return errors.New("geo: nominatim redirect rejected")
 			},

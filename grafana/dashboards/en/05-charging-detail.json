@@ -157,7 +157,7 @@
             "mode": "fixed"
           },
           "noValue": "-",
-          "unit": "currencyRMB"
+          "unit": "prefix:¥"
         }
       },
       "gridPos": {
@@ -375,7 +375,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "currencyRMB"
+                "value": "prefix:¥"
               }
             ]
           }
@@ -491,7 +491,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "currencyRMB"
+                "value": "prefix:¥"
               }
             ]
           },
@@ -503,7 +503,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "currencyRMB"
+                "value": "prefix:¥"
               }
             ]
           }
@@ -743,5 +743,5 @@
   "timezone": "browser",
   "title": "05 · Charging Detail",
   "uid": "mimate-en-05-charging-detail",
-  "version": 12
+  "version": 13
 }

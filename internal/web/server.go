@@ -910,7 +910,7 @@ func (s *Server) handleAdminCreateGeofenceFromStation(w http.ResponseWriter, r *
 		redirectMsgTab(w, r, "创建地理围栏失败："+err.Error(), "tab-energy")
 		return
 	}
-	if _, err := s.admin.RecalculateEnrichment(r.Context()); err != nil {
+	if _, err := s.runEnrichmentFast(r.Context()); err != nil {
 		slog.Warn("station_recalculate_failed", "module", "web", "err", err.Error())
 	}
 	if periodsAdded > 0 {
@@ -1422,6 +1422,27 @@ func (s *Server) handleAdminBackfill(w http.ResponseWriter, r *http.Request) {
 	redirectMsg(w, r, "已触发完整历史回补（后台执行，可在「运行日志」查看进度）")
 }
 
+type fastEnricher interface {
+	RecalculateOfflineEnrichment(context.Context) (storage.EnrichmentReport, error)
+	EnrichAddressesOnline(context.Context, int) int
+}
+
+func (s *Server) runEnrichmentFast(ctx context.Context) (storage.EnrichmentReport, error) {
+	if fe, ok := s.admin.(fastEnricher); ok {
+		rep, err := fe.RecalculateOfflineEnrichment(ctx)
+		if err != nil {
+			return rep, err
+		}
+		go func() {
+			bctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			fe.EnrichAddressesOnline(bctx, 15)
+		}()
+		return rep, nil
+	}
+	return s.admin.RecalculateEnrichment(ctx)
+}
+
 func (s *Server) handleAdminRecalculate(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAdminCSRF(w, r); !ok {
 		return
@@ -1430,7 +1451,7 @@ func (s *Server) handleAdminRecalculate(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "admin store not configured", http.StatusServiceUnavailable)
 		return
 	}
-	rep, err := s.admin.RecalculateEnrichment(r.Context())
+	rep, err := s.runEnrichmentFast(r.Context())
 	if err != nil {
 		slog.Warn("admin_recalculate_failed", "module", "web", "err", err.Error())
 		http.Error(w, err.Error(), http.StatusInternalServerError)

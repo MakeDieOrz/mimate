@@ -795,7 +795,7 @@ func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.
 	var avgSpd, maxSpd, energyUsed, avgCons, adKM *float64
 	var idleEnergy, drivingPct, tempCtrlPct, devicePct, otherPct *float64
 	var drivingScoresJSON, energyBreakdownJSON []byte
-	var sProv, sCity, sCode, eProv, eCity, eCode string
+	var sProv, sCity, sCode, sDist, eProv, eCity, eCode, eDist string
 	sAddr := trip.StartLocation
 	eAddr := trip.EndLocation
 	quality := "official"
@@ -846,6 +846,29 @@ func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.
 		if adm, ok := geo.MatchAdminDivision(sLat, sLon, sAddr); ok {
 			sProv, sCity, sCode = adm.Province, adm.City, adm.Adcode
 		}
+		if dist, ok := geo.MatchAdminDistrict(sLat, sLon, sCity); ok {
+			sDist = dist.District
+			if sProv == "" {
+				sProv = dist.Province
+			}
+			if sCity == "" {
+				sCity = dist.City
+			}
+			if dist.Adcode != "" {
+				sCode = dist.Adcode
+			}
+		} else if dist, ok := geo.MatchAdminDistrictByText(sAddr, sCity); ok {
+			sDist = dist.District
+			if sProv == "" {
+				sProv = dist.Province
+			}
+			if sCity == "" {
+				sCity = dist.City
+			}
+			if sCode == "" && dist.Adcode != "" {
+				sCode = dist.Adcode
+			}
+		}
 		if detail.EndLat != nil && detail.EndLon != nil {
 			eLat, eLon = *detail.EndLat, *detail.EndLon
 			if (detail.GPSType == 0 || detail.GPSType == 2) && !geo.OutOfChina(eLat, eLon) {
@@ -855,13 +878,60 @@ func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.
 		if adm, ok := geo.MatchAdminDivision(eLat, eLon, eAddr); ok {
 			eProv, eCity, eCode = adm.Province, adm.City, adm.Adcode
 		}
+		if dist, ok := geo.MatchAdminDistrict(eLat, eLon, eCity); ok {
+			eDist = dist.District
+			if eProv == "" {
+				eProv = dist.Province
+			}
+			if eCity == "" {
+				eCity = dist.City
+			}
+			if dist.Adcode != "" {
+				eCode = dist.Adcode
+			}
+		} else if dist, ok := geo.MatchAdminDistrictByText(eAddr, eCity); ok {
+			eDist = dist.District
+			if eProv == "" {
+				eProv = dist.Province
+			}
+			if eCity == "" {
+				eCity = dist.City
+			}
+			if eCode == "" && dist.Adcode != "" {
+				eCode = dist.Adcode
+			}
+		}
 		quality = "reconciled"
 	} else {
 		if adm, ok := geo.MatchAdminDivision(0, 0, sAddr); ok {
 			sProv, sCity, sCode = adm.Province, adm.City, adm.Adcode
 		}
+		if dist, ok := geo.MatchAdminDistrictByText(sAddr, sCity); ok {
+			sDist = dist.District
+			if sProv == "" {
+				sProv = dist.Province
+			}
+			if sCity == "" {
+				sCity = dist.City
+			}
+			if sCode == "" && dist.Adcode != "" {
+				sCode = dist.Adcode
+			}
+		}
 		if adm, ok := geo.MatchAdminDivision(0, 0, eAddr); ok {
 			eProv, eCity, eCode = adm.Province, adm.City, adm.Adcode
+		}
+		if dist, ok := geo.MatchAdminDistrictByText(eAddr, eCity); ok {
+			eDist = dist.District
+			if eProv == "" {
+				eProv = dist.Province
+			}
+			if eCity == "" {
+				eCity = dist.City
+			}
+			if eCode == "" && dist.Adcode != "" {
+				eCode = dist.Adcode
+			}
 		}
 	}
 
@@ -870,16 +940,16 @@ func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.
 		INSERT INTO core.trips (
 			vehicle_id, source, external_id, quality, started_at, ended_at,
 			duration_sec, distance_km, energy_used_kwh, avg_consumption, avg_speed_kmh, max_speed_kmh, assisted_drive_km,
-			start_province, start_city, start_adcode, start_address, end_province, end_city, end_adcode, end_address,
+			start_province, start_city, start_adcode, start_district, start_address, end_province, end_city, end_adcode, end_district, end_address,
 			idle_energy_kwh, driving_energy_pct, temp_ctrl_energy_pct, device_energy_pct, other_energy_pct,
 			driving_scores, energy_breakdown,
 			observed_at, received_at, reconciled_at
 		) VALUES (
 			$1, 'cloud_history', $2, $3, $4, $5,
 			$6, $7, $8, $9, $10, $11, $12,
-			NULLIF($13, ''), NULLIF($14, ''), NULLIF($15, ''), NULLIF($16, ''), NULLIF($17, ''), NULLIF($18, ''), NULLIF($19, ''), NULLIF($20, ''),
-			$21, $22, $23, $24, $25,
-			$26, $27,
+			NULLIF($13, ''), NULLIF($14, ''), NULLIF($15, ''), NULLIF($16, ''), NULLIF($17, ''), NULLIF($18, ''), NULLIF($19, ''), NULLIF($20, ''), NULLIF($21, ''), NULLIF($22, ''),
+			$23, $24, $25, $26, $27,
+			$28, $29,
 			$4, now(), now()
 		)
 		ON CONFLICT (vehicle_id, external_id) WHERE external_id IS NOT NULL DO UPDATE SET
@@ -895,10 +965,12 @@ func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.
 			start_province = COALESCE(NULLIF(EXCLUDED.start_province, ''), core.trips.start_province),
 			start_city = COALESCE(NULLIF(EXCLUDED.start_city, ''), core.trips.start_city),
 			start_adcode = COALESCE(NULLIF(EXCLUDED.start_adcode, ''), core.trips.start_adcode),
+			start_district = COALESCE(NULLIF(core.trips.start_district, ''), NULLIF(EXCLUDED.start_district, '')),
 			start_address = COALESCE(NULLIF(core.trips.start_address, ''), NULLIF(EXCLUDED.start_address, '')),
 			end_province = COALESCE(NULLIF(EXCLUDED.end_province, ''), core.trips.end_province),
 			end_city = COALESCE(NULLIF(EXCLUDED.end_city, ''), core.trips.end_city),
 			end_adcode = COALESCE(NULLIF(EXCLUDED.end_adcode, ''), core.trips.end_adcode),
+			end_district = COALESCE(NULLIF(core.trips.end_district, ''), NULLIF(EXCLUDED.end_district, '')),
 			end_address = COALESCE(NULLIF(core.trips.end_address, ''), NULLIF(EXCLUDED.end_address, '')),
 			idle_energy_kwh = COALESCE(EXCLUDED.idle_energy_kwh, core.trips.idle_energy_kwh),
 			driving_energy_pct = COALESCE(EXCLUDED.driving_energy_pct, core.trips.driving_energy_pct),
@@ -911,7 +983,7 @@ func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.
 		RETURNING id`,
 		vehicleID, trip.ExternalID, quality, trip.StartedAt, trip.EndedAt,
 		int(trip.DurationSec), trip.DistanceKM, energyUsed, avgCons, avgSpd, maxSpd, adKM,
-		sProv, sCity, sCode, sAddr, eProv, eCity, eCode, eAddr,
+		sProv, sCity, sCode, sDist, sAddr, eProv, eCity, eCode, eDist, eAddr,
 		idleEnergy, drivingPct, tempCtrlPct, devicePct, otherPct,
 		drivingScoresJSON, energyBreakdownJSON,
 	).Scan(&id)
