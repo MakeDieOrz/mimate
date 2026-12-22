@@ -109,6 +109,9 @@ func (m *runtimeManager) Apply(cfg storage.RuntimeSettings) []string {
 	if srv != nil && strings.TrimSpace(cfg.GrafanaURL) != "" {
 		srv.SetGrafanaURL(strings.TrimSpace(cfg.GrafanaURL))
 	}
+	if srv != nil {
+		srv.SetAPIToken(strings.TrimSpace(cfg.APIToken))
+	}
 
 	// 2b. Optional OSM Nominatim reverse geocoder
 	if m.repo != nil {

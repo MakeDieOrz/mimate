@@ -670,9 +670,13 @@ func (f *fakeSettingsManager) SaveAndApplySettings(_ context.Context, upd storag
 	if upd.ClearMQTTPassword {
 		f.cur.MQTTPassword = ""
 	}
+	if upd.ClearAPIToken {
+		f.cur.APIToken = ""
+	}
 	f.cur.HasBarkURL = f.cur.BarkURL != ""
 	f.cur.HasWebhookSecret = f.cur.WebhookSecret != ""
 	f.cur.HasMQTTPassword = f.cur.MQTTPassword != ""
+	f.cur.HasAPIToken = f.cur.APIToken != ""
 	return nil, nil
 }
 
@@ -1552,5 +1556,111 @@ func TestAdminStationsNearbyDetailAndFromStationCSRF(t *testing.T) {
 	}
 	if fence.TariffPlanID == nil || *fence.TariffPlanID != plan.ID {
 		t.Fatalf("expected geofence bound to created tariff plan id=%d, got %v", plan.ID, fence.TariffPlanID)
+	}
+}
+
+func TestAdminGenerateAPITokenAndDynamicBearerAuth(t *testing.T) {
+	srv, err := NewServer(Config{
+		AdminUser:     "admin",
+		AdminPassword: "strong-password-123",
+	}, query.NewMockQuerier(), engine.NewSleepSafeScheduler(engine.DefaultConfig()))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	fsm := &fakeSettingsManager{}
+	srv.SetAdminStore(newFakeAdminStore(), nil)
+	srv.SetSettingsManager(fsm)
+	h := srv.Handler()
+
+	// Before generating token, /api/v1/vehicles returns 503.
+	rwBefore := httptest.NewRecorder()
+	h.ServeHTTP(rwBefore, httptest.NewRequest(http.MethodGet, "/api/v1/vehicles", nil))
+	if rwBefore.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 before token configured, got %d", rwBefore.Code)
+	}
+
+	// Authenticate admin session.
+	rwLG := httptest.NewRecorder()
+	h.ServeHTTP(rwLG, httptest.NewRequest(http.MethodGet, "/login", nil))
+	loginCSRF := extractCSRF(t, rwLG.Body.String())
+	var preCookie *http.Cookie
+	for _, c := range rwLG.Result().Cookies() {
+		if c.Name == "mimate_csrf" {
+			preCookie = c
+		}
+	}
+	reqLogin := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{
+		"csrf_token": {loginCSRF}, "username": {"admin"}, "password": {"strong-password-123"},
+	}.Encode()))
+	reqLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqLogin.AddCookie(preCookie)
+	rwLP := httptest.NewRecorder()
+	h.ServeHTTP(rwLP, reqLogin)
+	var sessCookie *http.Cookie
+	for _, c := range rwLP.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			sessCookie = c
+		}
+	}
+
+	rwIdx := httptest.NewRecorder()
+	reqIdx := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqIdx.AddCookie(sessCookie)
+	h.ServeHTTP(rwIdx, reqIdx)
+	csrf := extractCSRF(t, rwIdx.Body.String())
+
+	// Missing CSRF returns 403.
+	reqNoCSRF := httptest.NewRequest(http.MethodPost, "/admin/api-token/generate", nil)
+	reqNoCSRF.AddCookie(sessCookie)
+	rwNoCSRF := httptest.NewRecorder()
+	h.ServeHTTP(rwNoCSRF, reqNoCSRF)
+	if rwNoCSRF.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 without CSRF, got %d", rwNoCSRF.Code)
+	}
+
+	// Generate token with CSRF.
+	reqGen := httptest.NewRequest(http.MethodPost, "/admin/api-token/generate", strings.NewReader(url.Values{"csrf_token": {csrf}}.Encode()))
+	reqGen.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqGen.AddCookie(sessCookie)
+	rwGen := httptest.NewRecorder()
+	h.ServeHTTP(rwGen, reqGen)
+	if rwGen.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 on token generation, got %d", rwGen.Code)
+	}
+	tok := fsm.cur.APIToken
+	if tok == "" {
+		t.Fatal("expected generated API token saved in settings")
+	}
+
+	// Token appears once on next GET /, then disappears on subsequent GET /.
+	rwOnce := httptest.NewRecorder()
+	reqOnce := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqOnce.AddCookie(sessCookie)
+	h.ServeHTTP(rwOnce, reqOnce)
+	if !strings.Contains(rwOnce.Body.String(), tok) {
+		t.Fatal("expected generated API token rendered once on index")
+	}
+	rwTwice := httptest.NewRecorder()
+	reqTwice := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqTwice.AddCookie(sessCookie)
+	h.ServeHTTP(rwTwice, reqTwice)
+	if strings.Contains(rwTwice.Body.String(), tok) {
+		t.Fatal("expected generated API token cleared after single display")
+	}
+
+	// Dynamic Bearer auth accepts new token and rejects wrong token.
+	reqBad := httptest.NewRequest(http.MethodGet, "/api/v1/vehicles", nil)
+	reqBad.Header.Set("Authorization", "Bearer wrong")
+	rwBad := httptest.NewRecorder()
+	h.ServeHTTP(rwBad, reqBad)
+	if rwBad.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 with wrong token, got %d", rwBad.Code)
+	}
+	reqOK := httptest.NewRequest(http.MethodGet, "/api/v1/vehicles", nil)
+	reqOK.Header.Set("Authorization", "Bearer "+tok)
+	rwOK := httptest.NewRecorder()
+	h.ServeHTTP(rwOK, reqOK)
+	if rwOK.Code != http.StatusOK {
+		t.Fatalf("expected 200 with generated token, got %d", rwOK.Code)
 	}
 }

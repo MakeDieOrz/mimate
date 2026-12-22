@@ -860,6 +860,16 @@
                 <label class="check-label"><input type="checkbox" name="enable_sentry_control" {{if .Settings.EnableSentryControl}}checked{{end}}>哨兵开关</label>
                 <label class="check-label"><input type="checkbox" name="enable_charging_control" {{if .Settings.EnableChargingControl}}checked{{end}}>交流充电启停/调流</label>
               </div>
+              <div class="form-grid mt-xs">
+                <div class="field">
+                  <label for="cfg-api-token">API Token（HA 集成 / MCP） {{if .Settings.HasAPIToken}}<span class="badge badge-ok">已配置</span>{{end}}</label>
+                  <div class="input-group">
+                    <input id="cfg-api-token" name="api_token" type="password" value="" autocomplete="new-password" placeholder="留空保持原值，或在「HA 集成」页一键生成">
+                    <button type="button" class="btn btn-sm" data-toggle-password="cfg-api-token" aria-pressed="false" aria-label="显示 API Token">显示</button>
+                  </div>
+                  <label class="check-label"><input type="checkbox" name="clear_api_token">清空 Token</label>
+                </div>
+              </div>
             </fieldset>
 
             <div class="form-actions">
@@ -966,8 +976,26 @@
               </ul>
             </div>
             <div class="subcard">
-              <h3>HACS 插件（免 MQTT）</h3>
-              <p class="field-hint">复制 <code>homeassistant/custom_components/mimate</code> 到 HA 的 <code>custom_components/</code>，填写 MiMate 地址和 API Token。</p>
+              <h3>HACS 集成（免 MQTT）</h3>
+              <p class="field-hint">HACS → 自定义存储库添加 <code>https://github.com/MakeDieOrz/mimate</code>（类别选「集成」），下载重启后填写本机地址和下方 API Token。</p>
+              <div class="inline-row mt-xs">
+                <span class="badge {{if .HasAPIToken}}badge-ok{{else}}badge-muted{{end}}">{{if .HasAPIToken}}API Token 已配置{{else}}API Token 未配置{{end}}</span>
+                {{if .HasSettings}}
+                <form method="POST" action="/admin/api-token/generate">
+                  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                  <button type="submit" class="btn btn-primary btn-sm">{{if .HasAPIToken}}重新生成 Token{{else}}生成随机 API Token{{end}}</button>
+                </form>
+                {{end}}
+              </div>
+              {{if .GeneratedAPIToken}}
+              <div class="mt-xs">
+                <div class="input-group">
+                  <input id="generated-api-token" type="text" readonly value="{{.GeneratedAPIToken}}" aria-label="新生成的 API Token">
+                  <button type="button" class="btn btn-sm" data-copy-target="generated-api-token">复制</button>
+                </div>
+                <p class="field-hint">仅展示这一次，刷新页面后将隐藏；可在「设置」里随时替换或清空。</p>
+              </div>
+              {{end}}
             </div>
           </div>
 

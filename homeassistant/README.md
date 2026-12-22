@@ -25,15 +25,18 @@ MiMate 提供**两种零重复请求、不唤醒车辆**的 Home Assistant 集�
 
 ---
 
-## 方案 B：免 MQTT 轻量只读插件（HACS 兼容）
+## 方式 B：免 MQTT 只读 HACS 集成（推荐免 Broker 部署）
 
 如果你没有运行 MQTT Broker：
 
-1. 将本仓库 `homeassistant/custom_components/mimate` 整个文件夹复制到 Home Assistant 配置目录的 `/config/custom_components/mimate/`。
-2. 重启 Home Assistant。
+1. **通过 HACS 自定义存储库安装（推荐）**：
+   - 打开 Home Assistant → **HACS** → 右上角 `⋮` → **自定义存储库**
+   - 存储库填 `https://github.com/MakeDieOrz/mimate`，类别选择 **集成（Integration）**，点击添加
+   - 搜索 **MiMate** → **下载** → **重启 Home Assistant**
+2. **手动安装（备选）**：将仓库根目录的 `custom_components/mimate` 整个文件夹复制到 `/config/custom_components/mimate/` 后重启 Home Assistant。
 3. 在「设置 → 设备与服务 → 添加集成」搜索 **MiMate**，填入：
-   - **MiMate URL**：例如 `http://192.168.1.10:4000`
-   - **API Token**：MiMate 环境变量 `MIMATE_API_TOKEN` 的值
+   - **MiMate 访问地址**：例如 `http://192.168.1.10:4000`
+   - **API Token**：在 MiMate 管理台「HA 集成」页点击「生成随机 API Token」（即时热生效，无需改 `docker-compose.yml`）
    - **轮询间隔**：默认 60 秒（最小 30 秒，只读本地数据库缓存，**绝不唤醒车辆**）
 
 ---

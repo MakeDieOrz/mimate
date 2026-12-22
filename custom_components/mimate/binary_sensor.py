@@ -22,7 +22,7 @@ async def async_setup_entry(
     coordinator: MiMateCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities: list[MiMateBinarySensor] = []
     for vid in coordinator.data:
-        entities.append(MiMateBinarySensor(coordinator, vid, "locked", "Doors Locked", BinarySensorDeviceClass.LOCK))
+        entities.append(MiMateBinarySensor(coordinator, vid, "locked", "Doors Locked", BinarySensorDeviceClass.LOCK, invert=True))
         entities.append(MiMateBinarySensor(coordinator, vid, "ac_on", "AC Status", None))
     async_add_entities(entities)
 
@@ -39,10 +39,12 @@ class MiMateBinarySensor(CoordinatorEntity[MiMateCoordinator], BinarySensorEntit
         field: str,
         name: str,
         device_class: BinarySensorDeviceClass | None,
+        invert: bool = False,
     ) -> None:
         super().__init__(coordinator)
         self._vehicle_id = vehicle_id
         self._field = field
+        self._invert = invert
         self._attr_name = name
         self._attr_device_class = device_class
         self._attr_unique_id = f"mimate_api_{vehicle_id}_{field}"
@@ -59,4 +61,4 @@ class MiMateBinarySensor(CoordinatorEntity[MiMateCoordinator], BinarySensorEntit
         val = ((self.coordinator.data.get(self._vehicle_id) or {}).get("status") or {}).get(self._field)
         if val is None:
             return None
-        return bool(val)
+        return not bool(val) if self._invert else bool(val)

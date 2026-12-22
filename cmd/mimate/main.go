@@ -196,6 +196,7 @@ func cmdServe(ctx context.Context, args []string) error {
 	var onBackfill func(context.Context)
 	var rt *runtimeManager
 	initialGrafanaURL := baseEnv.GrafanaURL
+	initialAPIToken := baseEnv.APIToken
 	if !*useMock {
 		rwDSN := os.Getenv("MIMATE_DATABASE_URL")
 		if rwDSN != "" {
@@ -215,6 +216,7 @@ func cmdServe(ctx context.Context, args []string) error {
 						effective = loaded
 					}
 					initialGrafanaURL = effective.GrafanaURL
+					initialAPIToken = effective.APIToken
 					for _, w := range rt.Apply(effective) {
 						slog.Warn("runtime_apply_warning", "module", "boot", "warning", w)
 					}
@@ -275,7 +277,7 @@ func cmdServe(ctx context.Context, args []string) error {
 	srv, err := web.NewServer(web.Config{
 		AdminUser:     envOr("MIMATE_ADMIN_USER", "admin"),
 		AdminPassword: os.Getenv("MIMATE_ADMIN_PASSWORD"),
-		APIToken:      os.Getenv("MIMATE_API_TOKEN"),
+		APIToken:      initialAPIToken,
 		WakeToken:     os.Getenv("MIMATE_WAKE_TOKEN"),
 		EnableHTTPMCP: strings.EqualFold(os.Getenv("MIMATE_ENABLE_HTTP_MCP"), "true"),
 		GrafanaURL:    initialGrafanaURL,

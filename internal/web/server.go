@@ -118,6 +118,7 @@ type Server struct {
 	mux          *http.ServeMux
 
 	mu          sync.Mutex
+	apiTokenVal string
 	sessions    map[string]sessionData
 	tileBaseURL string
 	tileClient  *http.Client
@@ -200,12 +201,46 @@ func (s *Server) notifierActive() bool {
 	return s.onTestNotify != nil
 }
 
+// SetAPIToken hot-updates the Bearer token accepted by /api/v1/* endpoints.
+func (s *Server) SetAPIToken(token string) {
+	s.mu.Lock()
+	s.apiTokenVal = strings.TrimSpace(token)
+	s.mu.Unlock()
+}
+
+func (s *Server) apiToken() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.apiTokenVal != "" {
+		return s.apiTokenVal
+	}
+	return strings.TrimSpace(s.cfg.APIToken)
+}
+
+func (s *Server) requireAPIToken(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		expectedToken := s.apiToken()
+		if expectedToken == "" {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "API token not configured"})
+			return
+		}
+		got := strings.TrimSpace(r.Header.Get("Authorization"))
+		want := "Bearer " + expectedToken
+		if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		next(w, r)
+	}
+}
+
 type sessionData struct {
-	Username       string
-	CSRFToken      string
-	PendingLoginID string
-	PendingQRID    string
-	ExpiresAt      time.Time
+	Username              string
+	CSRFToken             string
+	PendingLoginID        string
+	PendingQRID           string
+	LastGeneratedAPIToken string
+	ExpiresAt             time.Time
 }
 
 const sessionCookieName = "mimate_session"
@@ -344,6 +379,7 @@ func NewServer(cfg Config, q query.Querier, sched *engine.SleepSafeScheduler) (*
 	}
 	s := &Server{
 		cfg:         cfg,
+		apiTokenVal: strings.TrimSpace(cfg.APIToken),
 		querier:     q,
 		scheduler:   sched,
 		assetVer:    assetVer,
@@ -471,26 +507,27 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /admin/accounts/import", s.handleAdminAccountImport)
 	s.mux.HandleFunc("POST /admin/accounts/{id}/delete", s.handleAdminDeleteAccount)
 	s.mux.HandleFunc("POST /admin/settings", s.handleAdminSaveSettings)
+	s.mux.HandleFunc("POST /admin/api-token/generate", s.handleAdminGenerateAPIToken)
 	s.mux.HandleFunc("GET /admin/logs", s.handleAdminLogs)
 	s.mux.HandleFunc("POST /admin/logs/level", s.handleAdminSetLogLevel)
 	s.mux.HandleFunc("GET /admin/vehicles/{id}/parking-photos", s.handleAdminParkingPhotosList)
 	s.mux.HandleFunc("GET /admin/vehicles/{id}/parking-photos/{type}", s.handleAdminParkingPhotoImage)
 
-	// Read-only Bearer-authenticated API.
-	s.mux.HandleFunc("GET /api/v1/vehicles", s.requireBearer(s.cfg.APIToken, s.handleListVehicles))
-	s.mux.HandleFunc("GET /api/v1/vehicles/{id}/status", s.requireBearer(s.cfg.APIToken, s.handleVehicleStatus))
-	s.mux.HandleFunc("GET /api/v1/trips", s.requireBearer(s.cfg.APIToken, s.handleTrips))
-	s.mux.HandleFunc("GET /api/v1/charges", s.requireBearer(s.cfg.APIToken, s.handleCharges))
-	s.mux.HandleFunc("GET /api/v1/drain", s.requireBearer(s.cfg.APIToken, s.handleDrain))
-	s.mux.HandleFunc("GET /api/v1/maintenance", s.requireBearer(s.cfg.APIToken, s.handleMaintenance))
-	s.mux.HandleFunc("GET /api/v1/home-chargers", s.requireBearer(s.cfg.APIToken, s.handleHomeChargers))
-	s.mux.HandleFunc("GET /api/v1/ad-progress", s.requireBearer(s.cfg.APIToken, s.handleADProgress))
-	s.mux.HandleFunc("GET /api/v1/daily-ad", s.requireBearer(s.cfg.APIToken, s.handleDailyAD))
-	s.mux.HandleFunc("GET /api/v1/care", s.requireBearer(s.cfg.APIToken, s.handleCare))
-	s.mux.HandleFunc("GET /api/v1/configs", s.requireBearer(s.cfg.APIToken, s.handleConfigs))
-	s.mux.HandleFunc("GET /api/v1/report", s.requireBearer(s.cfg.APIToken, s.handleReport))
-	s.mux.HandleFunc("GET /api/v1/events", s.requireBearer(s.cfg.APIToken, s.handleEvents))
-	s.mux.HandleFunc("GET /api/v1/health", s.requireBearer(s.cfg.APIToken, s.handleHealth))
+	// Read-only Bearer-authenticated API (supports live hot-reloaded API Token).
+	s.mux.HandleFunc("GET /api/v1/vehicles", s.requireAPIToken(s.handleListVehicles))
+	s.mux.HandleFunc("GET /api/v1/vehicles/{id}/status", s.requireAPIToken(s.handleVehicleStatus))
+	s.mux.HandleFunc("GET /api/v1/trips", s.requireAPIToken(s.handleTrips))
+	s.mux.HandleFunc("GET /api/v1/charges", s.requireAPIToken(s.handleCharges))
+	s.mux.HandleFunc("GET /api/v1/drain", s.requireAPIToken(s.handleDrain))
+	s.mux.HandleFunc("GET /api/v1/maintenance", s.requireAPIToken(s.handleMaintenance))
+	s.mux.HandleFunc("GET /api/v1/home-chargers", s.requireAPIToken(s.handleHomeChargers))
+	s.mux.HandleFunc("GET /api/v1/ad-progress", s.requireAPIToken(s.handleADProgress))
+	s.mux.HandleFunc("GET /api/v1/daily-ad", s.requireAPIToken(s.handleDailyAD))
+	s.mux.HandleFunc("GET /api/v1/care", s.requireAPIToken(s.handleCare))
+	s.mux.HandleFunc("GET /api/v1/configs", s.requireAPIToken(s.handleConfigs))
+	s.mux.HandleFunc("GET /api/v1/report", s.requireAPIToken(s.handleReport))
+	s.mux.HandleFunc("GET /api/v1/events", s.requireAPIToken(s.handleEvents))
+	s.mux.HandleFunc("GET /api/v1/health", s.requireAPIToken(s.handleHealth))
 
 	// Sleep-safe wake-hint endpoint (uses dedicated WakeToken or falls back to APIToken only if configured separately).
 	wakeTok := s.cfg.WakeToken
@@ -593,10 +630,20 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	sess, _, ok := s.currentSession(r)
+	sess, sid, ok := s.currentSession(r)
 	if !ok {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
+	}
+	var generatedAPIToken string
+	if sess.LastGeneratedAPIToken != "" {
+		generatedAPIToken = sess.LastGeneratedAPIToken
+		s.mu.Lock()
+		if cur, exists := s.sessions[sid]; exists {
+			cur.LastGeneratedAPIToken = ""
+			s.sessions[sid] = cur
+		}
+		s.mu.Unlock()
 	}
 	vehicles, _ := s.querier.ListVehicles(r.Context())
 	health, _ := s.querier.GetSystemHealth(r.Context())
@@ -712,9 +759,11 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		"PendingLoginID": sess.PendingLoginID,
 		"PendingQR":      pendingQR,
 		"HasNotifier":    s.notifierActive(),
-		"HasLogBuffer":   s.logBuf != nil,
-		"LogLevel":       logLevel,
-		"Flash":          r.URL.Query().Get("msg"),
+		"HasLogBuffer":      s.logBuf != nil,
+		"LogLevel":          logLevel,
+		"HasAPIToken":       s.apiToken() != "",
+		"GeneratedAPIToken": generatedAPIToken,
+		"Flash":             r.URL.Query().Get("msg"),
 	})
 }
 
@@ -1752,10 +1801,12 @@ func (s *Server) handleAdminSaveSettings(w http.ResponseWriter, r *http.Request)
 			EnableClimateControl:  formBool(r.FormValue("enable_climate_control")),
 			EnableSentryControl:   formBool(r.FormValue("enable_sentry_control")),
 			EnableChargingControl: formBool(r.FormValue("enable_charging_control")),
+			APIToken:              strings.TrimSpace(r.FormValue("api_token")),
 		},
 		ClearBarkURL:       formBool(r.FormValue("clear_bark_url")),
 		ClearWebhookSecret: formBool(r.FormValue("clear_webhook_secret")),
 		ClearMQTTPassword:  formBool(r.FormValue("clear_mqtt_password")),
+		ClearAPIToken:      formBool(r.FormValue("clear_api_token")),
 	}
 
 	warnings, err := s.settingsMgr.SaveAndApplySettings(r.Context(), upd)
@@ -1770,6 +1821,44 @@ func (s *Server) handleAdminSaveSettings(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	redirectMsgTab(w, r, "系统设置已加密保存并即时热生效（无需重启容器）", "tab-settings")
+}
+
+func (s *Server) handleAdminGenerateAPIToken(w http.ResponseWriter, r *http.Request) {
+	_, ok := s.requireAdminCSRF(w, r)
+	if !ok {
+		return
+	}
+	if s.settingsMgr == nil {
+		redirectMsgTab(w, r, "系统设置存储未启用，请通过 MIMATE_API_TOKEN 环境变量配置", "tab-ha")
+		return
+	}
+	_, sid, sok := s.currentSession(r)
+	if !sok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	cur, err := s.settingsMgr.LoadSettings(r.Context())
+	if err != nil {
+		slog.Warn("admin_api_token_load_failed", "module", "web", "err", err.Error())
+		redirectMsgTab(w, r, "读取设置失败："+err.Error(), "tab-ha")
+		return
+	}
+	tok := randomToken(32)
+	cur.APIToken = tok
+	if _, err := s.settingsMgr.SaveAndApplySettings(r.Context(), storage.RuntimeSettingsUpdate{Settings: cur}); err != nil {
+		slog.Warn("admin_api_token_save_failed", "module", "web", "err", err.Error())
+		redirectMsgTab(w, r, "生成 API Token 失败："+err.Error(), "tab-ha")
+		return
+	}
+	s.SetAPIToken(tok)
+	s.mu.Lock()
+	if sd, exists := s.sessions[sid]; exists {
+		sd.LastGeneratedAPIToken = tok
+		s.sessions[sid] = sd
+	}
+	s.mu.Unlock()
+	slog.Info("admin_api_token_generated", "module", "web")
+	redirectMsgTab(w, r, "已生成并启用新的 API Token（仅展示一次，请立即复制）", "tab-ha")
 }
 
 func (s *Server) handleAdminLogs(w http.ResponseWriter, r *http.Request) {

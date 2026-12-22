@@ -15,12 +15,13 @@ func TestRuntimeSettingsFromEnvAndMerge(t *testing.T) {
 	t.Setenv("MIMATE_BARK_URL", "https://api.day.app/ENV_KEY")
 	t.Setenv("MIMATE_WEBHOOK_SECRET", "env-wh-secret")
 	t.Setenv("MIMATE_ENABLE_CLIMATE_CONTROL", "false")
+	t.Setenv("MIMATE_API_TOKEN", "env-api-tok")
 
 	base := RuntimeSettingsFromEnv()
 	if base.GrafanaURL != "http://nas:3000" || base.QuietHours != "23:00-07:00" || base.SafeFallbackMinutes != 30 {
 		t.Fatalf("unexpected base env settings: %+v", base)
 	}
-	if !base.HasBarkURL || !base.HasWebhookSecret || !base.HasMQTTPassword {
+	if !base.HasBarkURL || !base.HasWebhookSecret || !base.HasMQTTPassword || !base.HasAPIToken {
 		t.Fatalf("expected secret presence flags true on base env: %+v", base)
 	}
 
@@ -41,6 +42,7 @@ func TestRuntimeSettingsFromEnvAndMerge(t *testing.T) {
 	}, map[string]string{
 		"mqtt_password":  "db-mqtt-pass",
 		"webhook_secret": "db-wh-secret",
+		"api_token":      "db-api-tok",
 	})
 
 	if merged.GrafanaURL != "https://grafana.example.com" {
@@ -62,13 +64,23 @@ func TestRuntimeSettingsFromEnvAndMerge(t *testing.T) {
 	if merged.WebhookSecret != "db-wh-secret" || !merged.HasWebhookSecret {
 		t.Fatalf("expected webhook_secret override, got %q (has=%v)", merged.WebhookSecret, merged.HasWebhookSecret)
 	}
+	if merged.APIToken != "db-api-tok" || !merged.HasAPIToken {
+		t.Fatalf("expected api_token override, got %q (has=%v)", merged.APIToken, merged.HasAPIToken)
+	}
 
 	redacted := merged.Redacted()
-	if redacted.BarkURL != "" || redacted.WebhookSecret != "" || redacted.MQTTPassword != "" {
+	if redacted.BarkURL != "" || redacted.WebhookSecret != "" || redacted.MQTTPassword != "" || redacted.APIToken != "" {
 		t.Fatal("Redacted() leaked secret value")
 	}
-	if redacted.HasBarkURL || !redacted.HasWebhookSecret || !redacted.HasMQTTPassword {
-		t.Fatalf("Redacted() lost Has* flags: bark=%v wh=%v mqtt=%v",
-			redacted.HasBarkURL, redacted.HasWebhookSecret, redacted.HasMQTTPassword)
+	if redacted.HasBarkURL || !redacted.HasWebhookSecret || !redacted.HasMQTTPassword || !redacted.HasAPIToken {
+		t.Fatalf("Redacted() lost Has* flags: bark=%v wh=%v mqtt=%v api=%v",
+			redacted.HasBarkURL, redacted.HasWebhookSecret, redacted.HasMQTTPassword, redacted.HasAPIToken)
+	}
+
+	cleared := MergeRuntimeSettings(base, map[string]string{
+		secretClearedPrefix + "api_token": "1",
+	}, nil)
+	if cleared.APIToken != "" || cleared.HasAPIToken {
+		t.Fatalf("expected api_token tombstone to override env var, got %q (has=%v)", cleared.APIToken, cleared.HasAPIToken)
 	}
 }
