@@ -84,6 +84,7 @@ type Server struct {
 	onboarder    AccountOnboarder
 	settingsMgr  SettingsManager
 	onSync       func(context.Context)
+	onBackfill   func(context.Context)
 	onTestNotify func(context.Context) error
 	hasNotifier  func() bool
 	logBuf       *logging.RingBuffer
@@ -99,6 +100,11 @@ type Server struct {
 func (s *Server) SetAdminStore(admin AdminStore, onSync func(context.Context)) {
 	s.admin = admin
 	s.onSync = onSync
+}
+
+// SetBackfillFunc registers an optional callback for one-click full historical backfill.
+func (s *Server) SetBackfillFunc(fn func(context.Context)) {
+	s.onBackfill = fn
 }
 
 // SetAccountOnboarder enables in-browser CSRF-protected Xiaomi account SMS login & import.
@@ -374,6 +380,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /admin/vehicles/{id}/wake", s.handleAdminWakeVehicle)
 	s.mux.HandleFunc("POST /admin/vehicles/{id}/settings", s.handleAdminUpdateVehicle)
 	s.mux.HandleFunc("POST /admin/sync", s.handleAdminSync)
+	s.mux.HandleFunc("POST /admin/backfill", s.handleAdminBackfill)
 	s.mux.HandleFunc("POST /admin/recalculate", s.handleAdminRecalculate)
 	s.mux.HandleFunc("POST /admin/notify-test", s.handleAdminNotifyTest)
 	s.mux.HandleFunc("POST /admin/accounts/qr-start", s.handleAdminAccountQRStart)
@@ -590,6 +597,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		"TariffPlans":    tariffs,
 		"MapInitJSON":    string(mapInitBytes),
 		"HasAdmin":       s.admin != nil,
+		"HasBackfill":    s.onBackfill != nil,
 		"HasOnboarder":   s.onboarder != nil,
 		"HasSettings":    hasSettings,
 		"Settings":       settings,
@@ -833,6 +841,19 @@ func (s *Server) handleAdminSync(w http.ResponseWriter, r *http.Request) {
 	slog.Info("admin_manual_sync_triggered", "module", "web")
 	go s.onSync(context.Background())
 	redirectMsg(w, r, "已触发一次云端历史同步（后台执行）")
+}
+
+func (s *Server) handleAdminBackfill(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.onBackfill == nil {
+		redirectMsg(w, r, "后台完整回补任务未启用")
+		return
+	}
+	slog.Info("admin_manual_backfill_triggered", "module", "web")
+	go s.onBackfill(context.Background())
+	redirectMsg(w, r, "已触发完整历史回补（后台执行，可在「运行日志」查看进度）")
 }
 
 func (s *Server) handleAdminRecalculate(w http.ResponseWriter, r *http.Request) {

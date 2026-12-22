@@ -33,6 +33,12 @@
           <button class="btn btn-sm" type="submit">重算围栏与电费</button>
         </form>
         {{end}}
+        {{if .HasBackfill}}
+        <form method="POST" action="/admin/backfill">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <button class="btn btn-sm" type="submit">完整回补</button>
+        </form>
+        {{end}}
         <form method="POST" action="/admin/sync">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <button class="btn btn-primary btn-sm" type="submit">立即同步</button>

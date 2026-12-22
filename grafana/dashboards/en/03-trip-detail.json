@@ -181,13 +181,13 @@
           "calcs": [
             "lastNotNull"
           ],
-          "fields": "",
+          "fields": "/.*/",
           "values": false
         },
         "text": {
           "titleSize": 13
         },
-        "textMode": "auto"
+        "textMode": "value"
       },
       "targets": [
         {
@@ -628,5 +628,5 @@
   "timezone": "browser",
   "title": "03 · Trip Detail",
   "uid": "mimate-en-03-trip-detail",
-  "version": 6
+  "version": 7
 }

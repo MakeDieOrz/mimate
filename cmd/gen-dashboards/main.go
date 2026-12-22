@@ -289,6 +289,78 @@ func makeTextStatPanel(id int, title, desc string, gp map[string]int, sql string
 	}
 }
 
+func makeStringStatPanel(id int, title, desc string, gp map[string]int, sql string) map[string]interface{} {
+	return map[string]interface{}{
+		"id":          id,
+		"type":        "stat",
+		"title":       title,
+		"description": desc,
+		"gridPos":     gp,
+		"datasource":  ds(),
+		"targets":     targetTable(sql),
+		"fieldConfig": map[string]interface{}{
+			"defaults": map[string]interface{}{
+				"color":   map[string]interface{}{"mode": "fixed", "fixedColor": "blue"},
+				"noValue": "-",
+			},
+		},
+		"options": map[string]interface{}{
+			"reduceOptions": map[string]interface{}{
+				"calcs":  []string{"lastNotNull"},
+				"fields": "/.*/",
+				"values": false,
+			},
+			"text": map[string]interface{}{
+				"titleSize": 13,
+			},
+			"colorMode":   "value",
+			"graphMode":   "none",
+			"textMode":    "value",
+			"orientation": "auto",
+			"justifyMode": "center",
+		},
+	}
+}
+
+func makeGroupedBarChartPanel(id int, title, desc string, gp map[string]int, sql, unit string) map[string]interface{} {
+	defaults := map[string]interface{}{
+		"color": map[string]interface{}{"mode": "palette-classic"},
+		"custom": map[string]interface{}{
+			"fillOpacity":  82,
+			"gradientMode": "scheme",
+			"lineWidth":    0,
+		},
+	}
+	if unit != "" {
+		defaults["unit"] = unit
+	}
+	return map[string]interface{}{
+		"id":          id,
+		"type":        "barchart",
+		"title":       title,
+		"description": desc,
+		"gridPos":     gp,
+		"datasource":  ds(),
+		"targets":     targetTable(sql),
+		"fieldConfig": map[string]interface{}{"defaults": defaults},
+		"options": map[string]interface{}{
+			"orientation":        "vertical",
+			"showValue":          "auto",
+			"stacking":           "none",
+			"groupWidth":         0.72,
+			"barWidth":           0.88,
+			"xTickLabelRotation": 0,
+			"legend": map[string]interface{}{
+				"showLegend": true,
+				"placement":  "bottom",
+			},
+			"tooltip": map[string]interface{}{
+				"mode": "multi",
+			},
+		},
+	}
+}
+
 func makeHorizBarChartPanel(id int, title, desc string, gp map[string]int, sql string) map[string]interface{} {
 	return map[string]interface{}{
 		"id":          id,
@@ -976,7 +1048,7 @@ func allSpecs() []dashSpec {
 					makeTimeseriesPanel(6, tPair(l, "每日行驶里程", "Daily Distance"),
 						tPair(l, "按天汇总行驶距离", "Distance driven grouped by day"),
 						grid(0, 6, 24, 8),
-						fmt.Sprintf(`SELECT date_trunc('day', started_at) AS time, COALESCE(SUM(distance_km), 0) AS "%s" FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;`,
+						fmt.Sprintf(`SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, COALESCE(SUM(distance_km), 0) AS "%s" FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;`,
 							tPair(l, "日里程(km)", "Distance (km)"), vc),
 						" km", nil, "bars", []string{"sum", "mean", "max"}),
 
@@ -1026,8 +1098,8 @@ func allSpecs() []dashSpec {
 					makeGuidePanel(1, dashGuide(l, "03-trip-detail")),
 					makeStatPanel(2, l, tPair(l, "本次里程", "Distance"), "", grid(0, 2, 6, 4),
 						fmt.Sprintf(`SELECT distance_km FROM analytics.v_drives WHERE %s;`, tc), " km", nil, nil, nil, "value"),
-					makeStatPanel(3, l, tPair(l, "行驶时长", "Duration"), "", grid(6, 2, 6, 4),
-						fmt.Sprintf(`SELECT %s AS "Duration" FROM analytics.v_drives WHERE %s;`, formatDurationSQL("duration_sec"), tc), "", nil, nil, nil, "value"),
+					makeStringStatPanel(3, tPair(l, "行驶时长", "Duration"), "", grid(6, 2, 6, 4),
+						fmt.Sprintf(`SELECT %s AS "Duration" FROM analytics.v_drives WHERE %s;`, formatDurationSQL("duration_sec"), tc)),
 					makeStatPanel(4, l, tPair(l, "百公里电耗", "Avg Consumption"), "", grid(12, 2, 6, 4),
 						fmt.Sprintf(`SELECT avg_consumption FROM analytics.v_drives WHERE %s;`, tc), " kWh/100km", effThresholds, nil, nil, "value"),
 					makeStatPanel(5, l, tPair(l, "均速 / 极速", "Avg / Max Speed"), "", grid(18, 2, 6, 4),
@@ -1102,7 +1174,7 @@ func allSpecs() []dashSpec {
 					makeTimeseriesPanel(6, tPair(l, "每日充电电量", "Daily Charging Energy"),
 						tPair(l, "按日汇总有效充电电量（跟随右上角时间范围）", "Charging energy grouped by day"),
 						grid(0, 6, 14, 8),
-						fmt.Sprintf(`SELECT date_trunc('day', started_at) AS time, COALESCE(SUM(effective_energy_kwh), 0) AS "%s" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;`,
+						fmt.Sprintf(`SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, COALESCE(SUM(effective_energy_kwh), 0) AS "%s" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;`,
 							tPair(l, "日充电量(kWh)", "Energy (kWh)"), vc),
 						" kWh", nil, "bars", []string{"sum", "mean", "max"}),
 
@@ -1168,8 +1240,8 @@ func allSpecs() []dashSpec {
 						fmt.Sprintf(`SELECT effective_energy_kwh FROM analytics.v_charges WHERE %s;`, sc), " kWh", nil, nil, nil, "value"),
 					makeStatPanel(3, l, tPair(l, "本次费用", "Session Cost"), "", grid(6, 2, 6, 4),
 						fmt.Sprintf(`SELECT effective_cost FROM analytics.v_charges WHERE %s;`, sc), "currencyRMB", nil, nil, nil, "value"),
-					makeStatPanel(4, l, tPair(l, "充电时长", "Duration"), "", grid(12, 2, 6, 4),
-						fmt.Sprintf(`SELECT %s AS "Duration" FROM analytics.v_charges WHERE %s;`, formatDurationSQL("duration_sec"), sc), "", nil, nil, nil, "value"),
+					makeStringStatPanel(4, tPair(l, "充电时长", "Duration"), "", grid(12, 2, 6, 4),
+						fmt.Sprintf(`SELECT %s AS "Duration" FROM analytics.v_charges WHERE %s;`, formatDurationSQL("duration_sec"), sc)),
 					makeStatPanel(5, l, tPair(l, "充电损耗", "Energy Loss"), tPair(l, "(输入电量 - 充入电池电量) / 输入电量", "(Input - Added) / Input"), grid(18, 2, 6, 4),
 						fmt.Sprintf(`SELECT charge_loss_pct FROM analytics.v_charges WHERE %s;`, sc), "percent", nil, nil, nil, "value"),
 
@@ -1271,12 +1343,12 @@ func allSpecs() []dashSpec {
 						fmt.Sprintf(`SELECT month AS time, avg_kwh_per_100km AS "%s" FROM analytics.v_efficiency WHERE %s AND $__timeFilter(month) ORDER BY month;`,
 							tPair(l, "百公里电耗", "kWh/100km"), vc), " kWh/100km", nil, "line", []string{"min", "mean", "max"}),
 
-					makeTimeseriesPanel(6, tPair(l, "月度总里程 vs 智驾里程", "Monthly Distance vs AD"),
-						tPair(l, "对比每月总行驶距离与辅助驾驶里程（跟随右上角时间范围）", "Total vs assisted driving distance per month"),
+					makeGroupedBarChartPanel(6, tPair(l, "月度总里程 vs 智驾里程", "Monthly Distance vs AD"),
+						tPair(l, "对比每月官方总行驶距离与辅助驾驶里程（跟随右上角时间范围）", "Official total vs assisted driving distance per month"),
 						grid(12, 6, 12, 8),
-						fmt.Sprintf(`SELECT month AS time, total_distance_km AS "%s", total_assisted_km AS "%s" FROM analytics.v_efficiency WHERE %s AND $__timeFilter(month) ORDER BY month;`,
-							tPair(l, "总里程(km)", "Total (km)"), tPair(l, "智驾里程(km)", "AD (km)"), vc),
-						" km", nil, "bars", []string{"sum", "mean"}),
+						fmt.Sprintf(`SELECT month_label AS "%s", ROUND(total_distance_km::numeric, 1) AS "%s", ROUND(total_assisted_km::numeric, 1) AS "%s" FROM analytics.v_efficiency WHERE %s AND $__timeFilter(month) ORDER BY month_label;`,
+							tPair(l, "月份", "Month"), tPair(l, "总里程(km)", "Total (km)"), tPair(l, "智驾里程(km)", "AD (km)"), vc),
+						" km"),
 
 					makePieChartPanel(7, tPair(l, "智驾里程构成 (最新快照)", "AD Tier Breakdown (Latest)"),
 						tPair(l, "按互斥的细分智驾等级拆分（HNOA + CNOA = NOA，不重复统计）", "Mutually exclusive leaf tiers (HNOA, CNOA, LCC, ACC; omits aggregate NOA)"),
@@ -1575,7 +1647,7 @@ func buildDashboard(spec dashSpec, l lang) map[string]interface{} {
 		"tags":          tags,
 		"timezone":      "browser",
 		"schemaVersion": 39,
-		"version":       6,
+		"version":       7,
 		"refresh":       spec.Ref,
 		"editable":      false,
 		"graphTooltip":  1,

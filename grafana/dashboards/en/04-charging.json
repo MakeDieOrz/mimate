@@ -348,7 +348,7 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT date_trunc('day', started_at) AS time, COALESCE(SUM(effective_energy_kwh), 0) AS \"Energy (kWh)\" FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;",
+          "rawSql": "SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, COALESCE(SUM(effective_energy_kwh), 0) AS \"Energy (kWh)\" FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;",
           "refId": "A"
         }
       ],
@@ -587,5 +587,5 @@
   "timezone": "browser",
   "title": "04 · Charging",
   "uid": "mimate-en-04-charging",
-  "version": 6
+  "version": 7
 }

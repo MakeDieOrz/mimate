@@ -112,6 +112,35 @@ func TestHistoryTripsAndTracks(t *testing.T) {
 	}
 }
 
+func TestGetTripTrackLocationTypeZeroGCJ02Converted(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != EndpointTripTrack {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"code": 200,
+			"data": map[string]interface{}{
+				"locationType": 0,
+				"locationTrack": []map[string]interface{}{
+					{"times": "2026-12-21 08:00:00", "longitude": 116.195104, "latitude": 39.807737},
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	c := NewClient(WithBaseURLs(srv.URL, srv.URL))
+	sess := provider.ServiceSession{ServiceToken: "tok", CUserID: "cu", MobileID: "mob-1"}
+	pts, err := c.GetTripTrack(context.Background(), sess, "VID1", "trip_002")
+	if err != nil {
+		t.Fatalf("GetTripTrack error: %v", err)
+	}
+	if len(pts) != 1 || pts[0].WGS84Lat == pts[0].RawLat || pts[0].WGS84Lon == pts[0].RawLon {
+		t.Fatalf("expected GCJ-02 -> WGS-84 conversion for locationType=0 inside China, got %+v", pts)
+	}
+}
+
 func TestHistoryChargesHomeWallboxAndPublicOrders(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

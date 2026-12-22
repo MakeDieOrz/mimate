@@ -179,6 +179,7 @@ func cmdServe(ctx context.Context, args []string) error {
 	var adminStore web.AdminStore
 	var onboarder web.AccountOnboarder
 	var onSync func(context.Context)
+	var onBackfill func(context.Context)
 	var rt *runtimeManager
 	initialGrafanaURL := baseEnv.GrafanaURL
 	if !*useMock {
@@ -216,8 +217,17 @@ func cmdServe(ctx context.Context, args []string) error {
 						_, _ = runner.BackfillHistory(bctx)
 						_ = runner.PollOnce(bctx)
 					})
+					if repaired, rerr := repo.RepairGCJ02CloudHistoryOnce(ctx); rerr != nil {
+						slog.Warn("gcj02_repair_failed", "module", "boot", "err", rerr.Error())
+					} else if repaired > 0 {
+						slog.Info("gcj02_repair_done", "module", "boot", "rows", repaired)
+					}
+
 					onSync = func(sctx context.Context) {
 						_ = runner.SyncHistoryOnce(sctx)
+					}
+					onBackfill = func(bctx context.Context) {
+						_, _ = runner.BackfillHistory(bctx)
 					}
 					go runner.Run(ctx)
 					slog.Info("collector_started",
@@ -249,6 +259,9 @@ func cmdServe(ctx context.Context, args []string) error {
 	srv.SetLogBuffer(logBuf)
 	if adminStore != nil {
 		srv.SetAdminStore(adminStore, onSync)
+	}
+	if onBackfill != nil {
+		srv.SetBackfillFunc(onBackfill)
 	}
 	if onboarder != nil {
 		srv.SetAccountOnboarder(onboarder)

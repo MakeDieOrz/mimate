@@ -100,6 +100,18 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 						t.Fatalf("01-overview spot/sentry stat panel must set reduceOptions.fields='/.*/', got %v", ro["fields"])
 					}
 				}
+				if spec.Slug == "03-trip-detail" && panel["id"] == float64(3) {
+					opts, _ := panel["options"].(map[string]interface{})
+					ro, _ := opts["reduceOptions"].(map[string]interface{})
+					if ro["fields"] != "/.*/" {
+						t.Fatalf("03-trip-detail duration stat panel must set reduceOptions.fields='/.*/', got %v", ro["fields"])
+					}
+				}
+				if spec.Slug == "06-efficiency" && panel["id"] == float64(6) {
+					if panel["type"] != "barchart" {
+						t.Fatalf("06-efficiency monthly distance vs AD panel must be barchart, got %v", panel["type"])
+					}
+				}
 				if spec.Slug == "06-efficiency" && panel["type"] == "piechart" {
 					if tgts, ok := panel["targets"].([]interface{}); ok {
 						for _, rawT := range tgts {

@@ -309,20 +309,16 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "对比每月总行驶距离与辅助驾驶里程（跟随右上角时间范围）",
+      "description": "对比每月官方总行驶距离与辅助驾驶里程（跟随右上角时间范围）",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
           "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 78,
-            "gradientMode": "opacity",
-            "lineInterpolation": "smooth",
-            "lineWidth": 2,
-            "showPoints": "never",
-            "spanNulls": true
+            "fillOpacity": 82,
+            "gradientMode": "scheme",
+            "lineWidth": 0
           },
           "unit": " km"
         }
@@ -335,29 +331,29 @@
       },
       "id": 6,
       "options": {
+        "barWidth": 0.88,
+        "groupWidth": 0.72,
         "legend": {
-          "calcs": [
-            "sum",
-            "mean"
-          ],
-          "displayMode": "table",
           "placement": "bottom",
           "showLegend": true
         },
+        "orientation": "vertical",
+        "showValue": "auto",
+        "stacking": "none",
         "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
+          "mode": "multi"
+        },
+        "xTickLabelRotation": 0
       },
       "targets": [
         {
-          "format": "time_series",
-          "rawSql": "SELECT month AS time, total_distance_km AS \"总里程(km)\", total_assisted_km AS \"智驾里程(km)\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(month) ORDER BY month;",
+          "format": "table",
+          "rawSql": "SELECT month_label AS \"月份\", ROUND(total_distance_km::numeric, 1) AS \"总里程(km)\", ROUND(total_assisted_km::numeric, 1) AS \"智驾里程(km)\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(month) ORDER BY month_label;",
           "refId": "A"
         }
       ],
       "title": "月度总里程 vs 智驾里程",
-      "type": "timeseries"
+      "type": "barchart"
     },
     {
       "datasource": {
@@ -488,5 +484,5 @@
   "timezone": "browser",
   "title": "06 · 能耗与智驾",
   "uid": "mimate-06-efficiency",
-  "version": 6
+  "version": 7
 }

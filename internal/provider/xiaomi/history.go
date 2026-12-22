@@ -264,7 +264,8 @@ func (c *Client) GetTripTrack(ctx context.Context, sess provider.ServiceSession,
 			continue
 		}
 		wLat, wLon := *lat, *lon
-		if locType == 2 {
+		// Xiaomi trip track API returns GCJ-02 coordinates with locationType 0 (or 2).
+		if (locType == 0 || locType == 2) && !geo.OutOfChina(*lat, *lon) {
 			wLat, wLon = geo.GCJ02ToWGS84(*lat, *lon)
 		}
 		out = append(out, provider.TripTrackPoint{

@@ -153,6 +153,7 @@ func (r *PGRepo) resolveAddress(ctx context.Context, lat, lon float64, budget *i
 // with configured geofences, offline China province/city divisions, cached OSM Nominatim
 // district/street addresses, and piecewise TOU electricity costs (leaving user/bill manual_cost untouched).
 func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, error) {
+	_, _ = r.RepairGCJ02CloudHistoryOnce(ctx)
 	var rep EnrichmentReport
 	fences, err := r.ListGeofences(ctx)
 	if err != nil {

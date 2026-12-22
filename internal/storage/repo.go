@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -91,6 +92,7 @@ type Store interface {
 	ReconcileChargingLedger(ctx context.Context, vehicleID, accountID int64) (int, error)
 	UpsertMaintenanceItems(ctx context.Context, vehicleID int64, items []provider.MaintenanceItem) error
 	UpsertADSummary(ctx context.Context, vehicleID int64, ad provider.ADSummary) error
+	UpsertMonthlyVehicleStats(ctx context.Context, vehicleID int64, monthStart time.Time, monthLabel string, officialMileageKM, officialADKM, hnoaKM, cnoaKM, totalEnergyKWh, avgConsumption *float64) error
 	UpsertVehicleEvents(ctx context.Context, vehicleID *int64, source string, events []VehicleEventRecord) (int, error)
 	UpsertParkingPhotoMeta(ctx context.Context, vehicleID int64, photos []provider.ParkingPhoto) (int, error)
 
@@ -730,8 +732,16 @@ func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.
 
 	var avgSpd, maxSpd, energyUsed, avgCons, adKM *float64
 	var sProv, sCity, sCode, eProv, eCity, eCode string
+	sAddr := trip.StartLocation
+	eAddr := trip.EndLocation
 	quality := "official"
 	if detail != nil {
+		if detail.StartLocation != "" {
+			sAddr = detail.StartLocation
+		}
+		if detail.EndLocation != "" {
+			eAddr = detail.EndLocation
+		}
 		avgSpd = detail.AvgSpeedKMH
 		maxSpd = detail.MaxSpeedKMH
 		energyUsed = detail.TotalPowerKWh
@@ -748,23 +758,29 @@ func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.
 		}
 		var sLat, sLon, eLat, eLon float64
 		if detail.StartLat != nil && detail.StartLon != nil {
-			sLat, sLon = geo.NormalizeCoord(*detail.StartLat, *detail.StartLon, detail.GPSType)
+			sLat, sLon = *detail.StartLat, *detail.StartLon
+			if (detail.GPSType == 0 || detail.GPSType == 2) && !geo.OutOfChina(sLat, sLon) {
+				sLat, sLon = geo.GCJ02ToWGS84(sLat, sLon)
+			}
 		}
-		if adm, ok := geo.MatchAdminDivision(sLat, sLon, detail.StartLocation); ok {
+		if adm, ok := geo.MatchAdminDivision(sLat, sLon, sAddr); ok {
 			sProv, sCity, sCode = adm.Province, adm.City, adm.Adcode
 		}
 		if detail.EndLat != nil && detail.EndLon != nil {
-			eLat, eLon = geo.NormalizeCoord(*detail.EndLat, *detail.EndLon, detail.GPSType)
+			eLat, eLon = *detail.EndLat, *detail.EndLon
+			if (detail.GPSType == 0 || detail.GPSType == 2) && !geo.OutOfChina(eLat, eLon) {
+				eLat, eLon = geo.GCJ02ToWGS84(eLat, eLon)
+			}
 		}
-		if adm, ok := geo.MatchAdminDivision(eLat, eLon, detail.EndLocation); ok {
+		if adm, ok := geo.MatchAdminDivision(eLat, eLon, eAddr); ok {
 			eProv, eCity, eCode = adm.Province, adm.City, adm.Adcode
 		}
 		quality = "reconciled"
 	} else {
-		if adm, ok := geo.MatchAdminDivision(0, 0, trip.StartLocation); ok {
+		if adm, ok := geo.MatchAdminDivision(0, 0, sAddr); ok {
 			sProv, sCity, sCode = adm.Province, adm.City, adm.Adcode
 		}
-		if adm, ok := geo.MatchAdminDivision(0, 0, trip.EndLocation); ok {
+		if adm, ok := geo.MatchAdminDivision(0, 0, eAddr); ok {
 			eProv, eCity, eCode = adm.Province, adm.City, adm.Adcode
 		}
 	}
@@ -774,12 +790,12 @@ func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.
 		INSERT INTO core.trips (
 			vehicle_id, source, external_id, quality, started_at, ended_at,
 			duration_sec, distance_km, energy_used_kwh, avg_consumption, avg_speed_kmh, max_speed_kmh, assisted_drive_km,
-			start_province, start_city, start_adcode, end_province, end_city, end_adcode,
+			start_province, start_city, start_adcode, start_address, end_province, end_city, end_adcode, end_address,
 			observed_at, received_at, reconciled_at
 		) VALUES (
 			$1, 'cloud_history', $2, $3, $4, $5,
 			$6, $7, $8, $9, $10, $11, $12,
-			NULLIF($13, ''), NULLIF($14, ''), NULLIF($15, ''), NULLIF($16, ''), NULLIF($17, ''), NULLIF($18, ''),
+			NULLIF($13, ''), NULLIF($14, ''), NULLIF($15, ''), NULLIF($16, ''), NULLIF($17, ''), NULLIF($18, ''), NULLIF($19, ''), NULLIF($20, ''),
 			$4, now(), now()
 		)
 		ON CONFLICT (vehicle_id, external_id) WHERE external_id IS NOT NULL DO UPDATE SET
@@ -795,14 +811,16 @@ func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.
 			start_province = COALESCE(NULLIF(EXCLUDED.start_province, ''), core.trips.start_province),
 			start_city = COALESCE(NULLIF(EXCLUDED.start_city, ''), core.trips.start_city),
 			start_adcode = COALESCE(NULLIF(EXCLUDED.start_adcode, ''), core.trips.start_adcode),
+			start_address = COALESCE(NULLIF(core.trips.start_address, ''), NULLIF(EXCLUDED.start_address, '')),
 			end_province = COALESCE(NULLIF(EXCLUDED.end_province, ''), core.trips.end_province),
 			end_city = COALESCE(NULLIF(EXCLUDED.end_city, ''), core.trips.end_city),
 			end_adcode = COALESCE(NULLIF(EXCLUDED.end_adcode, ''), core.trips.end_adcode),
+			end_address = COALESCE(NULLIF(core.trips.end_address, ''), NULLIF(EXCLUDED.end_address, '')),
 			reconciled_at = now()
 		RETURNING id`,
 		vehicleID, trip.ExternalID, quality, trip.StartedAt, trip.EndedAt,
 		int(trip.DurationSec), trip.DistanceKM, energyUsed, avgCons, avgSpd, maxSpd, adKM,
-		sProv, sCity, sCode, eProv, eCity, eCode,
+		sProv, sCity, sCode, sAddr, eProv, eCity, eCode, eAddr,
 	).Scan(&id)
 	return id, isNew || (!hasDetail && detail != nil), err
 }
@@ -1180,4 +1198,148 @@ func (r *PGRepo) RecordSyncRun(ctx context.Context, run SyncRunRecord) error {
 		VALUES ($1, $2, $3, NULLIF($4, 0), $5, $6, NULLIF($7, ''), $8, $9)`,
 		run.VehicleID, run.Stream, run.Status, run.HTTPStatus, run.LatencyMS, run.ItemsSynced, run.ErrorMessage, run.StartedAt, run.FinishedAt)
 	return err
+}
+
+// UpsertMonthlyVehicleStats idempotently stores official Xiaomi monthly mileage &
+// assisted-driving totals used by analytics.v_efficiency.
+func (r *PGRepo) UpsertMonthlyVehicleStats(
+	ctx context.Context,
+	vehicleID int64,
+	monthStart time.Time,
+	monthLabel string,
+	officialMileageKM, officialADKM, hnoaKM, cnoaKM, totalEnergyKWh, avgConsumption *float64,
+) error {
+	if vehicleID <= 0 || monthLabel == "" {
+		return nil
+	}
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO core.monthly_vehicle_stats (
+			vehicle_id, month, month_label,
+			official_mileage_km, official_ad_mileage_km,
+			hnoa_mileage_km, cnoa_mileage_km,
+			total_energy_kwh, avg_consumption, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+		ON CONFLICT (vehicle_id, month_label) DO UPDATE SET
+			month = EXCLUDED.month,
+			official_mileage_km = COALESCE(NULLIF(EXCLUDED.official_mileage_km, 0), core.monthly_vehicle_stats.official_mileage_km),
+			official_ad_mileage_km = COALESCE(NULLIF(EXCLUDED.official_ad_mileage_km, 0), core.monthly_vehicle_stats.official_ad_mileage_km),
+			hnoa_mileage_km = COALESCE(NULLIF(EXCLUDED.hnoa_mileage_km, 0), core.monthly_vehicle_stats.hnoa_mileage_km),
+			cnoa_mileage_km = COALESCE(NULLIF(EXCLUDED.cnoa_mileage_km, 0), core.monthly_vehicle_stats.cnoa_mileage_km),
+			total_energy_kwh = COALESCE(NULLIF(EXCLUDED.total_energy_kwh, 0), core.monthly_vehicle_stats.total_energy_kwh),
+			avg_consumption = COALESCE(NULLIF(EXCLUDED.avg_consumption, 0), core.monthly_vehicle_stats.avg_consumption),
+			updated_at = now()`,
+		vehicleID, monthStart, monthLabel,
+		officialMileageKM, officialADKM, hnoaKM, cnoaKM, totalEnergyKWh, avgConsumption,
+	)
+	return err
+}
+
+// RepairGCJ02CloudHistoryOnce performs a one-time idempotent GCJ-02 -> WGS-84
+// conversion for historical cloud trip tracks and backfilled charging coordinates
+// that were stored before v0.15.1 fixed Xiaomi's locationType=0 handling.
+func (r *PGRepo) RepairGCJ02CloudHistoryOnce(ctx context.Context) (int, error) {
+	var done string
+	if err := r.pool.QueryRow(ctx, `SELECT value FROM core.app_settings WHERE key = 'repair_v151_gcj02_tracks_done'`).Scan(&done); err == nil && done == "1" {
+		return 0, nil
+	}
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Double-check inside transaction.
+	if err := tx.QueryRow(ctx, `SELECT value FROM core.app_settings WHERE key = 'repair_v151_gcj02_tracks_done'`).Scan(&done); err == nil && done == "1" {
+		return 0, nil
+	}
+
+	type ptRow struct {
+		id       int64
+		lat, lon float64
+	}
+	rows, err := tx.Query(ctx, `SELECT id, wgs84_lat, wgs84_lon FROM core.trip_positions WHERE source = 'cloud_history'`)
+	if err != nil {
+		return 0, err
+	}
+	var pts []ptRow
+	for rows.Next() {
+		var p ptRow
+		if err := rows.Scan(&p.id, &p.lat, &p.lon); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		if !geo.OutOfChina(p.lat, p.lon) {
+			pts = append(pts, p)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+
+	batch := &pgx.Batch{}
+	repaired := 0
+	for _, p := range pts {
+		wLat, wLon := geo.GCJ02ToWGS84(p.lat, p.lon)
+		batch.Queue(`UPDATE core.trip_positions SET wgs84_lat = $2, wgs84_lon = $3 WHERE id = $1`, p.id, wLat, wLon)
+		repaired++
+		if batch.Len() >= 1000 {
+			br := tx.SendBatch(ctx, batch)
+			for i := 0; i < batch.Len(); i++ {
+				if _, eerr := br.Exec(); eerr != nil {
+					_ = br.Close()
+					return 0, eerr
+				}
+			}
+			_ = br.Close()
+			batch = &pgx.Batch{}
+		}
+	}
+	if batch.Len() > 0 {
+		br := tx.SendBatch(ctx, batch)
+		for i := 0; i < batch.Len(); i++ {
+			if _, eerr := br.Exec(); eerr != nil {
+				_ = br.Close()
+				return 0, eerr
+			}
+		}
+		_ = br.Close()
+	}
+
+	// Shift any cloud_history charging_sessions coordinates that were backfilled from GCJ-02 trip tracks.
+	cRows, cerr := tx.Query(ctx, `
+		SELECT id, wgs84_lat, wgs84_lon
+		FROM core.charging_sessions
+		WHERE source = 'cloud_history' AND wgs84_lat IS NOT NULL AND wgs84_lon IS NOT NULL`)
+	if cerr == nil {
+		var cPts []ptRow
+		for cRows.Next() {
+			var p ptRow
+			if err := cRows.Scan(&p.id, &p.lat, &p.lon); err == nil && !geo.OutOfChina(p.lat, p.lon) {
+				cPts = append(cPts, p)
+			}
+		}
+		cRows.Close()
+		for _, p := range cPts {
+			wLat, wLon := geo.GCJ02ToWGS84(p.lat, p.lon)
+			_, _ = tx.Exec(ctx, `UPDATE core.charging_sessions SET wgs84_lat = $2, wgs84_lon = $3, geofence_id = NULL WHERE id = $1`, p.id, wLat, wLon)
+		}
+	}
+
+	// Clear cached addresses derived from shifted coordinates & allow geofence re-matching.
+	_, _ = tx.Exec(ctx, `DELETE FROM core.addresses`)
+	_, _ = tx.Exec(ctx, `UPDATE core.trips SET start_geofence_id = NULL, end_geofence_id = NULL`)
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO core.app_settings (key, value, updated_at)
+		VALUES ('repair_v151_gcj02_tracks_done', '1', now())
+		ON CONFLICT (key) DO UPDATE SET value = '1', updated_at = now()`); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	slog.Info("gcj02_tracks_repaired", "module", "storage", "rows", repaired)
+	return repaired, nil
 }

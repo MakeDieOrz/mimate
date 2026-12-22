@@ -231,13 +231,13 @@
           "calcs": [
             "lastNotNull"
           ],
-          "fields": "",
+          "fields": "/.*/",
           "values": false
         },
         "text": {
           "titleSize": 13
         },
-        "textMode": "auto"
+        "textMode": "value"
       },
       "targets": [
         {
@@ -740,5 +740,5 @@
   "timezone": "browser",
   "title": "05 · Charging Detail",
   "uid": "mimate-en-05-charging-detail",
-  "version": 6
+  "version": 7
 }

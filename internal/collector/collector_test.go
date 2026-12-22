@@ -306,6 +306,9 @@ func (m *memStore) UpsertADSummary(_ context.Context, _ int64, ad provider.ADSum
 	_ = ad
 	return nil
 }
+func (m *memStore) UpsertMonthlyVehicleStats(_ context.Context, _ int64, _ time.Time, _ string, _, _, _, _, _, _ *float64) error {
+	return nil
+}
 func (m *memStore) UpsertVehicleEvents(_ context.Context, _ *int64, source string, events []storage.VehicleEventRecord) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -452,6 +455,12 @@ func (f *fakeCloud) FetchMaintenancePlan(_ context.Context, _ provider.ServiceSe
 }
 func (f *fakeCloud) FetchADSummary(_ context.Context, _ provider.ServiceSession, vid string) (provider.ADSummary, error) {
 	return provider.ADSummary{VID: vid, Date: "2026-12-21", ActiveDays: 10, TotalMileageKM: 100}, nil
+}
+func (f *fakeCloud) FetchTripMonthStats(_ context.Context, _ provider.ServiceSession, _, month string) (provider.TripMonthStats, error) {
+	return provider.TripMonthStats{Month: month}, nil
+}
+func (f *fakeCloud) FetchADPeriodData(_ context.Context, _ provider.ServiceSession, vid string) (provider.ADPeriodData, error) {
+	return provider.ADPeriodData{VID: vid}, nil
 }
 func (f *fakeCloud) FetchOTADetails(_ context.Context, _ provider.ServiceSession, _ string) (provider.OTADetails, error) {
 	return provider.OTADetails{DisplayVersion: "1.20.5", ShortDescription: "notes"}, nil
@@ -661,6 +670,8 @@ func TestBackfillHistoryMultiMonthAndCloudExtrasHook(t *testing.T) {
 		tripsByBegin: map[string][]provider.TripRecord{
 			"20261031": {{ExternalID: "T_OCT", StartedAt: tOct, EndedAt: tOct.Add(30 * time.Minute), DistanceKM: 12, DurationSec: 1800}},
 			"20261130": {{ExternalID: "T_NOV", StartedAt: tNov, EndedAt: tNov.Add(25 * time.Minute), DistanceKM: 18, DurationSec: 1500}},
+			// Current in-progress month omitted by queryTripMonths must still be backfilled.
+			"20261221": {{ExternalID: "T_DEC", StartedAt: tNow.Add(-2 * time.Hour), EndedAt: tNow.Add(-1 * time.Hour), DistanceKM: 15, DurationSec: 3600}},
 		},
 		chargeRange: provider.ChargeMonthRange{BeginYear: 2026, BeginMonth: 10, EndYear: 2026, EndMonth: 11},
 		chargesByMonth: map[string][]provider.ChargeRecord{
@@ -690,11 +701,11 @@ func TestBackfillHistoryMultiMonthAndCloudExtrasHook(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BackfillHistory: %v", err)
 	}
-	if rep.Vehicles != 1 || rep.TripsSynced != 2 || rep.ChargesSynced != 2 || rep.PublicOrders != 1 || rep.Reconciled != 2 {
+	if rep.Vehicles != 1 || rep.TripsSynced != 3 || rep.ChargesSynced != 2 || rep.PublicOrders != 1 || rep.Reconciled != 2 {
 		t.Fatalf("unexpected backfill report: %+v", rep)
 	}
-	if len(store.trips) != 2 || len(store.charges) != 2 {
-		t.Fatalf("expected 2 trips & 2 charges persisted, got trips=%d charges=%d", len(store.trips), len(store.charges))
+	if len(store.trips) != 3 || len(store.charges) != 2 {
+		t.Fatalf("expected 3 trips (including current month) & 2 charges persisted, got trips=%d charges=%d", len(store.trips), len(store.charges))
 	}
 
 	// 2. SyncHistoryOnce triggers OnCloudExtras and downloads OVERHEAD photo ONLY ONCE across 2 syncs.

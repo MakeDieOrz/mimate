@@ -174,78 +174,99 @@ func (r *Runner) BackfillHistory(ctx context.Context) (BackfillReport, error) {
 			recordErr(r.withSessionRetry(ctx, acct.ID, func(sess provider.ServiceSession) error {
 				yearMonths, merr := r.client.FetchTripMonths(ctx, sess, v.VID)
 				if merr != nil {
-					return merr
+					slog.Warn("fetch_trip_months_failed", "module", "reconciler", "vehicle_id", v.ID, "err", truncateErr(merr.Error()))
 				}
+				type ymKey struct{ y, m int }
+				seenYM := make(map[ymKey]bool)
+				var months []ymKey
+				addYM := func(y, m int) {
+					if y < 2020 || y > 2100 || m < 1 || m > 12 {
+						return
+					}
+					k := ymKey{y, m}
+					if !seenYM[k] {
+						seenYM[k] = true
+						months = append(months, k)
+					}
+				}
+				// Always include current CST month and previous month: Xiaomi's
+				// queryTripMonths omits the current in-progress month (e.g. Dec 1-15 gap).
+				addYM(todayCST.Year(), int(todayCST.Month()))
+				prevCST := todayCST.AddDate(0, -1, 0)
+				addYM(prevCST.Year(), int(prevCST.Month()))
 				for _, ym := range yearMonths {
 					y, yerr := strconv.Atoi(ym.Year)
-					if yerr != nil || y < 2020 || y > 2100 {
+					if yerr != nil {
 						continue
 					}
 					for _, ms := range ym.Months {
-						m, mparse := strconv.Atoi(ms)
-						if mparse != nil || m < 1 || m > 12 {
-							continue
-						}
-						// Paginate backward through the entire month (avoiding 11/29-12/15 gaps).
-						firstOfMonth := time.Date(y, time.Month(m), 1, 0, 0, 0, 0, cstZone)
-						eom := time.Date(y, time.Month(m+1), 0, 23, 59, 59, 0, cstZone)
-						if eom.After(todayCST) {
-							eom = todayCST
-						}
-						cursor := eom
-						for page := 0; page < 15 && !cursor.Before(firstOfMonth); page++ {
-							trips, terr := r.client.ListTrips(ctx, sess, v.VID, cursor.Format("20060102"))
-							if terr != nil {
-								recordErr(terr)
-								break
-							}
-							if len(trips) == 0 {
-								break
-							}
-							newInBatch := 0
-							var earliestCST time.Time
-							for _, t := range trips {
-								tCST := t.StartedAt.In(cstZone)
-								if t.StartedAt.IsZero() && len(t.DayStr) == 8 {
-									if parsed, perr := time.ParseInLocation("20060102", t.DayStr, cstZone); perr == nil {
-										tCST = parsed
-									}
-								}
-								if !tCST.IsZero() && (earliestCST.IsZero() || tCST.Before(earliestCST)) {
-									earliestCST = tCST
-								}
-								if t.ExternalID != "" && seenTrips[t.ExternalID] {
-									continue
-								}
-								if t.ExternalID != "" {
-									seenTrips[t.ExternalID] = true
-								}
-								newInBatch++
-								tripID, needsDetail, uerr := r.store.UpsertTrip(ctx, v.ID, t, nil)
-								if uerr != nil {
-									continue
-								}
-								vTrips++
-								if needsDetail {
-									if detail, derr := r.client.GetTripDetail(ctx, sess, v.VID, t.ExternalID); derr == nil {
-										tripID, _, _ = r.store.UpsertTrip(ctx, v.ID, t, &detail)
-									}
-									if pts, perr := r.client.GetTripTrack(ctx, sess, v.VID, t.ExternalID); perr == nil && len(pts) > 0 {
-										_ = r.store.ReplaceTripPositions(ctx, tripID, v.ID, pts)
-									}
-								}
-							}
-							if newInBatch == 0 || earliestCST.IsZero() || earliestCST.Before(firstOfMonth) {
-								break
-							}
-							nextCursor := time.Date(earliestCST.Year(), earliestCST.Month(), earliestCST.Day(), 23, 59, 59, 0, cstZone).AddDate(0, 0, -1)
-							if !nextCursor.Before(cursor) {
-								nextCursor = cursor.AddDate(0, 0, -1)
-							}
-							cursor = nextCursor
+						if m, mparse := strconv.Atoi(ms); mparse == nil {
+							addYM(y, m)
 						}
 					}
 				}
+				for _, ym := range months {
+					y, m := ym.y, ym.m
+					// Paginate backward through the entire month (avoiding 11/29-12/15 gaps).
+					firstOfMonth := time.Date(y, time.Month(m), 1, 0, 0, 0, 0, cstZone)
+					eom := time.Date(y, time.Month(m+1), 0, 23, 59, 59, 0, cstZone)
+					if eom.After(todayCST) {
+						eom = todayCST
+					}
+					cursor := eom
+					for page := 0; page < 15 && !cursor.Before(firstOfMonth); page++ {
+						trips, terr := r.client.ListTrips(ctx, sess, v.VID, cursor.Format("20060102"))
+						if terr != nil {
+							recordErr(terr)
+							break
+						}
+						if len(trips) == 0 {
+							break
+						}
+						newInBatch := 0
+						var earliestCST time.Time
+						for _, t := range trips {
+							tCST := t.StartedAt.In(cstZone)
+							if t.StartedAt.IsZero() && len(t.DayStr) == 8 {
+								if parsed, perr := time.ParseInLocation("20060102", t.DayStr, cstZone); perr == nil {
+									tCST = parsed
+								}
+							}
+							if !tCST.IsZero() && (earliestCST.IsZero() || tCST.Before(earliestCST)) {
+								earliestCST = tCST
+							}
+							if t.ExternalID != "" && seenTrips[t.ExternalID] {
+								continue
+							}
+							if t.ExternalID != "" {
+								seenTrips[t.ExternalID] = true
+							}
+							newInBatch++
+							tripID, needsDetail, uerr := r.store.UpsertTrip(ctx, v.ID, t, nil)
+							if uerr != nil {
+								continue
+							}
+							vTrips++
+							if needsDetail {
+								if detail, derr := r.client.GetTripDetail(ctx, sess, v.VID, t.ExternalID); derr == nil {
+									tripID, _, _ = r.store.UpsertTrip(ctx, v.ID, t, &detail)
+								}
+								if pts, perr := r.client.GetTripTrack(ctx, sess, v.VID, t.ExternalID); perr == nil && len(pts) > 0 {
+									_ = r.store.ReplaceTripPositions(ctx, tripID, v.ID, pts)
+								}
+							}
+						}
+						if newInBatch == 0 || earliestCST.IsZero() || earliestCST.Before(firstOfMonth) {
+							break
+						}
+						nextCursor := time.Date(earliestCST.Year(), earliestCST.Month(), earliestCST.Day(), 23, 59, 59, 0, cstZone).AddDate(0, 0, -1)
+						if !nextCursor.Before(cursor) {
+							nextCursor = cursor.AddDate(0, 0, -1)
+						}
+						cursor = nextCursor
+					}
+				}
+				r.syncMonthlyVehicleStats(ctx, sess, v.ID, v.VID, todayCST, true)
 				return nil
 			}))
 
@@ -518,27 +539,61 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 		}))
 	}
 
-	// Recent trips + details + tracks (idempotent).
+	// Recent trips + details + tracks (paginate backward up to 5 pages to prevent gaps).
 	recordErr("trips", r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
-		trips, terr := r.client.ListTrips(ctx, sess, v.VID, "")
-		if terr != nil {
-			return terr
-		}
-		for _, t := range trips {
-			tripID, needsDetail, uerr := r.store.UpsertTrip(ctx, v.ID, t, nil)
-			if uerr != nil {
-				continue
+		cursor := r.now().In(cstZone)
+		seen := make(map[string]bool)
+		for page := 0; page < 5; page++ {
+			trips, terr := r.client.ListTrips(ctx, sess, v.VID, cursor.Format("20060102"))
+			if terr != nil {
+				return terr
 			}
-			synced++
-			if needsDetail {
-				if detail, derr := r.client.GetTripDetail(ctx, sess, v.VID, t.ExternalID); derr == nil {
-					tripID, _, _ = r.store.UpsertTrip(ctx, v.ID, t, &detail)
+			if len(trips) == 0 {
+				break
+			}
+			anyNew := false
+			var earliestCST time.Time
+			for _, t := range trips {
+				tCST := t.StartedAt.In(cstZone)
+				if t.StartedAt.IsZero() && len(t.DayStr) == 8 {
+					if parsed, perr := time.ParseInLocation("20060102", t.DayStr, cstZone); perr == nil {
+						tCST = parsed
+					}
 				}
-				if pts, perr := r.client.GetTripTrack(ctx, sess, v.VID, t.ExternalID); perr == nil && len(pts) > 0 {
-					_ = r.store.ReplaceTripPositions(ctx, tripID, v.ID, pts)
+				if !tCST.IsZero() && (earliestCST.IsZero() || tCST.Before(earliestCST)) {
+					earliestCST = tCST
+				}
+				if t.ExternalID != "" && seen[t.ExternalID] {
+					continue
+				}
+				if t.ExternalID != "" {
+					seen[t.ExternalID] = true
+				}
+				tripID, needsDetail, uerr := r.store.UpsertTrip(ctx, v.ID, t, nil)
+				if uerr != nil {
+					continue
+				}
+				synced++
+				if needsDetail {
+					anyNew = true
+					if detail, derr := r.client.GetTripDetail(ctx, sess, v.VID, t.ExternalID); derr == nil {
+						tripID, _, _ = r.store.UpsertTrip(ctx, v.ID, t, &detail)
+					}
+					if pts, perr := r.client.GetTripTrack(ctx, sess, v.VID, t.ExternalID); perr == nil && len(pts) > 0 {
+						_ = r.store.ReplaceTripPositions(ctx, tripID, v.ID, pts)
+					}
 				}
 			}
+			if !anyNew || earliestCST.IsZero() {
+				break
+			}
+			nextCursor := time.Date(earliestCST.Year(), earliestCST.Month(), earliestCST.Day(), 23, 59, 59, 0, cstZone).AddDate(0, 0, -1)
+			if !nextCursor.Before(cursor) {
+				nextCursor = cursor.AddDate(0, 0, -1)
+			}
+			cursor = nextCursor
 		}
+		r.syncMonthlyVehicleStats(ctx, sess, v.ID, v.VID, r.now().In(cstZone), false)
 		return nil
 	}))
 
@@ -725,6 +780,71 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 			"status", status,
 			"latency_ms", int(finished.Sub(started).Milliseconds()),
 		)
+	}
+}
+
+// syncMonthlyVehicleStats pulls authoritative monthly mileage and assisted-driving
+// totals from FetchTripMonthStats and FetchADPeriodData into core.monthly_vehicle_stats.
+func (r *Runner) syncMonthlyVehicleStats(ctx context.Context, sess provider.ServiceSession, vehicleID int64, vid string, todayCST time.Time, fullYear bool) {
+	monthsBack := 2
+	if fullYear {
+		monthsBack = 12
+	}
+	for i := 0; i < monthsBack; i++ {
+		target := time.Date(todayCST.Year(), todayCST.Month(), 1, 0, 0, 0, 0, cstZone).AddDate(0, -i, 0)
+		mQuery := target.Format("200601")
+		mLabel := target.Format("2006-01")
+		ms, err := r.client.FetchTripMonthStats(ctx, sess, vid, mQuery)
+		if err != nil {
+			continue
+		}
+		if ms.TotalMileageKM > 0 || ms.ADMileageKM > 0 || ms.TotalEnergyKWh > 0 {
+			mDist := ms.TotalMileageKM
+			mAD := ms.ADMileageKM
+			mHNOA := ms.HNOAMileageKM
+			mCNOA := ms.CNOAMileageKM
+			mEng := ms.TotalEnergyKWh
+			mAvg := ms.AvgEnergyPer100KM
+			_ = r.store.UpsertMonthlyVehicleStats(ctx, vehicleID, target.UTC(), mLabel, &mDist, &mAD, &mHNOA, &mCNOA, &mEng, &mAvg)
+		}
+	}
+
+	adp, err := r.client.FetchADPeriodData(ctx, sess, vid)
+	if err != nil {
+		return
+	}
+	for _, it := range adp.MonthData {
+		parts := strings.Split(strings.TrimSpace(it.Date), ".")
+		if len(parts) != 2 {
+			continue
+		}
+		y, yErr := strconv.Atoi(parts[0])
+		m, mErr := strconv.Atoi(parts[1])
+		if yErr != nil || mErr != nil || y < 2020 || m < 1 || m > 12 {
+			continue
+		}
+		msStart := time.Date(y, time.Month(m), 1, 0, 0, 0, 0, cstZone)
+		mLabel := fmt.Sprintf("%04d-%02d", y, m)
+		tot := it.TotalMileageKM
+		ad := it.ADMileageKM
+		if tot > 0 || ad > 0 {
+			_ = r.store.UpsertMonthlyVehicleStats(ctx, vehicleID, msStart.UTC(), mLabel, &tot, &ad, nil, nil, nil, nil)
+		}
+	}
+
+	// Sum DayData matching current CST month to keep in-progress month AD mileage up to date.
+	curMM := fmt.Sprintf("%02d.", int(todayCST.Month()))
+	var curTot, curAD float64
+	for _, d := range adp.DayData {
+		if strings.HasPrefix(strings.TrimSpace(d.Date), curMM) {
+			curTot += d.TotalMileageKM
+			curAD += d.ADMileageKM
+		}
+	}
+	if curTot > 0 || curAD > 0 {
+		msStart := time.Date(todayCST.Year(), todayCST.Month(), 1, 0, 0, 0, 0, cstZone)
+		mLabel := todayCST.Format("2006-01")
+		_ = r.store.UpsertMonthlyVehicleStats(ctx, vehicleID, msStart.UTC(), mLabel, &curTot, &curAD, nil, nil, nil, nil)
 	}
 }
 

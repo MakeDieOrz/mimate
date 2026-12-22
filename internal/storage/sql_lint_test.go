@@ -75,3 +75,22 @@ func TestV15AddressesAndPlacesMigration(t *testing.T) {
 		}
 	}
 }
+
+func TestV151MonthlyStatsMigration(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0009_v151_monthly_stats_and_views.sql"))
+	if err != nil {
+		t.Fatalf("read 0009 migration: %v", err)
+	}
+	sqlText := string(raw)
+	for _, want := range []string{
+		"core.monthly_vehicle_stats",
+		"analytics.v_efficiency",
+		"month_label",
+		"official_ad_mileage_km",
+		"GRANT SELECT ON ALL TABLES IN SCHEMA analytics TO mimate_grafana_ro",
+	} {
+		if !strings.Contains(sqlText, want) {
+			t.Fatalf("0009_v151_monthly_stats_and_views.sql missing %q", want)
+		}
+	}
+}
