@@ -6,7 +6,7 @@
       "asDropdown": true,
       "icon": "external link",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "tags": [
         "mimate-zh"
       ],
@@ -17,7 +17,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🚗 总览",
       "type": "link",
@@ -26,7 +26,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🛣️ 行程",
       "type": "link",
@@ -35,7 +35,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "⚡ 充电",
       "type": "link",
@@ -44,7 +44,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "📊 能耗智驾",
       "type": "link",
@@ -53,7 +53,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🔋 电池胎压",
       "type": "link",
@@ -62,7 +62,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🌙 停车掉电",
       "type": "link",
@@ -71,7 +71,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🗺️ 足迹",
       "type": "link",
@@ -80,7 +80,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🩺 健康",
       "type": "link",
@@ -159,7 +159,7 @@
       },
       "id": 2,
       "options": {
-        "colorMode": "background_solid",
+        "colorMode": "background",
         "graphMode": "none",
         "justifyMode": "center",
         "orientation": "auto",
@@ -229,7 +229,7 @@
       },
       "id": 3,
       "options": {
-        "colorMode": "background_solid",
+        "colorMode": "background",
         "graphMode": "none",
         "justifyMode": "center",
         "orientation": "auto",
@@ -299,7 +299,7 @@
       },
       "id": 4,
       "options": {
-        "colorMode": "background_solid",
+        "colorMode": "background",
         "graphMode": "none",
         "justifyMode": "center",
         "orientation": "auto",
@@ -369,7 +369,7 @@
       },
       "id": 5,
       "options": {
-        "colorMode": "background_solid",
+        "colorMode": "background",
         "graphMode": "none",
         "justifyMode": "center",
         "orientation": "auto",
@@ -624,5 +624,5 @@
   "timezone": "browser",
   "title": "07 · 电池与胎压",
   "uid": "mimate-07-battery",
-  "version": 4
+  "version": 5
 }

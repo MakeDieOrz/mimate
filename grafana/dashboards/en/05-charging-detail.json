@@ -6,7 +6,7 @@
       "asDropdown": true,
       "icon": "external link",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "tags": [
         "mimate-en"
       ],
@@ -17,7 +17,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🚗 Overview",
       "type": "link",
@@ -26,7 +26,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🛣️ Drives",
       "type": "link",
@@ -35,7 +35,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "⚡ Charging",
       "type": "link",
@@ -44,7 +44,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "📊 Efficiency",
       "type": "link",
@@ -53,7 +53,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🔋 Battery",
       "type": "link",
@@ -62,7 +62,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🌙 Drain",
       "type": "link",
@@ -71,7 +71,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🗺️ Footprint",
       "type": "link",
@@ -80,7 +80,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🩺 Health",
       "type": "link",
@@ -106,7 +106,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**Charging Detail**: Select any session from the dropdown (or click an ID in `04 · Charging`). **Curves reflect live MiMate samples; cloud-backfilled orders show summary \u0026 TOU breakdown only.**",
+        "content": "**Charging Detail**: Select any session above. Shows summary, **reconciled wallbox \u0026 public order details**, and live sample curves (historical cloud backfills do not include second-level power curves).",
         "mode": "markdown"
       },
       "transparent": true,
@@ -255,14 +255,14 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "",
+      "description": "(Input - Added) / Input",
       "fieldConfig": {
         "defaults": {
           "color": {
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "kwatt"
+          "unit": "percent"
         }
       },
       "gridPos": {
@@ -289,11 +289,11 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT max_power_kw FROM analytics.v_charges WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN id = '${session_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "rawSql": "SELECT charge_loss_pct FROM analytics.v_charges WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN id = '${session_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
           "refId": "A"
         }
       ],
-      "title": "Max Power",
+      "title": "Energy Loss",
       "type": "stat"
     },
     {
@@ -301,7 +301,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Effective energy, source priority, cost, and piecewise TOU breakdown",
+      "description": "Effective energy, type, input/meter energy, loss %, cost, and TOU breakdown",
       "fieldConfig": {
         "defaults": {
           "filterable": true
@@ -322,12 +322,48 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Energy (kWh)"
+              "options": "Effective (kWh)"
             },
             "properties": [
               {
                 "id": "unit",
                 "value": "kwatth"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Input (kWh)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "kwatth"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Meter (kWh)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "kwatth"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Loss (%)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
               }
             ]
           },
@@ -362,7 +398,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", started_at AS \"Started At\", ended_at AS \"Ended At\", duration_sec AS \"Duration\", effective_energy_kwh AS \"Energy (kWh)\", CASE energy_source_priority WHEN 'meter' THEN 'Wallbox Meter (Highest)' WHEN 'bill' THEN 'Official Bill (High)' WHEN 'vehicle_counter' THEN 'Vehicle Counter (Med)' WHEN 'power_integral' THEN 'Power Integral (Est.)' WHEN 'soc_estimate' THEN 'SOC Delta (Fallback)' ELSE COALESCE(energy_source_priority, 'Unknown') END AS \"Source\", effective_cost AS \"Cost (CNY)\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"Geofence\", COALESCE(NULLIF(location_name, ''), '-') AS \"Location\", cost_breakdown::text AS \"TOU Breakdown\" FROM analytics.v_charges WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN id = '${session_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"Started At\", ended_at AS \"Ended At\", duration_sec AS \"Duration\", COALESCE(NULLIF(charge_type, ''), '-') AS \"Type\", effective_energy_kwh AS \"Effective (kWh)\", energy_input_kwh AS \"Input (kWh)\", energy_meter_kwh AS \"Meter (kWh)\", charge_loss_pct AS \"Loss (%)\", CASE energy_source_priority WHEN 'meter' THEN 'Wallbox Meter (Highest)' WHEN 'cloud_bill' THEN 'Public Bill (High)' WHEN 'bill' THEN 'Official Bill (High)' WHEN 'vehicle_counter' THEN 'Vehicle Counter (Med)' WHEN 'power_integral' THEN 'Power Integral (Est.)' WHEN 'soc_delta' THEN 'SOC Delta (Fallback)' ELSE COALESCE(energy_source_priority, 'Unknown') END AS \"Source\", effective_cost AS \"Cost (CNY)\", COALESCE(NULLIF(location_name, ''), '-') AS \"Charger/Station\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"Geofence\", cost_breakdown::text AS \"TOU Breakdown\" FROM analytics.v_charges WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN id = '${session_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
           "refId": "A"
         }
       ],
@@ -374,7 +410,129 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Dual-axis charging power taper and SOC curve",
+      "description": "Home wallbox metered records matched to this session",
+      "fieldConfig": {
+        "defaults": {
+          "filterable": true
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Meter (kWh)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "kwatth"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 11
+      },
+      "id": 7,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT charger_name AS \"Charger\", plug_start_at AS \"Plug In\", plug_end_at AS \"Plug Out\", active_minutes AS \"Active (min)\", meter_energy_kwh AS \"Meter (kWh)\", COALESCE(NULLIF(error_code, ''), '-') AS \"Error\" FROM analytics.v_home_charger_sessions WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN reconciled_charge_id = '${session_id:raw}'::bigint ELSE reconciled_charge_id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) ORDER BY plug_start_at DESC;",
+          "refId": "A"
+        }
+      ],
+      "title": "Reconciled Home Wallbox Sessions",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Completed public supercharging orders matched to this session",
+      "fieldConfig": {
+        "defaults": {
+          "filterable": true
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Energy (kWh)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "kwatth"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Fee (CNY)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyCNY"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Card (CNY)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyCNY"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 11
+      },
+      "id": 8,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT station_name AS \"Station\", created_at AS \"Order Time\", energy_kwh AS \"Energy (kWh)\", fee_rmb AS \"Fee (CNY)\", points_count AS \"Points\", card_deduct_rmb AS \"Card (CNY)\" FROM analytics.v_public_charge_orders WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN reconciled_charge_id = '${session_id:raw}'::bigint ELSE reconciled_charge_id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) ORDER BY created_at DESC;",
+          "refId": "A"
+        }
+      ],
+      "title": "Reconciled Public Charge Orders",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Populated during live polling; cloud-backfilled sessions have summary only",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -419,12 +577,12 @@
         ]
       },
       "gridPos": {
-        "h": 11,
+        "h": 9,
         "w": 12,
         "x": 0,
-        "y": 11
+        "y": 17
       },
-      "id": 7,
+      "id": 9,
       "options": {
         "legend": {
           "calcs": [
@@ -448,7 +606,7 @@
           "refId": "A"
         }
       ],
-      "title": "Power (Left) \u0026 SOC (Right)",
+      "title": "Power \u0026 SOC (Live Polls Only)",
       "type": "timeseries"
     },
     {
@@ -456,7 +614,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Dual-axis voltage stability and current limit",
+      "description": "Populated during live polling",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -493,12 +651,12 @@
         ]
       },
       "gridPos": {
-        "h": 11,
+        "h": 9,
         "w": 12,
         "x": 12,
-        "y": 11
+        "y": 17
       },
-      "id": 8,
+      "id": 10,
       "options": {
         "legend": {
           "calcs": [
@@ -522,7 +680,7 @@
           "refId": "A"
         }
       ],
-      "title": "Voltage (Left) \u0026 Current (Right)",
+      "title": "Voltage \u0026 Current (Live Polls Only)",
       "type": "timeseries"
     }
   ],
@@ -573,11 +731,11 @@
     ]
   },
   "time": {
-    "from": "now-90d",
+    "from": "now-30d",
     "to": "now"
   },
   "timezone": "browser",
   "title": "05 · Charging Detail",
   "uid": "mimate-en-05-charging-detail",
-  "version": 4
+  "version": 5
 }

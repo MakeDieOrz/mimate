@@ -62,8 +62,8 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 						t.Fatalf("geomap in %s must use osm-standard basemap, got %v", p, bm)
 					}
 					vw, ok := opts["view"].(map[string]interface{})
-					if !ok || vw["id"] != "fit" {
-						t.Fatalf("geomap in %s must use view.id=fit, got %v", p, vw)
+					if !ok || vw["id"] != "fit" || vw["allLayers"] != true {
+						t.Fatalf("geomap in %s must use view.id=fit with allLayers=true, got %v", p, vw)
 					}
 					layers, ok := opts["layers"].([]interface{})
 					if !ok || len(layers) == 0 {

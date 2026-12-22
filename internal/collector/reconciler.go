@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/mimate/mimate/internal/engine"
 	"github.com/mimate/mimate/internal/provider"
+	"github.com/mimate/mimate/internal/provider/xiaomi"
 	"github.com/mimate/mimate/internal/storage"
 )
 
@@ -293,6 +295,10 @@ func (r *Runner) syncAccountHistory(ctx context.Context, acct storage.AccountRec
 		vehicles, lerr = r.client.ListVehicles(ctx, sess)
 		return lerr
 	}); err != nil {
+		if errors.Is(err, xiaomi.ErrUnauthorized) {
+			_ = r.store.MarkAccountStatus(ctx, acct.ID, "auth_expired", truncateErr(err.Error()))
+			r.notifyAuthStatus(ctx, acct.ID, false)
+		}
 		_ = r.store.RecordSyncRun(ctx, storage.SyncRunRecord{
 			Stream:       "vehicles_discovery",
 			Status:       "error",
@@ -302,6 +308,7 @@ func (r *Runner) syncAccountHistory(ctx context.Context, acct storage.AccountRec
 		})
 		return
 	}
+	_ = r.store.MarkAccountStatus(ctx, acct.ID, "active", "")
 	for _, v := range vehicles {
 		_, _ = r.store.UpsertVehicle(ctx, acct.ID, v)
 	}

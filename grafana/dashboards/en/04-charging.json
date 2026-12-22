@@ -6,7 +6,7 @@
       "asDropdown": true,
       "icon": "external link",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "tags": [
         "mimate-en"
       ],
@@ -17,7 +17,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🚗 Overview",
       "type": "link",
@@ -26,7 +26,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🛣️ Drives",
       "type": "link",
@@ -35,7 +35,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "⚡ Charging",
       "type": "link",
@@ -44,7 +44,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "📊 Efficiency",
       "type": "link",
@@ -53,7 +53,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🔋 Battery",
       "type": "link",
@@ -62,7 +62,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🌙 Drain",
       "type": "link",
@@ -71,7 +71,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🗺️ Footprint",
       "type": "link",
@@ -80,7 +80,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🩺 Health",
       "type": "link",
@@ -106,7 +106,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**Charging**: 3-source reconciled charging sessions combining wallbox meter, official orders, and vehicle counter. **Click any `ID` below to open `05 · Charging Detail`.**",
+        "content": "**Charging**: Daily charging energy and breakdown by **charger / geofence / station origin** (auto-reconciled with wallbox meter and public orders). **Click any `ID` below for `05 · Charging Detail`.**",
         "mode": "markdown"
       },
       "transparent": true,
@@ -299,7 +299,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Charging energy grouped by month",
+      "description": "Charging energy grouped by day",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -343,11 +343,11 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT date_trunc('month', started_at) AS time, COALESCE(SUM(effective_energy_kwh), 0) AS \"Energy (kWh)\" FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;",
+          "rawSql": "SELECT date_trunc('day', started_at) AS time, COALESCE(SUM(effective_energy_kwh), 0) AS \"Energy (kWh)\" FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;",
           "refId": "A"
         }
       ],
-      "title": "Monthly Charging Energy",
+      "title": "Daily Charging Energy",
       "type": "timeseries"
     },
     {
@@ -355,7 +355,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Wallbox meter \u003e Official bill \u003e Vehicle counter \u003e Power integral \u003e SOC estimate",
+      "description": "Grouped by geofence, wallbox name, supercharger station, or charge type",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -399,11 +399,11 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT CASE energy_source_priority WHEN 'meter' THEN 'Wallbox Meter (Highest)' WHEN 'bill' THEN 'Official Bill (High)' WHEN 'vehicle_counter' THEN 'Vehicle Counter (Med)' WHEN 'power_integral' THEN 'Power Integral (Est.)' WHEN 'soc_estimate' THEN 'SOC Delta (Fallback)' ELSE COALESCE(energy_source_priority, 'Unknown') END AS metric, ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 2) AS value FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 2 DESC;",
+          "rawSql": "SELECT COALESCE(NULLIF(geofence_name, ''), NULLIF(location_name, ''), CASE WHEN energy_source_priority = 'meter' THEN 'Home Wallbox' WHEN energy_source_priority = 'cloud_bill' THEN 'Public Supercharger' WHEN NULLIF(charge_type, '') IS NOT NULL THEN charge_type ELSE 'Unlinked Charger' END) AS metric, ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 2) AS value FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 2 DESC;",
           "refId": "A"
         }
       ],
-      "title": "Energy Source Share (kWh)",
+      "title": "Charging Origin Share (kWh)",
       "type": "piechart"
     },
     {
@@ -462,6 +462,30 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "Input (kWh)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "kwatth"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Loss (%)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "Cost (CNY)"
             },
             "properties": [
@@ -490,7 +514,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", started_at AS \"Started At\", ended_at AS \"Ended At\", duration_sec AS \"Duration\", effective_energy_kwh AS \"Energy (kWh)\", effective_cost AS \"Cost (CNY)\", CASE energy_source_priority WHEN 'meter' THEN 'Wallbox Meter (Highest)' WHEN 'bill' THEN 'Official Bill (High)' WHEN 'vehicle_counter' THEN 'Vehicle Counter (Med)' WHEN 'power_integral' THEN 'Power Integral (Est.)' WHEN 'soc_estimate' THEN 'SOC Delta (Fallback)' ELSE COALESCE(energy_source_priority, 'Unknown') END AS \"Source\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"Geofence\", COALESCE(NULLIF(location_name, ''), '-') AS \"Location\", quality AS \"Quality\" FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"Started At\", ended_at AS \"Ended At\", duration_sec AS \"Duration\", COALESCE(NULLIF(charge_type, ''), '-') AS \"Type\", effective_energy_kwh AS \"Energy (kWh)\", energy_input_kwh AS \"Input (kWh)\", charge_loss_pct AS \"Loss (%)\", effective_cost AS \"Cost (CNY)\", COALESCE(NULLIF(location_name, ''), '-') AS \"Charger/Station\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"Geofence\", CASE energy_source_priority WHEN 'meter' THEN 'Wallbox Meter (Highest)' WHEN 'cloud_bill' THEN 'Public Bill (High)' WHEN 'bill' THEN 'Official Bill (High)' WHEN 'vehicle_counter' THEN 'Vehicle Counter (Med)' WHEN 'power_integral' THEN 'Power Integral (Est.)' WHEN 'soc_delta' THEN 'SOC Delta (Fallback)' ELSE COALESCE(energy_source_priority, 'Unknown') END AS \"Data Source\" FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;",
           "refId": "A"
         }
       ],
@@ -528,11 +552,11 @@
     ]
   },
   "time": {
-    "from": "now-90d",
+    "from": "now-30d",
     "to": "now"
   },
   "timezone": "browser",
   "title": "04 · Charging",
   "uid": "mimate-en-04-charging",
-  "version": 4
+  "version": 5
 }

@@ -30,6 +30,7 @@ var templateFS embed.FS
 // and manual charging fee overrides behind session + CSRF authentication.
 type AdminStore interface {
 	ListAccountsSummary(ctx context.Context) ([]storage.AccountHealthRecord, error)
+	DeleteAccount(ctx context.Context, id int64) error
 	UpdateVehicleSettings(ctx context.Context, vehicleID int64, displayName string, batteryCapacityKWh *float64, enabled bool) error
 	ListGeofences(ctx context.Context) ([]storage.GeofenceRecord, error)
 	CreateCircleGeofence(ctx context.Context, name string, lat, lon, radiusM float64, tariffPlanID *int64) (int64, error)
@@ -245,6 +246,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /admin/accounts/login-start", s.handleAdminAccountLoginStart)
 	s.mux.HandleFunc("POST /admin/accounts/login-verify", s.handleAdminAccountLoginVerify)
 	s.mux.HandleFunc("POST /admin/accounts/import", s.handleAdminAccountImport)
+	s.mux.HandleFunc("POST /admin/accounts/{id}/delete", s.handleAdminDeleteAccount)
 	s.mux.HandleFunc("POST /admin/settings", s.handleAdminSaveSettings)
 
 	// Read-only Bearer-authenticated API.
@@ -745,6 +747,26 @@ func (s *Server) handleAdminAccountImport(w http.ResponseWriter, r *http.Request
 	}
 	s.setSessionPendingLogin(r, "")
 	redirectMsgTab(w, r, fmt.Sprintf("凭据已加密入库，发现 %d 辆车（后台正在回补历史数据）", count), "tab-accounts")
+}
+
+func (s *Server) handleAdminDeleteAccount(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.admin == nil {
+		http.Error(w, "admin store not configured", http.StatusServiceUnavailable)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid account id", http.StatusBadRequest)
+		return
+	}
+	if err := s.admin.DeleteAccount(r.Context(), id); err != nil {
+		redirectMsgTab(w, r, "删除账号失败："+err.Error(), "tab-accounts")
+		return
+	}
+	redirectMsgTab(w, r, "已删除账号并清除加密凭据（已采集的车辆历史数据已保留）", "tab-accounts")
 }
 
 func formBool(v string) bool {

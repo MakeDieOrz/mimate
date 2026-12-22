@@ -792,14 +792,16 @@ func (r *PGRepo) UpsertChargeSession(ctx context.Context, vehicleID int64, ch pr
 	err := r.pool.QueryRow(ctx, `
 		INSERT INTO core.charging_sessions (
 			vehicle_id, source, external_id, quality, started_at, ended_at,
-			duration_sec, energy_added_kwh, energy_source_priority, observed_at, received_at
-		) VALUES ($1, 'cloud_history', $2, 'official', $3, $4, $5, $6, 'vehicle_counter', $3, now())
+			duration_sec, energy_added_kwh, energy_source_priority, charge_type, energy_input_kwh, observed_at, received_at
+		) VALUES ($1, 'cloud_history', $2, 'official', $3, $4, $5, $6, 'vehicle_counter', $7, NULLIF($8, 0), $3, now())
 		ON CONFLICT (vehicle_id, external_id) WHERE external_id IS NOT NULL DO UPDATE SET
 			ended_at = EXCLUDED.ended_at,
 			duration_sec = EXCLUDED.duration_sec,
-			energy_added_kwh = EXCLUDED.energy_added_kwh
+			energy_added_kwh = EXCLUDED.energy_added_kwh,
+			charge_type = CASE WHEN EXCLUDED.charge_type <> '' THEN EXCLUDED.charge_type ELSE core.charging_sessions.charge_type END,
+			energy_input_kwh = COALESCE(EXCLUDED.energy_input_kwh, core.charging_sessions.energy_input_kwh)
 		RETURNING id`,
-		vehicleID, ch.ExternalID, ch.StartedAt, endedAt, int(ch.DurationSec), added,
+		vehicleID, ch.ExternalID, ch.StartedAt, endedAt, int(ch.DurationSec), added, ch.ChargeType, ch.EnergyInputKWh,
 	).Scan(&id)
 	return id, err
 }
@@ -870,13 +872,13 @@ func (r *PGRepo) UpsertPublicChargeOrder(ctx context.Context, accountID int64, o
 func (r *PGRepo) ReconcileChargingLedger(ctx context.Context, vehicleID, accountID int64) (int, error) {
 	reconciled := 0
 
-	// 1. Reconcile home wallbox meter sessions (within plug-in window ± 5 minutes).
+	// 1. Reconcile home wallbox meter sessions (within widened plug-in/out overlap window ± 30 minutes).
 	rows, err := r.pool.Query(ctx, `
-		SELECT h.id, h.meter_energy_kwh, h.plug_start_at, h.plug_end_at
+		SELECT h.id, COALESCE(c.name, ''), h.meter_energy_kwh, h.plug_start_at, h.plug_end_at
 		FROM core.home_charger_sessions h
 		JOIN core.home_chargers c ON c.id = h.charger_id
 		JOIN core.vehicles v ON v.id = $1
-		WHERE c.account_id = $2
+		WHERE (c.account_id = $2 OR c.bound_vid = v.vid)
 		  AND (c.bound_vid = '' OR c.bound_vid = v.vid)
 		  AND h.reconciled_charge_id IS NULL
 		ORDER BY h.plug_start_at`, vehicleID, accountID)
@@ -884,15 +886,16 @@ func (r *PGRepo) ReconcileChargingLedger(ctx context.Context, vehicleID, account
 		return 0, err
 	}
 	type hsMatch struct {
-		id         int64
-		meterKWh   float64
-		plugStart  time.Time
-		plugEnd    time.Time
+		id          int64
+		chargerName string
+		meterKWh    float64
+		plugStart   time.Time
+		plugEnd     time.Time
 	}
 	var wallbox []hsMatch
 	for rows.Next() {
 		var m hsMatch
-		if err := rows.Scan(&m.id, &m.meterKWh, &m.plugStart, &m.plugEnd); err != nil {
+		if err := rows.Scan(&m.id, &m.chargerName, &m.meterKWh, &m.plugStart, &m.plugEnd); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -906,7 +909,10 @@ func (r *PGRepo) ReconcileChargingLedger(ctx context.Context, vehicleID, account
 			SELECT id FROM core.charging_sessions
 			WHERE vehicle_id = $1
 			  AND energy_source_priority IN ('soc_delta', 'power_integral', 'vehicle_counter')
-			  AND started_at BETWEEN $2 - INTERVAL '5 minutes' AND $3 + INTERVAL '5 minutes'
+			  AND (
+				started_at BETWEEN $2 - INTERVAL '30 minutes' AND $3 + INTERVAL '30 minutes'
+				OR (ended_at IS NOT NULL AND ended_at BETWEEN $2 - INTERVAL '30 minutes' AND $3 + INTERVAL '30 minutes')
+			  )
 			ORDER BY ABS(EXTRACT(EPOCH FROM (started_at - $2)))
 			LIMIT 1`, vehicleID, m.plugStart, m.plugEnd).Scan(&chargeID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -915,17 +921,25 @@ func (r *PGRepo) ReconcileChargingLedger(ctx context.Context, vehicleID, account
 		if err != nil {
 			return reconciled, err
 		}
+		locLabel := m.chargerName
+		if locLabel == "" {
+			locLabel = "家充桩"
+		}
 		if _, err := r.pool.Exec(ctx, `
 			UPDATE core.charging_sessions
-			SET energy_meter_kwh = $2, energy_source_priority = 'meter', quality = 'reconciled', reconciled_at = now()
-			WHERE id = $1`, chargeID, m.meterKWh); err != nil {
+			SET energy_meter_kwh = $2,
+				energy_source_priority = 'meter',
+				location_name = CASE WHEN COALESCE(location_name, '') = '' THEN $3 ELSE location_name END,
+				quality = 'reconciled',
+				reconciled_at = now()
+			WHERE id = $1`, chargeID, m.meterKWh, locLabel); err != nil {
 			return reconciled, err
 		}
 		_, _ = r.pool.Exec(ctx, `UPDATE core.home_charger_sessions SET reconciled_charge_id = $2 WHERE id = $1`, m.id, chargeID)
 		reconciled++
 	}
 
-	// 2. Reconcile completed public supercharging orders (within ± 30 minutes).
+	// 2. Reconcile completed public supercharging orders (matching start or completion time window).
 	prows, err := r.pool.Query(ctx, `
 		SELECT id, station_name, created_at, energy_kwh, fee_rmb, points_count
 		FROM core.public_charge_orders
@@ -958,7 +972,10 @@ func (r *PGRepo) ReconcileChargingLedger(ctx context.Context, vehicleID, account
 		err := r.pool.QueryRow(ctx, `
 			SELECT id FROM core.charging_sessions
 			WHERE vehicle_id = $1
-			  AND ABS(EXTRACT(EPOCH FROM (started_at - $2))) <= 1800
+			  AND (
+				ABS(EXTRACT(EPOCH FROM (started_at - $2))) <= 3600
+				OR (ended_at IS NOT NULL AND $2 BETWEEN started_at - INTERVAL '15 minutes' AND ended_at + INTERVAL '45 minutes')
+			  )
 			ORDER BY ABS(EXTRACT(EPOCH FROM (started_at - $2)))
 			LIMIT 1`, vehicleID, o.createdAt).Scan(&chargeID)
 		if errors.Is(err, pgx.ErrNoRows) {

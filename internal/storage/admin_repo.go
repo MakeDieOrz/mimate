@@ -237,6 +237,16 @@ func (r *PGRepo) ListAccountsSummary(ctx context.Context) ([]AccountHealthRecord
 	return out, rows.Err()
 }
 
+// DeleteAccount deletes an account and cascades its encrypted credentials while
+// preserving all historical vehicle, trip, charging, and wallbox records (FK SET NULL).
+func (r *PGRepo) DeleteAccount(ctx context.Context, id int64) error {
+	if id <= 0 {
+		return errors.New("storage: invalid account id")
+	}
+	_, err := r.pool.Exec(ctx, `DELETE FROM vault.accounts WHERE id = $1`, id)
+	return err
+}
+
 // UpdateVehicleSettings updates display name, optional nominal battery capacity (kWh),
 // and polling enablement flag for a vehicle.
 func (r *PGRepo) UpdateVehicleSettings(ctx context.Context, vehicleID int64, displayName string, batteryCapacityKWh *float64, enabled bool) error {

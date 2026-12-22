@@ -129,9 +129,16 @@ func activitySQL(col string, l lang) string {
 
 func energySourceSQL(col string, l lang) string {
 	if l == langZH {
-		return fmt.Sprintf(`CASE %s WHEN 'meter' THEN '家充桩电表 (最高)' WHEN 'bill' THEN '官方账单 (高)' WHEN 'vehicle_counter' THEN '车端累计 (中)' WHEN 'power_integral' THEN '功率积分 (估算)' WHEN 'soc_estimate' THEN 'SOC 估算 (备选)' ELSE COALESCE(%s, '未知') END`, col, col)
+		return fmt.Sprintf(`CASE %s WHEN 'meter' THEN '家充桩电表 (最高)' WHEN 'cloud_bill' THEN '官方超充账单 (高)' WHEN 'bill' THEN '官方账单 (高)' WHEN 'vehicle_counter' THEN '车端累计 (中)' WHEN 'power_integral' THEN '功率积分 (估算)' WHEN 'soc_delta' THEN 'SOC 估算 (备选)' ELSE COALESCE(%s, '未知') END`, col, col)
 	}
-	return fmt.Sprintf(`CASE %s WHEN 'meter' THEN 'Wallbox Meter (Highest)' WHEN 'bill' THEN 'Official Bill (High)' WHEN 'vehicle_counter' THEN 'Vehicle Counter (Med)' WHEN 'power_integral' THEN 'Power Integral (Est.)' WHEN 'soc_estimate' THEN 'SOC Delta (Fallback)' ELSE COALESCE(%s, 'Unknown') END`, col, col)
+	return fmt.Sprintf(`CASE %s WHEN 'meter' THEN 'Wallbox Meter (Highest)' WHEN 'cloud_bill' THEN 'Public Bill (High)' WHEN 'bill' THEN 'Official Bill (High)' WHEN 'vehicle_counter' THEN 'Vehicle Counter (Med)' WHEN 'power_integral' THEN 'Power Integral (Est.)' WHEN 'soc_delta' THEN 'SOC Delta (Fallback)' ELSE COALESCE(%s, 'Unknown') END`, col, col)
+}
+
+func chargeOriginSQL(l lang) string {
+	if l == langZH {
+		return `COALESCE(NULLIF(geofence_name, ''), NULLIF(location_name, ''), CASE WHEN energy_source_priority = 'meter' THEN '家充桩' WHEN energy_source_priority = 'cloud_bill' THEN '公共超充' WHEN NULLIF(charge_type, '') IS NOT NULL THEN charge_type ELSE '未关联充电桩' END)`
+	}
+	return `COALESCE(NULLIF(geofence_name, ''), NULLIF(location_name, ''), CASE WHEN energy_source_priority = 'meter' THEN 'Home Wallbox' WHEN energy_source_priority = 'cloud_bill' THEN 'Public Supercharger' WHEN NULLIF(charge_type, '') IS NOT NULL THEN charge_type ELSE 'Unlinked Charger' END)`
 }
 
 func syncStatusSQL(col string, l lang) string {
@@ -163,7 +170,7 @@ func makeGuidePanel(id int, content string) map[string]interface{} {
 
 func makeStatPanel(id int, l lang, title, desc string, gp map[string]int, sql, unit string, thresholds []map[string]interface{}, minVal, maxVal *float64, colorMode string) map[string]interface{} {
 	if colorMode == "" {
-		colorMode = "background_solid"
+		colorMode = "background"
 	}
 	defaults := map[string]interface{}{
 		"color": map[string]interface{}{"mode": "thresholds"},
@@ -432,9 +439,10 @@ func makeGeomapPanel(id int, title, desc string, gp map[string]int, sql string, 
 			},
 			"tooltip": map[string]interface{}{"mode": "details"},
 			"view": map[string]interface{}{
-				"id":      "fit",
-				"maxZoom": 16,
-				"padding": 10,
+				"id":        "fit",
+				"allLayers": true,
+				"maxZoom":   15,
+				"padding":   10,
 			},
 			"layers": layers,
 		},
@@ -564,7 +572,7 @@ func buildLinks(l lang, currentSlug string) []map[string]interface{} {
 			"type":        "dashboards",
 			"tags":        []string{folderTag},
 			"asDropdown":  true,
-			"keepTime":    true,
+			"keepTime":    false,
 			"includeVars": true,
 			"icon":        "external link",
 			"targetBlank": false,
@@ -575,7 +583,7 @@ func buildLinks(l lang, currentSlug string) []map[string]interface{} {
 			"title":       n.Label.get(l),
 			"type":        "link",
 			"url":         "/d/" + uidFor(l, n.Slug),
-			"keepTime":    true,
+			"keepTime":    false,
 			"includeVars": true,
 			"targetBlank": false,
 			"icon":        n.Icon,
@@ -717,7 +725,7 @@ func allSpecs() []dashSpec {
 			Slug:  "01-overview",
 			Tags:  []string{"overview"},
 			Title: locText{ZH: "01 · 车辆总览", EN: "01 · Overview"},
-			Time:  [2]string{"now-24h", "now"},
+			Time:  [2]string{"now-7d", "now"},
 			Ref:   "1m",
 			Vars:  []string{"vehicle"},
 			Guide: locText{
@@ -810,7 +818,7 @@ func allSpecs() []dashSpec {
 			Slug:  "02-drives",
 			Tags:  []string{"drives"},
 			Title: locText{ZH: "02 · 行程记录", EN: "02 · Drives"},
-			Time:  [2]string{"now-90d", "now"},
+			Time:  [2]string{"now-30d", "now"},
 			Ref:   "5m",
 			Vars:  []string{"vehicle"},
 			Guide: locText{
@@ -866,7 +874,7 @@ func allSpecs() []dashSpec {
 			Slug:  "03-trip-detail",
 			Tags:  []string{"drives", "trip"},
 			Title: locText{ZH: "03 · 行程详情", EN: "03 · Trip Detail"},
-			Time:  [2]string{"now-90d", "now"},
+			Time:  [2]string{"now-30d", "now"},
 			Ref:   "5m",
 			Vars:  []string{"vehicle", "trip"},
 			Guide: locText{
@@ -933,12 +941,12 @@ func allSpecs() []dashSpec {
 			Slug:  "04-charging",
 			Tags:  []string{"charging"},
 			Title: locText{ZH: "04 · 充电与费用", EN: "04 · Charging"},
-			Time:  [2]string{"now-90d", "now"},
+			Time:  [2]string{"now-30d", "now"},
 			Ref:   "5m",
 			Vars:  []string{"vehicle"},
 			Guide: locText{
-				ZH: "**充电与费用**：汇总家充桩电表、官方充电订单与车端总账的三源对账记录。**点击下方表格中的任意「ID」可跳转到 `05 · 充电详情` 查看功率/SOC 曲线与峰谷分时电费明细。**",
-				EN: "**Charging**: 3-source reconciled charging sessions combining wallbox meter, official orders, and vehicle counter. **Click any `ID` below to open `05 · Charging Detail`.**",
+				ZH: "**充电与费用**：按日统计充电量，并按**充电桩 / 地理围栏 / 超充站来源**拆解占比（家充桩电表与官方订单自动对账）。**点击表格任意「ID」可进入 `05 · 充电详情` 查看账单明细与实时曲线。**",
+				EN: "**Charging**: Daily charging energy and breakdown by **charger / geofence / station origin** (auto-reconciled with wallbox meter and public orders). **Click any `ID` below for `05 · Charging Detail`.**",
 			},
 			Panels: func(l lang, uidPrefix, _ string) []map[string]interface{} {
 				vc := vehicleCond("vehicle_id")
@@ -955,33 +963,39 @@ func allSpecs() []dashSpec {
 					makeStatPanel(5, l, tPair(l, "平均度电成本 (¥/kWh)", "Avg Unit Cost (CNY/kWh)"), tPair(l, "总费用 / 总有效电量", "Total cost divided by energy"), grid(18, 2, 6, 4),
 						fmt.Sprintf(`SELECT CASE WHEN SUM(effective_energy_kwh) > 0 THEN ROUND((SUM(effective_cost) / SUM(effective_energy_kwh))::numeric, 3) ELSE NULL END AS "Avg" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) AND effective_cost IS NOT NULL;`, vc), "", nil, nil, nil, "value"),
 
-					makeTimeseriesPanel(6, tPair(l, "月度充电电量", "Monthly Charging Energy"),
-						tPair(l, "按月汇总有效充电电量", "Charging energy grouped by month"),
+					makeTimeseriesPanel(6, tPair(l, "每日充电电量", "Daily Charging Energy"),
+						tPair(l, "按日汇总有效充电电量（跟随右上角时间范围）", "Charging energy grouped by day"),
 						grid(0, 6, 14, 8),
-						fmt.Sprintf(`SELECT date_trunc('month', started_at) AS time, COALESCE(SUM(effective_energy_kwh), 0) AS "%s" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;`,
-							tPair(l, "月充电量(kWh)", "Energy (kWh)"), vc),
+						fmt.Sprintf(`SELECT date_trunc('day', started_at) AS time, COALESCE(SUM(effective_energy_kwh), 0) AS "%s" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;`,
+							tPair(l, "日充电量(kWh)", "Energy (kWh)"), vc),
 						"kwatth", nil, "bars", []string{"sum", "mean", "max"}),
 
-					makePieChartPanel(7, tPair(l, "电量来源占比 (kWh)", "Energy Source Share (kWh)"),
-						tPair(l, "家充桩电表 > 官方账单 > 车端累计 > 功率积分 > SOC 估算", "Wallbox meter > Official bill > Vehicle counter > Power integral > SOC estimate"),
+					makePieChartPanel(7, tPair(l, "充电来源分布 (按桩/地点 · kWh)", "Charging Origin Share (kWh)"),
+						tPair(l, "优先按地理围栏与充电桩/超充站名归类，未关联时显示充电类型", "Grouped by geofence, wallbox name, supercharger station, or charge type"),
 						grid(14, 6, 10, 8),
 						fmt.Sprintf(`SELECT %s AS metric, ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 2) AS value FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 2 DESC;`,
-							energySourceSQL("energy_source_priority", l), vc),
+							chargeOriginSQL(l), vc),
 						"kwatth"),
 
-					makeTablePanel(8, tPair(l, "充电记录（点击 ID 查看曲线与峰谷明细）", "Charging Sessions (Click ID for Detail)"),
-						tPair(l, "点击最左侧 ID 跳转至详情页查看功率/SOC 曲线与峰谷拆解", "Click ID to open detail view"),
+					makeTablePanel(8, tPair(l, "充电记录（点击 ID 查看明细与曲线）", "Charging Sessions (Click ID for Detail)"),
+						tPair(l, "点击最左侧 ID 跳转至详情页查看关联桩记录、超充账单与曲线", "Click ID to open detail view"),
 						grid(0, 14, 24, 10),
-						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", ended_at AS "%s", duration_sec AS "%s", effective_energy_kwh AS "%s", effective_cost AS "%s", %s AS "%s", COALESCE(NULLIF(geofence_name, ''), '-') AS "%s", COALESCE(NULLIF(location_name, ''), '-') AS "%s", quality AS "%s" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;`,
+						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", ended_at AS "%s", duration_sec AS "%s", COALESCE(NULLIF(charge_type, ''), '-') AS "%s", effective_energy_kwh AS "%s", energy_input_kwh AS "%s", charge_loss_pct AS "%s", effective_cost AS "%s", COALESCE(NULLIF(location_name, ''), '-') AS "%s", COALESCE(NULLIF(geofence_name, ''), '-') AS "%s", %s AS "%s" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;`,
 							tPair(l, "开始时间", "Started At"), tPair(l, "结束时间", "Ended At"), durCol,
-							tPair(l, "有效电量(kWh)", "Energy (kWh)"), tPair(l, "费用(¥)", "Cost (CNY)"),
-							energySourceSQL("energy_source_priority", l), tPair(l, "电量来源", "Source"),
-							tPair(l, "地理围栏", "Geofence"), tPair(l, "地点", "Location"),
-							tPair(l, "质量", "Quality"), vc),
+							tPair(l, "类型", "Type"),
+							tPair(l, "有效电量(kWh)", "Energy (kWh)"),
+							tPair(l, "输入电量(kWh)", "Input (kWh)"),
+							tPair(l, "损耗(%)", "Loss (%)"),
+							tPair(l, "费用(¥)", "Cost (CNY)"),
+							tPair(l, "充电桩/地点", "Charger/Station"),
+							tPair(l, "地理围栏", "Geofence"),
+							energySourceSQL("energy_source_priority", l), tPair(l, "对账依据", "Data Source"), vc),
 						[]map[string]interface{}{
 							overrideDataLink("ID", tPair(l, "查看充电详情", "Open Charging Detail"), drillURL),
 							overrideUnit(durCol, "dtdurations"),
 							overrideUnit(tPair(l, "有效电量(kWh)", "Energy (kWh)"), "kwatth"),
+							overrideUnit(tPair(l, "输入电量(kWh)", "Input (kWh)"), "kwatth"),
+							overrideUnit(tPair(l, "损耗(%)", "Loss (%)"), "percent"),
 							overrideUnit(tPair(l, "费用(¥)", "Cost (CNY)"), "currencyCNY"),
 						}),
 				}
@@ -993,12 +1007,12 @@ func allSpecs() []dashSpec {
 			Slug:  "05-charging-detail",
 			Tags:  []string{"charging"},
 			Title: locText{ZH: "05 · 充电详情", EN: "05 · Charging Detail"},
-			Time:  [2]string{"now-90d", "now"},
+			Time:  [2]string{"now-30d", "now"},
 			Ref:   "5m",
 			Vars:  []string{"vehicle", "session"},
 			Guide: locText{
-				ZH: "**充电详情**：可在左上角切换任意充电记录（或从 `04 · 充电与费用` 点击 ID 进入）。**曲线来自 MiMate 实时采样；纯云端账单回补记录仅显示汇总与分时拆解。**",
-				EN: "**Charging Detail**: Select any session from the dropdown (or click an ID in `04 · Charging`). **Curves reflect live MiMate samples; cloud-backfilled orders show summary & TOU breakdown only.**",
+				ZH: "**充电详情**：可在左上角切换任意充电记录（或从 `04 · 充电与费用` 点击 ID 进入）。下方展示汇总、**对账家充桩电表与公共超充账单明细**，以及实时采样曲线（历史回补记录无秒级功率曲线属正常现象）。",
+				EN: "**Charging Detail**: Select any session above. Shows summary, **reconciled wallbox & public order details**, and live sample curves (historical cloud backfills do not include second-level power curves).",
 			},
 			Panels: func(l lang, _, _ string) []map[string]interface{} {
 				durCol := tPair(l, "时长", "Duration")
@@ -1008,6 +1022,7 @@ func allSpecs() []dashSpec {
 				currCol := tPair(l, "电流(A)", "Current (A)")
 				sc := sessionCond("id")
 				ssc := sessionCond("session_id")
+				rc := sessionCond("reconciled_charge_id")
 				return []map[string]interface{}{
 					makeGuidePanel(1, dashGuide(l, "05-charging-detail")),
 					makeStatPanel(2, l, tPair(l, "本次充入电量", "Effective Energy"), "", grid(0, 2, 6, 4),
@@ -1016,28 +1031,57 @@ func allSpecs() []dashSpec {
 						fmt.Sprintf(`SELECT effective_cost FROM analytics.v_charges WHERE %s;`, sc), "currencyCNY", nil, nil, nil, "value"),
 					makeStatPanel(4, l, tPair(l, "充电时长", "Duration"), "", grid(12, 2, 6, 4),
 						fmt.Sprintf(`SELECT duration_sec FROM analytics.v_charges WHERE %s;`, sc), "dtdurations", nil, nil, nil, "value"),
-					makeStatPanel(5, l, tPair(l, "峰值功率", "Max Power"), "", grid(18, 2, 6, 4),
-						fmt.Sprintf(`SELECT max_power_kw FROM analytics.v_charges WHERE %s;`, sc), "kwatt", nil, nil, nil, "value"),
+					makeStatPanel(5, l, tPair(l, "充电损耗", "Energy Loss"), tPair(l, "(输入电量 - 充入电池电量) / 输入电量", "(Input - Added) / Input"), grid(18, 2, 6, 4),
+						fmt.Sprintf(`SELECT charge_loss_pct FROM analytics.v_charges WHERE %s;`, sc), "percent", nil, nil, nil, "value"),
 
 					makeTablePanel(6, tPair(l, "充电汇总与峰谷电费拆解", "Session Summary & TOU Breakdown"),
-						tPair(l, "有效电量、来源优先级、费用与跨零点峰谷明细", "Effective energy, source priority, cost, and piecewise TOU breakdown"),
+						tPair(l, "有效电量、类型、输入/电表电量、损耗、费用与跨零点峰谷明细", "Effective energy, type, input/meter energy, loss %, cost, and TOU breakdown"),
 						grid(0, 6, 24, 5),
-						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", ended_at AS "%s", duration_sec AS "%s", effective_energy_kwh AS "%s", %s AS "%s", effective_cost AS "%s", COALESCE(NULLIF(geofence_name, ''), '-') AS "%s", COALESCE(NULLIF(location_name, ''), '-') AS "%s", cost_breakdown::text AS "%s" FROM analytics.v_charges WHERE %s;`,
+						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", ended_at AS "%s", duration_sec AS "%s", COALESCE(NULLIF(charge_type, ''), '-') AS "%s", effective_energy_kwh AS "%s", energy_input_kwh AS "%s", energy_meter_kwh AS "%s", charge_loss_pct AS "%s", %s AS "%s", effective_cost AS "%s", COALESCE(NULLIF(location_name, ''), '-') AS "%s", COALESCE(NULLIF(geofence_name, ''), '-') AS "%s", cost_breakdown::text AS "%s" FROM analytics.v_charges WHERE %s;`,
 							tPair(l, "开始时间", "Started At"), tPair(l, "结束时间", "Ended At"), durCol,
-							tPair(l, "有效电量(kWh)", "Energy (kWh)"),
-							energySourceSQL("energy_source_priority", l), tPair(l, "来源优先级", "Source"),
+							tPair(l, "类型", "Type"),
+							tPair(l, "有效电量(kWh)", "Effective (kWh)"),
+							tPair(l, "输入电量(kWh)", "Input (kWh)"),
+							tPair(l, "电表电量(kWh)", "Meter (kWh)"),
+							tPair(l, "损耗(%)", "Loss (%)"),
+							energySourceSQL("energy_source_priority", l), tPair(l, "对账依据", "Source"),
 							tPair(l, "费用(¥)", "Cost (CNY)"),
-							tPair(l, "围栏", "Geofence"), tPair(l, "地点", "Location"),
+							tPair(l, "充电桩/地点", "Charger/Station"), tPair(l, "围栏", "Geofence"),
 							tPair(l, "峰谷电费明细", "TOU Breakdown"), sc),
 						[]map[string]interface{}{
 							overrideUnit(durCol, "dtdurations"),
-							overrideUnit(tPair(l, "有效电量(kWh)", "Energy (kWh)"), "kwatth"),
+							overrideUnit(tPair(l, "有效电量(kWh)", "Effective (kWh)"), "kwatth"),
+							overrideUnit(tPair(l, "输入电量(kWh)", "Input (kWh)"), "kwatth"),
+							overrideUnit(tPair(l, "电表电量(kWh)", "Meter (kWh)"), "kwatth"),
+							overrideUnit(tPair(l, "损耗(%)", "Loss (%)"), "percent"),
 							overrideUnit(tPair(l, "费用(¥)", "Cost (CNY)"), "currencyCNY"),
 						}),
 
-					makeTimeseriesPanel(7, tPair(l, "充电功率 (左轴) 与 SOC (右轴)", "Power (Left) & SOC (Right)"),
-						tPair(l, "双 Y 轴观察充电功率衰减与电量爬升", "Dual-axis charging power taper and SOC curve"),
-						grid(0, 11, 12, 11),
+					makeTablePanel(7, tPair(l, "关联家充桩电表记录", "Reconciled Home Wallbox Sessions"),
+						tPair(l, "若本场充电已与小米家充桩对账，显示电表实测明细", "Home wallbox metered records matched to this session"),
+						grid(0, 11, 12, 6),
+						fmt.Sprintf(`SELECT charger_name AS "%s", plug_start_at AS "%s", plug_end_at AS "%s", active_minutes AS "%s", meter_energy_kwh AS "%s", COALESCE(NULLIF(error_code, ''), '-') AS "%s" FROM analytics.v_home_charger_sessions WHERE %s ORDER BY plug_start_at DESC;`,
+							tPair(l, "充电桩", "Charger"), tPair(l, "插枪时间", "Plug In"), tPair(l, "拔枪时间", "Plug Out"),
+							tPair(l, "有效时长(分)", "Active (min)"), tPair(l, "电表电量(kWh)", "Meter (kWh)"),
+							tPair(l, "错误码", "Error"), rc),
+						[]map[string]interface{}{overrideUnit(tPair(l, "电表电量(kWh)", "Meter (kWh)"), "kwatth")}),
+
+					makeTablePanel(8, tPair(l, "关联公共超充订单", "Reconciled Public Charge Orders"),
+						tPair(l, "若本场充电已与公共超充订单对账，显示站点与实付明细", "Completed public supercharging orders matched to this session"),
+						grid(12, 11, 12, 6),
+						fmt.Sprintf(`SELECT station_name AS "%s", created_at AS "%s", energy_kwh AS "%s", fee_rmb AS "%s", points_count AS "%s", card_deduct_rmb AS "%s" FROM analytics.v_public_charge_orders WHERE %s ORDER BY created_at DESC;`,
+							tPair(l, "充电站", "Station"), tPair(l, "账单时间", "Order Time"),
+							tPair(l, "电量(kWh)", "Energy (kWh)"), tPair(l, "实付(¥)", "Fee (CNY)"),
+							tPair(l, "积分抵扣", "Points"), tPair(l, "储值卡抵扣(¥)", "Card (CNY)"), rc),
+						[]map[string]interface{}{
+							overrideUnit(tPair(l, "电量(kWh)", "Energy (kWh)"), "kwatth"),
+							overrideUnit(tPair(l, "实付(¥)", "Fee (CNY)"), "currencyCNY"),
+							overrideUnit(tPair(l, "储值卡抵扣(¥)", "Card (CNY)"), "currencyCNY"),
+						}),
+
+					makeTimeseriesPanel(9, tPair(l, "充电功率 (左轴) 与 SOC (右轴) · 仅实时采集", "Power & SOC (Live Polls Only)"),
+						tPair(l, "曲线由 MiMate 实时轮询充电态时采集；云端回补记录无秒级功率曲线", "Populated during live polling; cloud-backfilled sessions have summary only"),
+						grid(0, 17, 12, 9),
 						fmt.Sprintf(`SELECT observed_at AS time, power_kw AS "%s", soc_percent AS "%s" FROM analytics.v_charge_samples WHERE %s ORDER BY observed_at;`,
 							pwrCol, socCol, ssc),
 						"kwatt",
@@ -1045,9 +1089,9 @@ func allSpecs() []dashSpec {
 							overrideAxisRight(socCol, "percent", fptr(0), fptr(100)),
 						}, "line", []string{"mean", "max", "lastNotNull"}),
 
-					makeTimeseriesPanel(8, tPair(l, "交流电压 (左轴) 与电流 (右轴)", "Voltage (Left) & Current (Right)"),
-						tPair(l, "双 Y 轴观察供电电压波动与限流变化", "Dual-axis voltage stability and current limit"),
-						grid(12, 11, 12, 11),
+					makeTimeseriesPanel(10, tPair(l, "交流电压 (左轴) 与电流 (右轴) · 仅实时采集", "Voltage & Current (Live Polls Only)"),
+						tPair(l, "曲线由 MiMate 实时轮询充电态时采集", "Populated during live polling"),
+						grid(12, 17, 12, 9),
 						fmt.Sprintf(`SELECT observed_at AS time, voltage_v AS "%s", current_a AS "%s" FROM analytics.v_charge_samples WHERE %s ORDER BY observed_at;`,
 							voltCol, currCol, ssc),
 						"volt",
@@ -1063,7 +1107,7 @@ func allSpecs() []dashSpec {
 			Slug:  "06-efficiency",
 			Tags:  []string{"efficiency", "ad"},
 			Title: locText{ZH: "06 · 能耗与智驾", EN: "06 · Efficiency & AD"},
-			Time:  [2]string{"now-1y", "now"},
+			Time:  [2]string{"now-90d", "now"},
 			Ref:   "10m",
 			Vars:  []string{"vehicle"},
 			Guide: locText{
@@ -1173,7 +1217,7 @@ UNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;`, vc),
 			Slug:  "08-parking-drain",
 			Tags:  []string{"parking", "drain", "sentry"},
 			Title: locText{ZH: "08 · 停车与静置掉电", EN: "08 · Parking & Drain"},
-			Time:  [2]string{"now-90d", "now"},
+			Time:  [2]string{"now-30d", "now"},
 			Ref:   "5m",
 			Vars:  []string{"vehicle"},
 			Guide: locText{
@@ -1349,7 +1393,7 @@ func buildDashboard(spec dashSpec, l lang) map[string]interface{} {
 		"tags":          tags,
 		"timezone":      "browser",
 		"schemaVersion": 39,
-		"version":       4,
+		"version":       5,
 		"refresh":       spec.Ref,
 		"editable":      false,
 		"graphTooltip":  1,
@@ -1363,7 +1407,16 @@ func buildDashboard(spec dashSpec, l lang) map[string]interface{} {
 		},
 		"panels": spec.Panels(l, uidPrefix, otherPrefix),
 	}
-	return d
+	// Soften all remaining background_solid occurrences to semi-transparent background.
+	return replaceSolidBG(d)
+}
+
+func replaceSolidBG(v interface{}) map[string]interface{} {
+	raw, _ := json.Marshal(v)
+	s := strings.ReplaceAll(string(raw), `"background_solid"`, `"background"`)
+	var out map[string]interface{}
+	_ = json.Unmarshal([]byte(s), &out)
+	return out
 }
 
 func main() {

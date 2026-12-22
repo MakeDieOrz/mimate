@@ -1,4 +1,4 @@
-# MiMate 架构设计文档（v0.12 Clean-Room）
+# MiMate 架构设计文档（v0.13 Clean-Room）
 
 > **三大核心原则**：**默认只读（Read-Only First）** · **休眠优先（Sleep-Safe First）** · **数据自主（Data Sovereignty）**
 

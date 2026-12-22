@@ -6,7 +6,7 @@
       "asDropdown": true,
       "icon": "external link",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "tags": [
         "mimate-en"
       ],
@@ -17,7 +17,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🚗 Overview",
       "type": "link",
@@ -26,7 +26,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🛣️ Drives",
       "type": "link",
@@ -35,7 +35,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "⚡ Charging",
       "type": "link",
@@ -44,7 +44,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "📊 Efficiency",
       "type": "link",
@@ -53,7 +53,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🔋 Battery",
       "type": "link",
@@ -62,7 +62,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🌙 Drain",
       "type": "link",
@@ -71,7 +71,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🗺️ Footprint",
       "type": "link",
@@ -80,7 +80,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🩺 Health",
       "type": "link",
@@ -245,7 +245,7 @@
       },
       "id": 4,
       "options": {
-        "colorMode": "background_solid",
+        "colorMode": "background",
         "graphMode": "none",
         "justifyMode": "center",
         "orientation": "auto",
@@ -536,11 +536,11 @@
     ]
   },
   "time": {
-    "from": "now-90d",
+    "from": "now-30d",
     "to": "now"
   },
   "timezone": "browser",
   "title": "02 · Drives",
   "uid": "mimate-en-02-drives",
-  "version": 4
+  "version": 5
 }

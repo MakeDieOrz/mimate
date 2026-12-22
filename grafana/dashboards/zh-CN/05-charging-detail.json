@@ -6,7 +6,7 @@
       "asDropdown": true,
       "icon": "external link",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "tags": [
         "mimate-zh"
       ],
@@ -17,7 +17,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🚗 总览",
       "type": "link",
@@ -26,7 +26,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🛣️ 行程",
       "type": "link",
@@ -35,7 +35,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "⚡ 充电",
       "type": "link",
@@ -44,7 +44,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "📊 能耗智驾",
       "type": "link",
@@ -53,7 +53,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🔋 电池胎压",
       "type": "link",
@@ -62,7 +62,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🌙 停车掉电",
       "type": "link",
@@ -71,7 +71,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🗺️ 足迹",
       "type": "link",
@@ -80,7 +80,7 @@
     {
       "icon": "dashboard",
       "includeVars": true,
-      "keepTime": true,
+      "keepTime": false,
       "targetBlank": false,
       "title": "🩺 健康",
       "type": "link",
@@ -106,7 +106,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**充电详情**：可在左上角切换任意充电记录（或从 `04 · 充电与费用` 点击 ID 进入）。**曲线来自 MiMate 实时采样；纯云端账单回补记录仅显示汇总与分时拆解。**",
+        "content": "**充电详情**：可在左上角切换任意充电记录（或从 `04 · 充电与费用` 点击 ID 进入）。下方展示汇总、**对账家充桩电表与公共超充账单明细**，以及实时采样曲线（历史回补记录无秒级功率曲线属正常现象）。",
         "mode": "markdown"
       },
       "transparent": true,
@@ -255,14 +255,14 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "",
+      "description": "(输入电量 - 充入电池电量) / 输入电量",
       "fieldConfig": {
         "defaults": {
           "color": {
             "fixedColor": "blue",
             "mode": "fixed"
           },
-          "unit": "kwatt"
+          "unit": "percent"
         }
       },
       "gridPos": {
@@ -289,11 +289,11 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT max_power_kw FROM analytics.v_charges WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN id = '${session_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "rawSql": "SELECT charge_loss_pct FROM analytics.v_charges WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN id = '${session_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
           "refId": "A"
         }
       ],
-      "title": "峰值功率",
+      "title": "充电损耗",
       "type": "stat"
     },
     {
@@ -301,7 +301,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "有效电量、来源优先级、费用与跨零点峰谷明细",
+      "description": "有效电量、类型、输入/电表电量、损耗、费用与跨零点峰谷明细",
       "fieldConfig": {
         "defaults": {
           "filterable": true
@@ -328,6 +328,42 @@
               {
                 "id": "unit",
                 "value": "kwatth"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "输入电量(kWh)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "kwatth"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "电表电量(kWh)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "kwatth"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "损耗(%)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
               }
             ]
           },
@@ -362,7 +398,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", started_at AS \"开始时间\", ended_at AS \"结束时间\", duration_sec AS \"时长\", effective_energy_kwh AS \"有效电量(kWh)\", CASE energy_source_priority WHEN 'meter' THEN '家充桩电表 (最高)' WHEN 'bill' THEN '官方账单 (高)' WHEN 'vehicle_counter' THEN '车端累计 (中)' WHEN 'power_integral' THEN '功率积分 (估算)' WHEN 'soc_estimate' THEN 'SOC 估算 (备选)' ELSE COALESCE(energy_source_priority, '未知') END AS \"来源优先级\", effective_cost AS \"费用(¥)\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"围栏\", COALESCE(NULLIF(location_name, ''), '-') AS \"地点\", cost_breakdown::text AS \"峰谷电费明细\" FROM analytics.v_charges WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN id = '${session_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"开始时间\", ended_at AS \"结束时间\", duration_sec AS \"时长\", COALESCE(NULLIF(charge_type, ''), '-') AS \"类型\", effective_energy_kwh AS \"有效电量(kWh)\", energy_input_kwh AS \"输入电量(kWh)\", energy_meter_kwh AS \"电表电量(kWh)\", charge_loss_pct AS \"损耗(%)\", CASE energy_source_priority WHEN 'meter' THEN '家充桩电表 (最高)' WHEN 'cloud_bill' THEN '官方超充账单 (高)' WHEN 'bill' THEN '官方账单 (高)' WHEN 'vehicle_counter' THEN '车端累计 (中)' WHEN 'power_integral' THEN '功率积分 (估算)' WHEN 'soc_delta' THEN 'SOC 估算 (备选)' ELSE COALESCE(energy_source_priority, '未知') END AS \"对账依据\", effective_cost AS \"费用(¥)\", COALESCE(NULLIF(location_name, ''), '-') AS \"充电桩/地点\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"围栏\", cost_breakdown::text AS \"峰谷电费明细\" FROM analytics.v_charges WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN id = '${session_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
           "refId": "A"
         }
       ],
@@ -374,7 +410,129 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "双 Y 轴观察充电功率衰减与电量爬升",
+      "description": "若本场充电已与小米家充桩对账，显示电表实测明细",
+      "fieldConfig": {
+        "defaults": {
+          "filterable": true
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "电表电量(kWh)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "kwatth"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 11
+      },
+      "id": 7,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT charger_name AS \"充电桩\", plug_start_at AS \"插枪时间\", plug_end_at AS \"拔枪时间\", active_minutes AS \"有效时长(分)\", meter_energy_kwh AS \"电表电量(kWh)\", COALESCE(NULLIF(error_code, ''), '-') AS \"错误码\" FROM analytics.v_home_charger_sessions WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN reconciled_charge_id = '${session_id:raw}'::bigint ELSE reconciled_charge_id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) ORDER BY plug_start_at DESC;",
+          "refId": "A"
+        }
+      ],
+      "title": "关联家充桩电表记录",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "若本场充电已与公共超充订单对账，显示站点与实付明细",
+      "fieldConfig": {
+        "defaults": {
+          "filterable": true
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "电量(kWh)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "kwatth"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "实付(¥)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyCNY"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "储值卡抵扣(¥)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyCNY"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 11
+      },
+      "id": 8,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT station_name AS \"充电站\", created_at AS \"账单时间\", energy_kwh AS \"电量(kWh)\", fee_rmb AS \"实付(¥)\", points_count AS \"积分抵扣\", card_deduct_rmb AS \"储值卡抵扣(¥)\" FROM analytics.v_public_charge_orders WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN reconciled_charge_id = '${session_id:raw}'::bigint ELSE reconciled_charge_id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) ORDER BY created_at DESC;",
+          "refId": "A"
+        }
+      ],
+      "title": "关联公共超充订单",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "曲线由 MiMate 实时轮询充电态时采集；云端回补记录无秒级功率曲线",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -419,12 +577,12 @@
         ]
       },
       "gridPos": {
-        "h": 11,
+        "h": 9,
         "w": 12,
         "x": 0,
-        "y": 11
+        "y": 17
       },
-      "id": 7,
+      "id": 9,
       "options": {
         "legend": {
           "calcs": [
@@ -448,7 +606,7 @@
           "refId": "A"
         }
       ],
-      "title": "充电功率 (左轴) 与 SOC (右轴)",
+      "title": "充电功率 (左轴) 与 SOC (右轴) · 仅实时采集",
       "type": "timeseries"
     },
     {
@@ -456,7 +614,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "双 Y 轴观察供电电压波动与限流变化",
+      "description": "曲线由 MiMate 实时轮询充电态时采集",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -493,12 +651,12 @@
         ]
       },
       "gridPos": {
-        "h": 11,
+        "h": 9,
         "w": 12,
         "x": 12,
-        "y": 11
+        "y": 17
       },
-      "id": 8,
+      "id": 10,
       "options": {
         "legend": {
           "calcs": [
@@ -522,7 +680,7 @@
           "refId": "A"
         }
       ],
-      "title": "交流电压 (左轴) 与电流 (右轴)",
+      "title": "交流电压 (左轴) 与电流 (右轴) · 仅实时采集",
       "type": "timeseries"
     }
   ],
@@ -573,11 +731,11 @@
     ]
   },
   "time": {
-    "from": "now-90d",
+    "from": "now-30d",
     "to": "now"
   },
   "timezone": "browser",
   "title": "05 · 充电详情",
   "uid": "mimate-05-charging-detail",
-  "version": 4
+  "version": 5
 }

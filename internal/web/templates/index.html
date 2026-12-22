@@ -188,20 +188,29 @@
                   <th scope="col">状态</th>
                   <th scope="col">最近错误</th>
                   <th scope="col">最近续签</th>
+                  <th scope="col">操作</th>
                 </tr>
               </thead>
               <tbody>
                 {{range .Accounts}}
                 <tr>
                   <th scope="row">{{.Label}} <span class="muted num">#{{.ID}}</span></th>
-                  <td data-label="登录模式">{{.LoginMode}}</td>
-                  <td data-label="状态"><span class="badge {{if eq .Status "active"}}badge-ok{{else}}badge-warn{{end}}">{{.Status}}</span></td>
+                  <td data-label="登录模式">{{if eq .LoginMode "master"}}主账号大号{{else}}共享小号{{end}}</td>
+                  <td data-label="状态">
+                    {{if eq .Status "active"}}<span class="badge badge-ok">正常</span>{{else if eq .Status "auth_expired"}}<span class="badge badge-warn">鉴权失效</span>{{else}}<span class="badge badge-muted">{{.Status}}</span>{{end}}
+                  </td>
                   <td data-label="最近错误">{{if .LastErrorCode}}{{.LastErrorCode}}{{else}}<span class="muted">-</span>{{end}}</td>
                   <td data-label="最近续签" class="num">{{if .LastRenewedAt}}{{.LastRenewedAt.Format "2006-01-02 15:04"}}{{else}}<span class="muted">-</span>{{end}}</td>
+                  <td data-label="操作">
+                    <form method="POST" action="/admin/accounts/{{.ID}}/delete" data-confirm="确定要删除账号「{{.Label}}」吗？将清除其加密凭据，已采集的历史车辆数据会被保留。">
+                      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                      <button class="btn btn-danger btn-sm" type="submit">删除</button>
+                    </form>
+                  </td>
                 </tr>
                 {{else}}
                 <tr>
-                  <td colspan="5" class="muted">暂无已绑定账号，可在下方直接通过短信验证码免抓包添加。</td>
+                  <td colspan="6" class="muted">暂无已绑定账号，可在下方直接通过短信验证码免抓包添加。</td>
                 </tr>
                 {{end}}
               </tbody>

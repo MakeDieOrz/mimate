@@ -28,7 +28,7 @@
 
 ## 快速开始 / Quick Start (Docker Compose)
 
-> **当前版本**：`v0.12.0`（全新 Modern Web 后台管理台 UI：自适应明暗主题、选项卡分区、响应式卡片表格、原生弹窗确认、严格 CSP；以及 Grafana v4 视觉升级：径向仪表盘、环形饼图、进度条、车速着色轨迹与延迟趋势；双架构镜像 `:0.12.0` / `:v0.12.0` / `:latest`。）
+> **当前版本**：`v0.13.0`（修复 Grafana 独立默认时间范围、地图 `allLayers` 自动缩放、柔和半透明色块、每日充电与按桩/地点来源占比、家充/超充对账明细；修复后台按钮与表单对齐、失败账号状态回写及删除账号功能；双架构镜像 `:0.13.0` / `:v0.13.0` / `:latest`。）
 
 1. 在 NAS Docker UI（如绿联 UGOS Pro / 群晖 Container Manager / Portainer）直接粘贴仓库的 [docker-compose.yml](docker-compose.yml)（或使用 `.env` + `docker compose pull && docker compose up -d`）：
    - 自动创建 `pgdata` 与 `grafana-data` 命名卷，无需挂载 `init-roles.sh` 或 `grafana/` 目录；

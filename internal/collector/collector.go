@@ -272,6 +272,10 @@ func (r *Runner) pollVehicle(ctx context.Context, accountID int64, v storage.Veh
 	latency := int(finished.Sub(started).Milliseconds())
 	if err != nil {
 		obs := classifyPollError(err)
+		if errors.Is(err, xiaomi.ErrUnauthorized) {
+			_ = r.store.MarkAccountStatus(ctx, accountID, "auth_expired", truncateErr(err.Error()))
+			r.notifyAuthStatus(ctx, accountID, false)
+		}
 		newState := r.scheduler.RecordObservation(v.ID, now, obs)
 		_, activity := r.scheduler.Snapshot(v.ID, now)
 		_ = r.store.UpdateVehicleState(ctx, v.ID, string(newState), string(activity))
@@ -321,6 +325,7 @@ func (r *Runner) pollVehicle(ctx context.Context, accountID int64, v storage.Veh
 	_ = r.store.RecordParkingObservation(ctx, v.ID, activity == engine.ActivityParked, snap, dtSec)
 	_ = r.store.RecordChargingObservation(ctx, v.ID, isCharging, snap)
 	_ = r.store.UpdateVehicleState(ctx, v.ID, string(newState), string(activity))
+	_ = r.store.MarkAccountStatus(ctx, accountID, "active", "")
 	if !prevCharging && isCharging {
 		var soc interface{}
 		if snap.SOCPercent != nil {

@@ -169,6 +169,16 @@ func (f *fakeAdminStore) RecalculateEnrichment(_ context.Context) (storage.Enric
 func (f *fakeAdminStore) ListAccountsSummary(_ context.Context) ([]storage.AccountHealthRecord, error) {
 	return f.accounts, nil
 }
+func (f *fakeAdminStore) DeleteAccount(_ context.Context, id int64) error {
+	var next []storage.AccountHealthRecord
+	for _, a := range f.accounts {
+		if a.ID != id {
+			next = append(next, a)
+		}
+	}
+	f.accounts = next
+	return nil
+}
 func (f *fakeAdminStore) UpdateVehicleSettings(_ context.Context, _ int64, displayName string, batteryCapacityKWh *float64, enabled bool) error {
 	f.vehName = displayName
 	if batteryCapacityKWh != nil {
@@ -344,6 +354,17 @@ func TestAdminGeofenceTariffManualCostCSRF(t *testing.T) {
 	}
 	if admin.vehName != "YU7 Max" || admin.vehCap != 101.7 || !admin.vehEnabled {
 		t.Fatalf("unexpected vehicle settings state: name=%q cap=%v enabled=%v", admin.vehName, admin.vehCap, admin.vehEnabled)
+	}
+
+	// 8. CSRF-protected account deletion.
+	if rw := postForm("/admin/accounts/1/delete", url.Values{"csrf_token": {"bad"}}); rw.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for bad CSRF on delete account, got %d", rw.Code)
+	}
+	if rw := postForm("/admin/accounts/1/delete", url.Values{"csrf_token": {csrf}}); rw.Code != http.StatusSeeOther {
+		t.Fatalf("delete account failed: %d", rw.Code)
+	}
+	if len(admin.accounts) != 0 {
+		t.Fatalf("expected account removed, remaining=%d", len(admin.accounts))
 	}
 }
 
