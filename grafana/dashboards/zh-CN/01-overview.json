@@ -95,31 +95,16 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**车辆总览**：查看电量仪表盘、续航、车位/哨兵、实时位置（OpenStreetMap 免 Key 底图）、保养耗材进度条与家充桩状态。使用顶部快捷栏切换页面或右上角 `English` 切换语言。",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 101,
       "panels": [],
-      "title": "🚗 实时车况与位置",
+      "title": "实时车况与位置",
       "type": "row"
     },
     {
@@ -439,7 +424,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "使用免 API Key 的 OpenStreetMap 标准底图显示最新定位",
+      "description": "",
       "gridPos": {
         "h": 9,
         "w": 12,
@@ -508,7 +493,7 @@
           "refId": "A"
         }
       ],
-      "title": "当前车辆位置 (OpenStreetMap · WGS-84)",
+      "title": "当前位置",
       "type": "geomap"
     },
     {
@@ -516,7 +501,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "展示 MiMate 休眠保护采集状态（休眠挂起 = 暂停主动查询以省电）",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -560,7 +545,7 @@
           "refId": "A"
         }
       ],
-      "title": "车辆与采集状态机",
+      "title": "车辆与采集状态",
       "type": "table"
     },
     {
@@ -908,5 +893,5 @@
   "timezone": "browser",
   "title": "01 · 车辆总览",
   "uid": "mimate-01-overview",
-  "version": 11
+  "version": 12
 }

@@ -259,13 +259,13 @@
   .app-header-inner {
     max-inline-size: 72rem;
     margin-inline: auto;
-    padding-inline: clamp(1rem, 3vw, 1.75rem);
-    padding-block: 0.85rem;
+    padding-inline: clamp(0.85rem, 2.5vw, 1.5rem);
+    padding-block: 0.55rem;
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    gap: 0.75rem 1rem;
+    gap: 0.5rem 0.75rem;
   }
 
   .brand-row {
@@ -305,21 +305,29 @@
   }
 
   .main-content {
-    padding-block-start: 1.25rem;
+    padding-block-start: 0.75rem;
   }
 
   .kpi-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
-    gap: 0.85rem;
-    margin-block-end: 1rem;
+    grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+    gap: 0.6rem;
+    margin-block-end: 0.75rem;
+  }
+
+  .kpi-grid-compact {
+    margin-block-end: 0.5rem;
   }
 
   .form-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-    gap: 0.9rem 1rem;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.6rem 0.8rem;
     align-items: start;
+  }
+
+  .form-grid-3 {
+    grid-template-columns: minmax(12rem, 1.6fr) minmax(5rem, 0.7fr) minmax(10rem, 1.2fr);
   }
 
   .form-grid-wide {
@@ -339,9 +347,9 @@
   .card {
     background: var(--bg-surface);
     border: 1px solid var(--border-color);
-    border-radius: var(--radius-lg);
-    padding: clamp(1rem, 2.2vw, 1.4rem);
-    margin-block-end: 1rem;
+    border-radius: var(--radius-md);
+    padding: 0.85rem 1rem;
+    margin-block-end: 0.75rem;
     box-shadow: var(--shadow-sm);
   }
 
@@ -349,7 +357,8 @@
     .card,
     .subcard,
     .kpi-card,
-    .confirm-dialog {
+    .confirm-dialog,
+    .modal-dialog {
       corner-shape: squircle;
     }
   }
@@ -358,13 +367,13 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
-    align-items: baseline;
-    gap: 0.4rem 1rem;
-    margin-block-end: 0.9rem;
+    align-items: center;
+    gap: 0.4rem 0.75rem;
+    margin-block-end: 0.6rem;
   }
 
   .card-title {
-    font-size: 1.05rem;
+    font-size: 0.98rem;
     font-weight: 650;
   }
 
@@ -372,8 +381,8 @@
     background: var(--bg-subtle);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
-    padding: 1rem;
-    margin-block-start: 0.9rem;
+    padding: 0.75rem 0.9rem;
+    margin-block-start: 0.65rem;
   }
 
   .subcard-highlight {
@@ -385,18 +394,18 @@
     background: var(--bg-surface);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
-    padding: 0.95rem 1.05rem;
+    padding: 0.65rem 0.85rem;
     box-shadow: var(--shadow-sm);
   }
 
   .kpi-label {
-    font-size: 0.82rem;
+    font-size: 0.78rem;
     color: var(--text-muted);
-    margin-block-end: 0.25rem;
+    margin-block-end: 0.15rem;
   }
 
   .kpi-value {
-    font-size: 1.55rem;
+    font-size: 1.35rem;
     font-weight: 700;
     letter-spacing: -0.02em;
     font-variant-numeric: tabular-nums;
@@ -524,9 +533,51 @@
   }
 
   .btn-sm {
-    block-size: 2.05rem;
-    padding-inline: 0.7rem;
-    font-size: 0.8125rem;
+    block-size: 1.9rem;
+    padding-inline: 0.62rem;
+    font-size: 0.8rem;
+  }
+
+  .btn-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 1.9rem;
+    block-size: 1.9rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-color);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 1.15rem;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .btn-icon:hover {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+  }
+
+  .btn-icon-danger:hover {
+    background: var(--danger-bg);
+    color: var(--danger);
+    border-color: var(--danger);
+  }
+
+  .link-btn {
+    border: 0;
+    background: transparent;
+    color: var(--brand);
+    font-size: 0.74rem;
+    font-weight: 500;
+    padding: 0.1rem 0.28rem;
+    cursor: pointer;
+    border-radius: 0.25rem;
+  }
+
+  .link-btn:hover {
+    background: var(--brand-soft);
   }
 
   .btn-block {
@@ -634,11 +685,12 @@
   input[type="password"],
   input[type="number"],
   input[type="url"],
+  input[type="time"],
   select {
-    font-size: max(1rem, 1em);
-    min-block-size: 2.65rem;
-    padding-inline: 0.7rem;
-    padding-block: 0.4rem;
+    font-size: max(1rem, 0.9rem);
+    min-block-size: 2.2rem;
+    padding-inline: 0.58rem;
+    padding-block: 0.25rem;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border-strong);
     background: var(--bg-surface);
@@ -654,18 +706,18 @@
     text-align: center;
   }
 
-  input:is(:user-invalid, .user-invalid-fallback),
+  input:not(input[type="range"]):is(:user-invalid, .user-invalid-fallback),
   select:is(:user-invalid, .user-invalid-fallback) {
     border-color: var(--danger);
     border-width: 2px;
   }
 
-  input:is(:user-invalid, .user-invalid-fallback) + .field-error,
+  input:not(input[type="range"]):is(:user-invalid, .user-invalid-fallback) + .field-error,
   select:is(:user-invalid, .user-invalid-fallback) + .field-error {
     display: block;
   }
 
-  input:user-valid,
+  input:not(input[type="range"]):user-valid,
   select:user-valid {
     border-color: var(--success-border);
   }
@@ -771,7 +823,7 @@
   .data-table th,
   .data-table td {
     text-align: start;
-    padding: 0.68rem 0.75rem;
+    padding: 0.48rem 0.65rem;
     border-block-end: 1px solid var(--border-color);
     vertical-align: middle;
   }
@@ -914,43 +966,329 @@
     flex: 1;
   }
 
-  /* Native modal <dialog> */
-  dialog.confirm-dialog {
-    max-inline-size: min(26rem, calc(100vw - 2rem));
-    inline-size: 100%;
-    padding: 1.4rem;
+  /* Native modal <dialog> with top-layer transitions */
+  dialog.confirm-dialog,
+  dialog.modal-dialog {
+    padding: 0;
     border-radius: var(--radius-lg);
     border: 1px solid var(--border-color);
     background: var(--bg-surface);
     color: var(--text-primary);
     box-shadow: var(--shadow-md);
+    opacity: 0;
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: 0.22s;
+    transition-timing-function: ease-out;
+    transition-behavior: allow-discrete;
   }
 
-  dialog.confirm-dialog:modal {
+  @media (prefers-reduced-motion: no-preference) {
+    dialog.confirm-dialog,
+    dialog.modal-dialog {
+      transform: scale(0.96);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    dialog.confirm-dialog,
+    dialog.modal-dialog {
+      transition-duration: 0.1s;
+    }
+  }
+
+  :is(dialog.confirm-dialog[open], dialog.modal-dialog[open]):where(:not([data-closing])) {
+    opacity: 1;
+
+    @starting-style {
+      opacity: 0;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      transform: scale(1);
+
+      @starting-style {
+        transform: scale(0.96);
+      }
+    }
+
+    &::backdrop {
+      background: rgb(15 23 42 / 0.55);
+
+      @starting-style {
+        background: transparent;
+      }
+    }
+  }
+
+  dialog.confirm-dialog {
+    max-inline-size: min(24rem, calc(100vw - 2rem));
+    inline-size: 100%;
+    padding: 1.15rem 1.25rem;
+  }
+
+  dialog.modal-dialog {
+    max-inline-size: min(32rem, calc(100vw - 1.5rem));
+    inline-size: 100%;
+    max-block-size: min(90dvh, 52rem);
+    overflow: hidden;
+  }
+
+  dialog.modal-wide {
+    max-inline-size: min(50rem, calc(100vw - 1.5rem));
+  }
+
+  dialog.modal-dialog[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  dialog:modal {
     overscroll-behavior: contain;
   }
 
-  dialog.confirm-dialog::backdrop {
-    background: rgb(15 23 42 / 0.55);
+  dialog::backdrop {
+    background: rgb(15 23 42 / 0);
     overflow: hidden;
     overscroll-behavior: contain;
+    transition-property: background-color, display, overlay;
+    transition-duration: 0.22s;
+    transition-timing-function: ease-out;
+    transition-behavior: allow-discrete;
+  }
+
+  .modal-shell {
+    display: flex;
+    flex-direction: column;
+    max-block-size: min(90dvh, 52rem);
+    overflow: hidden;
+  }
+
+  .modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.75rem 1.1rem;
+    border-block-end: 1px solid var(--border-color);
+  }
+
+  .modal-header h1 {
+    font-size: 1rem;
+    font-weight: 650;
+  }
+
+  .modal-body {
+    padding: 0.9rem 1.1rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    flex: 1 1 auto;
+  }
+
+  .modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    padding: 0.7rem 1.1rem;
+    border-block-start: 1px solid var(--border-color);
+    background: var(--bg-subtle);
+  }
+
+  .modal-section {
+    border-block-start: 1px solid var(--border-color);
+    padding-block-start: 0.75rem;
   }
 
   dialog.confirm-dialog h1 {
-    font-size: 1.1rem;
-    margin-block-end: 0.5rem;
+    font-size: 1rem;
+    margin-block-end: 0.4rem;
   }
 
   dialog.confirm-dialog p {
-    font-size: 0.92rem;
+    font-size: 0.88rem;
     color: var(--text-muted);
-    margin-block-end: 1.1rem;
+    margin-block-end: 1rem;
   }
 
   .dialog-actions {
     display: flex;
     justify-content: flex-end;
-    gap: 0.55rem;
+    gap: 0.5rem;
+  }
+
+  /* Compact editor rows & weekday pill checkboxes */
+  .row-actions {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .row-actions form {
+    display: inline-flex;
+    margin: 0;
+  }
+
+  .cell-sub {
+    font-weight: 400;
+    font-size: 0.76rem;
+    margin-block-start: 0.1rem;
+  }
+
+  .period-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.28rem;
+  }
+
+  .period-chip {
+    display: inline-block;
+    font-size: 0.76rem;
+    padding: 0.14rem 0.45rem;
+    border-radius: 0.3rem;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-color);
+    white-space: nowrap;
+  }
+
+  .compact-stack {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  .time-range-row {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .time-range-row input[type="time"] {
+    inline-size: auto;
+    min-inline-size: 6.5rem;
+  }
+
+  .inline-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  .inline-field input {
+    inline-size: 6.5rem;
+  }
+
+  .editor-list {
+    display: grid;
+    gap: 0.45rem;
+  }
+
+  .editor-row {
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--bg-subtle);
+    padding: 0.5rem 0.6rem;
+    display: grid;
+    gap: 0.4rem;
+  }
+
+  .editor-row-grid {
+    display: grid;
+    grid-template-columns: minmax(4.5rem, 0.9fr) minmax(6rem, 1fr) minmax(6rem, 1fr) minmax(6rem, 1fr) auto;
+    gap: 0.45rem;
+    align-items: end;
+  }
+
+  .editor-row-grid-tier {
+    display: grid;
+    grid-template-columns: minmax(5rem, 1fr) minmax(4.5rem, 0.8fr) minmax(5rem, 0.9fr) minmax(5.5rem, 1fr) minmax(5.5rem, 0.9fr) auto;
+    gap: 0.45rem;
+    align-items: end;
+  }
+
+  @media (width < 640px) {
+    .form-grid-3,
+    .editor-row-grid,
+    .editor-row-grid-tier {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  .mini-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    font-size: 0.74rem;
+    color: var(--text-muted);
+    min-inline-size: 0;
+  }
+
+  .mini-field input,
+  .mini-field select {
+    min-block-size: 1.95rem;
+    font-size: 0.84rem;
+    padding-inline: 0.42rem;
+    padding-block: 0.15rem;
+  }
+
+  .day-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem 0.6rem;
+  }
+
+  .day-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+
+  label.day-pill {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 1.9rem;
+    block-size: 1.6rem;
+    border-radius: 0.32rem;
+    border: 1px solid var(--border-color);
+    background: var(--bg-surface);
+    color: var(--text-muted);
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  label.day-pill input[type="checkbox"] {
+    position: absolute;
+    clip-path: inset(50%);
+    overflow: hidden;
+    inline-size: 1px;
+    block-size: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+  }
+
+  label.day-pill:has(:checked) {
+    background: var(--brand);
+    border-color: var(--brand);
+    color: var(--brand-text);
+  }
+
+  label.day-pill:has(:focus-visible) {
+    outline: 3px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  .day-quick {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+  }
+
+  .mt-xs {
+    margin-block-start: 0.35rem;
   }
 
   @media (pointer: coarse) {

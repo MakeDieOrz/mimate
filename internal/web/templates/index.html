@@ -7,7 +7,7 @@
   <script src="/assets/theme.js?v={{.AssetVer}}"></script>
   <link rel="stylesheet" href="/assets/app.css?v={{.AssetVer}}">
   <script src="/assets/app.js?v={{.AssetVer}}" defer></script>
-  <title>MiMate · 控制台</title>
+  <title>MiMate</title>
 </head>
 <body {{if or .PendingLoginID .PendingQR}}data-default-tab="tab-accounts"{{end}}>
   <a class="skip-link" href="#main">跳至主内容</a>
@@ -16,15 +16,13 @@
     <div class="app-header-inner">
       <div class="brand-row">
         <h1 class="brand-title"><span class="brand-dot" aria-hidden="true"></span>MiMate</h1>
-        <span class="badge badge-ok"><span aria-hidden="true">🔒</span>物理只读</span>
-        <span class="badge"><span aria-hidden="true">🌙</span>休眠保护</span>
       </div>
       <div class="header-actions">
-        <a class="btn btn-sm" href="{{.GrafanaURL}}" target="_blank" rel="noopener">Grafana 看板 ↗</a>
+        <a class="btn btn-sm" href="{{.GrafanaURL}}" target="_blank" rel="noopener">Grafana ↗</a>
         {{if .HasNotifier}}
         <form method="POST" action="/admin/notify-test">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <button class="btn btn-sm" type="submit">测试告警</button>
+          <button class="btn btn-sm" type="submit">测试推送</button>
         </form>
         {{end}}
         {{if .HasAdmin}}
@@ -36,7 +34,7 @@
         {{if .HasBackfill}}
         <form method="POST" action="/admin/backfill">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <button class="btn btn-sm" type="submit">完整回补</button>
+          <button class="btn btn-sm" type="submit">回补历史</button>
         </form>
         {{end}}
         <form method="POST" action="/admin/sync">
@@ -59,60 +57,59 @@
     </div>
     {{end}}
 
-    <div class="tablist" focusgroup="tablist nomemory" aria-label="控制台功能分区">
-      <button type="button" class="tab-btn" role="tab" id="t-overview" data-panel="tab-overview" aria-selected="true" focusgroupstart>概览与车辆</button>
+    <div class="tablist" focusgroup="tablist nomemory" aria-label="功能分区">
+      <button type="button" class="tab-btn" role="tab" id="t-overview" data-panel="tab-overview" aria-selected="true" focusgroupstart>车辆</button>
       {{if .HasAdmin}}
-      <button type="button" class="tab-btn" role="tab" id="t-accounts" data-panel="tab-accounts" aria-selected="false">账号绑定</button>
+      <button type="button" class="tab-btn" role="tab" id="t-accounts" data-panel="tab-accounts" aria-selected="false">账号</button>
       <button type="button" class="tab-btn" role="tab" id="t-energy" data-panel="tab-energy" aria-selected="false">围栏与电价</button>
-      <button type="button" class="tab-btn" role="tab" id="t-charges" data-panel="tab-charges" aria-selected="false">充电补录</button>
+      <button type="button" class="tab-btn" role="tab" id="t-charges" data-panel="tab-charges" aria-selected="false">充电记录</button>
       {{end}}
       {{if .HasSettings}}
-      <button type="button" class="tab-btn" role="tab" id="t-settings" data-panel="tab-settings" aria-selected="false">系统设置</button>
+      <button type="button" class="tab-btn" role="tab" id="t-settings" data-panel="tab-settings" aria-selected="false">设置</button>
       {{end}}
       <button type="button" class="tab-btn" role="tab" id="t-report" data-panel="tab-report" aria-selected="false">用车报告</button>
       <button type="button" class="tab-btn" role="tab" id="t-ha" data-panel="tab-ha" aria-selected="false">HA 集成</button>
       <button type="button" class="tab-btn" role="tab" id="t-logs" data-panel="tab-logs" aria-selected="false">运行日志</button>
     </div>
 
-    <!-- Panel 1: Overview & Vehicles -->
+    <!-- Panel 1: Vehicles -->
     <div id="tab-overview" role="tabpanel" aria-labelledby="t-overview">
       <div class="panel-inner">
-        <section class="kpi-grid" aria-label="近 24 小时系统健康指标">
+        <section class="kpi-grid" aria-label="近 24 小时同步状态">
           <div class="kpi-card">
-            <div class="kpi-label">近 24h 同步次数</div>
+            <div class="kpi-label">24h 同步</div>
             <div class="kpi-value num">{{.Health.TotalRunsLast24h}}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">错误次数</div>
+            <div class="kpi-label">错误</div>
             <div class="kpi-value num {{if gt .Health.ErrorRunsLast24h 0}}kpi-value-danger{{end}}">{{.Health.ErrorRunsLast24h}}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">限流 / 鉴权失效</div>
+            <div class="kpi-label">限流 / 失效</div>
             <div class="kpi-value num {{if or (gt .Health.RateLimited24h 0) (gt .Health.AuthExpired24h 0)}}kpi-value-danger{{end}}">{{.Health.RateLimited24h}} / {{.Health.AuthExpired24h}}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">平均接口耗时</div>
-            <div class="kpi-value num">{{printf "%.1f" .Health.AvgLatencyMS}} <span class="muted">ms</span></div>
+            <div class="kpi-label">平均耗时</div>
+            <div class="kpi-value num">{{printf "%.0f" .Health.AvgLatencyMS}} <span class="muted">ms</span></div>
           </div>
         </section>
 
         <section class="card" aria-labelledby="vehicles-heading">
           <div class="card-header">
-            <h2 id="vehicles-heading" class="card-title">已绑定车辆</h2>
-            <span class="muted">唤醒轮询仅恢复 MiMate 调度状态，不会直接控制车辆硬件</span>
+            <h2 id="vehicles-heading" class="card-title">车辆</h2>
           </div>
 
           <div tabindex="0" role="region" aria-labelledby="vehicles-heading" class="table-wrapper">
             <table class="data-table">
-              <caption class="visually-hidden">已绑定车辆与休眠采集状态</caption>
+              <caption class="visually-hidden">车辆列表</caption>
               <thead>
                 <tr>
-                  <th scope="col">名称 / ID</th>
+                  <th scope="col">名称</th>
                   <th scope="col">车型</th>
                   <th scope="col">车牌</th>
-                  <th scope="col">采集策略</th>
-                  <th scope="col">推断车态</th>
-                  <th scope="col">来源</th>
+                  <th scope="col">采集状态</th>
+                  <th scope="col">车辆状态</th>
+                  <th scope="col">归属</th>
                   <th scope="col">操作</th>
                 </tr>
               </thead>
@@ -122,46 +119,24 @@
                   <th scope="row">{{.DisplayName}} <span class="muted num">#{{.ID}}</span></th>
                   <td data-label="车型">{{.Model}}</td>
                   <td data-label="车牌">{{.Plate}}</td>
-                  <td data-label="采集策略"><span class="badge">{{zhCollectorState .CollectorState}}</span></td>
-                  <td data-label="推断车态">{{zhActivity .VehicleActivity}}</td>
-                  <td data-label="来源">{{zhOwnership .OwnershipSource}}</td>
+                  <td data-label="采集状态"><span class="badge">{{zhCollectorState .CollectorState}}</span></td>
+                  <td data-label="车辆状态">{{zhActivity .VehicleActivity}}</td>
+                  <td data-label="归属">{{zhOwnership .OwnershipSource}}</td>
                   <td data-label="操作">
-                    <div class="inline-form">
+                    <div class="row-actions">
                       <form method="POST" action="/admin/vehicles/{{.ID}}/wake">
                         <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                        <button class="btn btn-sm" type="submit">唤醒轮询</button>
+                        <button class="btn btn-sm" type="submit">恢复采集</button>
                       </form>
+                      {{if $.HasAdmin}}
+                      <button type="button" class="btn btn-sm" data-edit-vehicle="{{toJSON .}}">编辑</button>
+                      {{end}}
                     </div>
-                    {{if $.HasAdmin}}
-                    <details class="disclosure mt-sm">
-                      <summary>车辆参数设置</summary>
-                      <div class="disclosure-body">
-                        <form method="POST" action="/admin/vehicles/{{.ID}}/settings" class="stack-sm">
-                          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                          <div class="field">
-                            <label for="vname-{{.ID}}">显示名称</label>
-                            <input id="vname-{{.ID}}" name="display_name" type="text" value="{{.DisplayName}}" placeholder="如：我的 YU7">
-                          </div>
-                          <div class="field">
-                            <label for="vcap-{{.ID}}">电池标称容量 (kWh)</label>
-                            <input id="vcap-{{.ID}}" name="battery_capacity_kwh" type="number" step="0.1" min="1" value="{{if .BatteryCapacityKWh}}{{printf "%.1f" .BatteryCapacityKWh}}{{end}}" placeholder="如：101.7">
-                          </div>
-                          <label class="check-label">
-                            <input type="checkbox" name="enabled" {{if .Enabled}}checked{{end}}>
-                            启用后台采集
-                          </label>
-                          <div>
-                            <button class="btn btn-primary btn-sm" type="submit">保存车辆设置</button>
-                          </div>
-                        </form>
-                      </div>
-                    </details>
-                    {{end}}
                   </td>
                 </tr>
                 {{else}}
                 <tr>
-                  <td colspan="7" class="muted">暂无绑定车辆，请切换到「账号绑定」标签页免抓包短信登录添加。</td>
+                  <td colspan="7" class="muted">暂无车辆，请先在「账号」页绑定小米账号。</td>
                 </tr>
                 {{end}}
               </tbody>
@@ -171,42 +146,40 @@
 
         {{if not .HasAdmin}}
         <section class="card">
-          <p class="muted">管理台写入功能未启用（请确认已配置 <code>MIMATE_DATABASE_URL</code> 与 <code>MIMATE_MASTER_KEY</code>）。</p>
+          <p class="muted">未配置 <code>MIMATE_DATABASE_URL</code> 或 <code>MIMATE_MASTER_KEY</code>，当前仅支持只读浏览。</p>
         </section>
         {{end}}
 
         <section class="card" aria-labelledby="care-heading">
           <div class="card-header">
-            <h2 id="care-heading" class="card-title">服务提醒、权益质保与车机状态</h2>
-            <span class="muted">零唤醒云端同步（只读展示，不额外发送推送）</span>
+            <h2 id="care-heading" class="card-title">提醒与权益</h2>
           </div>
           {{if .Care.LatestMetric}}
-          <div class="kpi-grid">
+          <div class="kpi-grid kpi-grid-compact">
             <div class="kpi-card">
-              <div class="kpi-label">车机剩余流量 / 服务期</div>
+              <div class="kpi-label">车机流量</div>
               <div class="kpi-value num">{{fmtFloat .Care.LatestMetric.TrafficSurplus 0}} <span class="muted">{{.Care.LatestMetric.TrafficUnit}}</span></div>
             </div>
             <div class="kpi-card">
-              <div class="kpi-label">今日哨兵触发</div>
+              <div class="kpi-label">今日哨兵</div>
               <div class="kpi-value num">{{derefInt .Care.LatestMetric.SentryDayCount}} <span class="muted">次</span></div>
             </div>
             <div class="kpi-card">
-              <div class="kpi-label">累计哨兵触发</div>
+              <div class="kpi-label">累计哨兵</div>
               <div class="kpi-value num">{{derefInt .Care.LatestMetric.SentryTotalCount}} <span class="muted">次</span></div>
             </div>
           </div>
           {{end}}
 
           {{if .Care.Reminders}}
-          <div class="table-wrapper mt-sm">
+          <div class="table-wrapper mt-xs">
             <table class="data-table">
-              <caption class="visually-hidden">服务与保险提醒</caption>
               <thead>
                 <tr>
-                  <th scope="col">提醒事项</th>
+                  <th scope="col">提醒</th>
                   <th scope="col">说明</th>
-                  <th scope="col">到期时间</th>
-                  <th scope="col">剩余天数</th>
+                  <th scope="col">到期</th>
+                  <th scope="col">剩余</th>
                 </tr>
               </thead>
               <tbody>
@@ -214,8 +187,8 @@
                 <tr>
                   <th scope="row">{{.Title}}</th>
                   <td data-label="说明">{{if .Description}}{{.Description}}{{else}}<span class="muted">-</span>{{end}}</td>
-                  <td data-label="到期时间" class="num">{{if .DueAt}}{{.DueAt.Format "2006-01-02"}}{{else}}<span class="muted">-</span>{{end}}</td>
-                  <td data-label="剩余天数">
+                  <td data-label="到期" class="num">{{if .DueAt}}{{.DueAt.Format "2006-01-02"}}{{else}}<span class="muted">-</span>{{end}}</td>
+                  <td data-label="剩余">
                     {{if .DaysRemaining}}
                       {{$days := derefInt .DaysRemaining}}
                       {{if le $days 7}}<span class="badge badge-danger">{{$days}} 天</span>{{else if le $days 30}}<span class="badge badge-warn">{{$days}} 天</span>{{else}}<span class="badge badge-ok">{{$days}} 天</span>{{end}}
@@ -229,16 +202,15 @@
           {{end}}
 
           {{if .Care.Equities}}
-          <div class="table-wrapper mt-sm">
+          <div class="table-wrapper mt-xs">
             <table class="data-table">
-              <caption class="visually-hidden">权益与质保套餐</caption>
               <thead>
                 <tr>
-                  <th scope="col">权益 / 质保</th>
+                  <th scope="col">权益</th>
                   <th scope="col">状态</th>
-                  <th scope="col">子项数</th>
-                  <th scope="col">到期时间</th>
-                  <th scope="col">剩余天数</th>
+                  <th scope="col">项数</th>
+                  <th scope="col">到期</th>
+                  <th scope="col">剩余</th>
                 </tr>
               </thead>
               <tbody>
@@ -246,9 +218,9 @@
                 <tr>
                   <th scope="row">{{.Title}}{{if .SubTitle}} <span class="muted">{{.SubTitle}}</span>{{end}}</th>
                   <td data-label="状态">{{if .StatusText}}<span class="badge">{{.StatusText}}</span>{{else}}<span class="muted">-</span>{{end}}</td>
-                  <td data-label="子项数" class="num">{{.ItemCount}}</td>
-                  <td data-label="到期时间" class="num">{{if .EndedAt}}{{.EndedAt.Format "2006-01-02"}}{{else}}<span class="muted">-</span>{{end}}</td>
-                  <td data-label="剩余天数">
+                  <td data-label="项数" class="num">{{.ItemCount}}</td>
+                  <td data-label="到期" class="num">{{if .EndedAt}}{{.EndedAt.Format "2006-01-02"}}{{else}}<span class="muted">-</span>{{end}}</td>
+                  <td data-label="剩余">
                     {{if .DaysRemaining}}
                       {{$days := derefInt .DaysRemaining}}
                       {{if le $days 30}}<span class="badge badge-warn">{{$days}} 天</span>{{else}}<span class="badge badge-ok">{{$days}} 天</span>{{end}}
@@ -262,14 +234,15 @@
           {{end}}
 
           {{if and (not .Care.Reminders) (not .Care.Equities) (not .Care.LatestMetric)}}
-          <p class="muted">暂无服务提醒、权益质保或车机流量数据，将在下次后台同步后自动填充。</p>
+          <p class="muted">暂无数据，同步后自动显示。</p>
           {{end}}
         </section>
 
-        {{if .Configs}}
-        <section class="card">
+        {{if or .Configs (and .HasPhotos .Vehicles)}}
+        <div class="compact-stack">
+          {{if .Configs}}
           <details class="disclosure">
-            <summary>车辆硬件选配单（共 {{len .Configs}} 项）</summary>
+            <summary>硬件配置（{{len .Configs}} 项）</summary>
             <div class="disclosure-body">
               <div class="config-grid">
                 {{range .Configs}}
@@ -281,45 +254,42 @@
               </div>
             </div>
           </details>
-        </section>
-        {{end}}
+          {{end}}
 
-        {{if and .HasPhotos .Vehicles}}
-        <section class="card">
+          {{if and .HasPhotos .Vehicles}}
           <details class="disclosure">
-            <summary>最新泊车环视图预览（按需内存解密 · 密钥永不落盘）</summary>
+            <summary>泊车环视图</summary>
             <div class="disclosure-body">
               <div class="inline-form">
                 {{range .Vehicles}}
-                <button type="button" class="btn btn-sm" data-load-photos="{{.ID}}">加载 {{.DisplayName}} 环视图</button>
+                <button type="button" class="btn btn-sm" data-load-photos="{{.ID}}">加载 {{.DisplayName}}</button>
                 {{end}}
               </div>
-              <div id="parking-photo-status" class="muted mt-sm" role="status" aria-live="polite">点击按钮后按需从小米云端临时解密显示，不会写入数据库或磁盘。</div>
-              <div id="parking-photo-grid" class="photo-grid mt-sm"></div>
+              <div id="parking-photo-status" class="muted mt-xs" role="status" aria-live="polite">点击后临时拉取显示，不落盘保存。</div>
+              <div id="parking-photo-grid" class="photo-grid mt-xs"></div>
             </div>
           </details>
-        </section>
+          {{end}}
+        </div>
         {{end}}
       </div>
     </div>
 
     {{if .HasAdmin}}
-    <!-- Panel 2: Accounts & SMS Onboarding -->
+    <!-- Panel 2: Accounts -->
     <div id="tab-accounts" role="tabpanel" aria-labelledby="t-accounts" hidden="until-found">
       <div class="panel-inner">
         <section class="card" aria-labelledby="accounts-heading">
           <div class="card-header">
-            <h2 id="accounts-heading" class="card-title">账号健康状态（Accounts）</h2>
-            <span class="muted">所有凭据均使用 AES-256-GCM 加密存于 PostgreSQL <code>vault</code> Schema</span>
+            <h2 id="accounts-heading" class="card-title">小米账号</h2>
           </div>
 
           <div tabindex="0" role="region" aria-labelledby="accounts-heading" class="table-wrapper">
             <table class="data-table">
-              <caption class="visually-hidden">小米账号健康状态列表</caption>
               <thead>
                 <tr>
-                  <th scope="col">标签 / ID</th>
-                  <th scope="col">登录模式</th>
+                  <th scope="col">备注</th>
+                  <th scope="col">模式</th>
                   <th scope="col">状态</th>
                   <th scope="col">最近错误</th>
                   <th scope="col">最近续签</th>
@@ -330,14 +300,14 @@
                 {{range .Accounts}}
                 <tr>
                   <th scope="row">{{.Label}} <span class="muted num">#{{.ID}}</span></th>
-                  <td data-label="登录模式" class="nowrap">{{if eq .LoginMode "master"}}主账号大号{{else}}共享小号{{end}}</td>
+                  <td data-label="模式" class="nowrap">{{if eq .LoginMode "master"}}主账号{{else}}共享账号{{end}}</td>
                   <td data-label="状态">
-                    {{if eq .Status "active"}}<span class="badge badge-ok">正常</span>{{else if eq .Status "auth_expired"}}<span class="badge badge-warn">鉴权失效</span>{{else}}<span class="badge badge-muted">{{.Status}}</span>{{end}}
+                    {{if eq .Status "active"}}<span class="badge badge-ok">正常</span>{{else if eq .Status "auth_expired"}}<span class="badge badge-warn">已过期</span>{{else}}<span class="badge badge-muted">{{.Status}}</span>{{end}}
                   </td>
                   <td data-label="最近错误">{{if .LastErrorCode}}{{.LastErrorCode}}{{else}}<span class="muted">-</span>{{end}}</td>
                   <td data-label="最近续签" class="num">{{if .LastRenewedAt}}{{.LastRenewedAt.Format "2006-01-02 15:04"}}{{else}}<span class="muted">-</span>{{end}}</td>
                   <td data-label="操作">
-                    <form method="POST" action="/admin/accounts/{{.ID}}/delete" data-confirm="确定要删除账号「{{.Label}}」吗？将清除其加密凭据，已采集的历史车辆数据会被保留。">
+                    <form method="POST" action="/admin/accounts/{{.ID}}/delete" data-confirm="删除账号「{{.Label}}」？历史车辆数据会保留。">
                       <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
                       <button class="btn btn-danger btn-sm" type="submit">删除</button>
                     </form>
@@ -345,7 +315,7 @@
                 </tr>
                 {{else}}
                 <tr>
-                  <td colspan="6" class="muted">暂无已绑定账号，可在下方直接通过短信验证码免抓包添加。</td>
+                  <td colspan="6" class="muted">暂无账号，请在下方扫码或登录添加。</td>
                 </tr>
                 {{end}}
               </tbody>
@@ -355,58 +325,55 @@
           {{if .HasOnboarder}}
             {{if .PendingQR}}
             <div class="subcard subcard-highlight qr-box">
-              <h3>小米官方二维码扫码登录</h3>
-              <img class="qr-img" src="{{safeQRDataURI .PendingQR.QRDataURI}}" alt="小米官方登录二维码" width="220" height="220">
-              <p class="field-hint">{{if .PendingQR.Tips}}{{.PendingQR.Tips}}{{else}}打开小米手机「设置 → 小米账号 → 右上角扫一扫」确认登录。{{end}}</p>
-              <p id="qr-poll-status" data-qr-id="{{.PendingQR.ID}}" class="muted" role="status" aria-live="polite">正在等待手机扫码确认…</p>
+              <h3>扫码登录</h3>
+              <img class="qr-img" src="{{safeQRDataURI .PendingQR.QRDataURI}}" alt="小米登录二维码" width="200" height="200">
+              <p class="field-hint">{{if .PendingQR.Tips}}{{.PendingQR.Tips}}{{else}}打开手机「设置 → 小米账号 → 扫一扫」确认。{{end}}</p>
+              <p id="qr-poll-status" data-qr-id="{{.PendingQR.ID}}" class="muted" role="status" aria-live="polite">等待扫码确认…</p>
             </div>
             {{end}}
 
-            <form method="POST" action="/admin/accounts/qr-start" class="mt-md" aria-labelledby="qr-start-legend">
+            <form method="POST" action="/admin/accounts/qr-start" class="mt-sm">
               <fieldset class="group">
-                <legend id="qr-start-legend">方式一：小米官方二维码扫码登录（推荐 · 免密码 · 防风控）</legend>
-                <p class="field-hint">直接使用小米手机扫码授权，不走密码登录与异地短信校验，大幅降低触发全端下线风险。</p>
+                <legend>扫码登录（推荐）</legend>
                 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-                <div class="form-grid mt-sm">
+                <div class="form-grid">
                   <div class="field">
-                    <label for="qr-label">备注名称</label>
-                    <input id="qr-label" name="label" type="text" placeholder="如：我的 YU7" autocomplete="off">
+                    <label for="qr-label">备注</label>
+                    <input id="qr-label" name="label" type="text" placeholder="如：主力车" autocomplete="off">
                   </div>
                   <div class="field">
-                    <label for="qr-mode">登录模式</label>
+                    <label for="qr-mode">模式</label>
                     <select id="qr-mode" name="login_mode">
-                      <option value="shared">共享小号（推荐 · 权限最小）</option>
-                      <option value="master">主账号大号（可拉取家充桩与完整账单）</option>
+                      <option value="shared">共享账号</option>
+                      <option value="master">主账号（含家充桩与账单）</option>
                     </select>
                   </div>
                   <div class="field">
-                    <label for="qr-profile">虚拟设备类型</label>
+                    <label for="qr-profile">设备类型</label>
                     <select id="qr-profile" name="device_profile">
-                      <option value="android">Android（默认推荐）</option>
-                      <option value="ios">iOS（iPhone）</option>
-                      <option value="ipad">iPad（平板）</option>
+                      <option value="android">Android</option>
+                      <option value="ios">iPhone</option>
+                      <option value="ipad">iPad</option>
                     </select>
                   </div>
                 </div>
-                <details class="disclosure">
-                  <summary>高级：主账号防顶号只需填入已有手机的 deviceId</summary>
+                <details class="disclosure mt-xs">
+                  <summary>防顶号参数（主账号可选填 deviceId）</summary>
                   <div class="disclosure-body">
                     <div class="form-grid">
                       <div class="field">
-                        <label for="qr-dev">deviceId（主账号推荐填写）</label>
-                        <input id="qr-dev" name="device_id" type="text" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="填入抓包 Cookie 中的 16 位 deviceId">
-                        <p class="field-hint">实测主账号只需填入已有手机的 16 位 <code>deviceId</code>，即可与真机共用信任槽位不顶号。</p>
+                        <label for="qr-dev">deviceId</label>
+                        <input id="qr-dev" name="device_id" type="text" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="已有手机 Cookie 中的 16 位 deviceId">
                       </div>
                       <div class="field">
                         <label for="qr-mob">mobileId（可选）</label>
-                        <input id="qr-mob" name="mobile_id" type="text" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="留空自动生成独立虚拟 UUID">
-                        <p class="field-hint">留空时会自动注册独立虚拟设备；仅当需要跳过 <code>loginDevice</code> 时才填入真机 36 位 UUID。</p>
+                        <input id="qr-mob" name="mobile_id" type="text" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="留空自动生成">
                       </div>
                     </div>
                   </div>
                 </details>
                 <div class="form-actions">
-                  <button class="btn btn-primary" type="submit">生成登录二维码</button>
+                  <button class="btn btn-primary btn-sm" type="submit">生成二维码</button>
                 </div>
               </fieldset>
             </form>
@@ -414,108 +381,91 @@
             {{if .PendingLoginID}}
             <div class="subcard subcard-highlight">
               <form id="sms-otp-form" method="POST" action="/admin/accounts/login-verify" aria-labelledby="otp-heading">
-                <h3 id="otp-heading">第二步：输入短信验证码完成绑定</h3>
+                <h3 id="otp-heading">输入短信验证码</h3>
                 <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
                 <input type="hidden" name="challenge_id" value="{{.PendingLoginID}}">
-                <div class="field mt-sm">
-                  <label for="sms-otp-input">6 位短信验证码</label>
-                  <p id="otp-format-hint" class="field-hint">请输入手机收到的 6 位数字验证码；支持系统短信键盘自动填充。</p>
-                  <input id="sms-otp-input" class="otp-input" name="sms_code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxlength="6" enterkeyhint="done" aria-describedby="otp-format-hint" data-error="otp-err" required>
-                  <div id="otp-err" class="field-error"><span role="img" aria-label="错误">❌</span> 请输入 6 位数字验证码。</div>
+                <div class="field mt-xs">
+                  <label for="sms-otp-input">6 位验证码</label>
+                  <input id="sms-otp-input" class="otp-input" name="sms_code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxlength="6" enterkeyhint="done" data-error="otp-err" required>
+                  <div id="otp-err" class="field-error">请输入 6 位数字验证码。</div>
                 </div>
                 <div class="form-actions">
-                  <button class="btn btn-primary" type="submit">验证并绑定虚拟设备</button>
+                  <button class="btn btn-primary btn-sm" type="submit">验证并绑定</button>
                 </div>
               </form>
             </div>
             {{end}}
 
             <details class="disclosure"{{if .PendingLoginID}} open{{end}}>
-              <summary>方式二：密码 + 短信验证码登录（主账号可能触发小米安全风控）</summary>
+              <summary>密码 + 短信登录</summary>
               <div class="disclosure-body">
-                <form method="POST" action="/admin/accounts/login-start" aria-labelledby="login-start-legend">
-                  <p class="field-hint">主账号建议优先使用上方二维码扫码或下方凭据导入；密码 + 异地短信校验可能触发小米安全策略使其他设备下线。</p>
+                <form method="POST" action="/admin/accounts/login-start">
                   <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-                  <div class="form-grid mt-sm">
+                  <div class="form-grid">
                     <div class="field">
-                      <label for="acct-label">备注名称</label>
-                      <input id="acct-label" name="label" type="text" placeholder="如：我的 YU7" autocomplete="off">
+                      <label for="acct-label">备注</label>
+                      <input id="acct-label" name="label" type="text" autocomplete="off">
                     </div>
                     <div class="field">
                       <label for="acct-user">手机号 / 邮箱</label>
                       <input id="acct-user" name="username" type="text" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" data-error="acct-user-err" required>
-                      <div id="acct-user-err" class="field-error"><span role="img" aria-label="错误">❌</span> 请输入小米账号手机号或邮箱。</div>
+                      <div id="acct-user-err" class="field-error">请输入手机号或邮箱。</div>
                     </div>
                     <div class="field">
-                      <label for="acct-pass">小米账号密码</label>
+                      <label for="acct-pass">密码</label>
                       <div class="input-group">
                         <input id="acct-pass" name="password" type="password" autocomplete="new-password" data-error="acct-pass-err" required>
-                        <button type="button" class="btn btn-sm" data-toggle-password="acct-pass" aria-pressed="false" aria-label="显示小米账号密码">显示</button>
+                        <button type="button" class="btn btn-sm" data-toggle-password="acct-pass" aria-pressed="false" aria-label="显示密码">显示</button>
                       </div>
-                      <div id="acct-pass-err" class="field-error"><span role="img" aria-label="错误">❌</span> 请输入密码。</div>
+                      <div id="acct-pass-err" class="field-error">请输入密码。</div>
                     </div>
-                    <fieldset class="group form-grid-wide">
-                      <legend>登录模式</legend>
-                      <div class="choice-row">
-                        <label class="check-label">
-                          <input type="radio" name="login_mode" value="shared" checked>
-                          共享小号（推荐 · 权限最小）
-                        </label>
-                        <label class="check-label">
-                          <input type="radio" name="login_mode" value="master">
-                          主账号大号（可拉取家充桩与完整账单）
-                        </label>
-                      </div>
-                    </fieldset>
-                    <fieldset class="group form-grid-wide">
-                      <legend>虚拟设备类型（统一头体画像）</legend>
-                      <div class="choice-row">
-                        <label class="check-label">
-                          <input type="radio" name="device_profile" value="android" checked>
-                          Android（默认推荐）
-                        </label>
-                        <label class="check-label">
-                          <input type="radio" name="device_profile" value="ios">
-                          iOS（iPhone）
-                        </label>
-                        <label class="check-label">
-                          <input type="radio" name="device_profile" value="ipad">
-                          iPad（平板）
-                        </label>
-                      </div>
-                    </fieldset>
+                    <div class="field">
+                      <label for="acct-mode">模式</label>
+                      <select id="acct-mode" name="login_mode">
+                        <option value="shared">共享账号</option>
+                        <option value="master">主账号</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="acct-profile">设备类型</label>
+                      <select id="acct-profile" name="device_profile">
+                        <option value="android">Android</option>
+                        <option value="ios">iPhone</option>
+                        <option value="ipad">iPad</option>
+                      </select>
+                    </div>
                   </div>
                   <div class="form-actions">
-                    <button class="btn" type="submit">发送短信验证码</button>
+                    <button class="btn btn-sm" type="submit">发送验证码</button>
                   </div>
                 </form>
               </div>
             </details>
 
             <details class="disclosure">
-              <summary>高级：直接粘贴已有 passToken / userId 凭据导入</summary>
+              <summary>导入已有凭据（passToken）</summary>
               <div class="disclosure-body">
                 <form method="POST" action="/admin/accounts/import">
                   <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
                   <div class="form-grid">
                     <div class="field">
-                      <label for="imp-label">备注名称</label>
-                      <input id="imp-label" name="label" type="text" placeholder="可选">
+                      <label for="imp-label">备注</label>
+                      <input id="imp-label" name="label" type="text">
                     </div>
                     <div class="field">
-                      <label for="imp-mode">登录模式</label>
+                      <label for="imp-mode">模式</label>
                       <select id="imp-mode" name="login_mode">
-                        <option value="shared">共享小号（shared）</option>
-                        <option value="master">主账号大号（master）</option>
+                        <option value="shared">共享账号</option>
+                        <option value="master">主账号</option>
                       </select>
                     </div>
                     <div class="field">
                       <label for="imp-profile">设备类型</label>
                       <select id="imp-profile" name="device_profile">
-                        <option value="">自动识别（36位 UUID 按 iOS）</option>
+                        <option value="">自动识别</option>
                         <option value="android">Android</option>
-                        <option value="ios">iOS（iPhone）</option>
-                        <option value="ipad">iPad（平板）</option>
+                        <option value="ios">iPhone</option>
+                        <option value="ipad">iPad</option>
                       </select>
                     </div>
                     <div class="field">
@@ -527,21 +477,20 @@
                       <input id="imp-token" name="pass_token" type="password" autocomplete="new-password" required>
                     </div>
                     <div class="field">
-                      <label for="imp-dev">deviceId（可留空自动生成）</label>
+                      <label for="imp-dev">deviceId</label>
                       <input id="imp-dev" name="device_id" type="text" autocorrect="off" autocapitalize="none" spellcheck="false">
                     </div>
                     <div class="field">
-                      <label for="imp-mob">mobileId（填入真机值可复用槽位）</label>
+                      <label for="imp-mob">mobileId</label>
                       <input id="imp-mob" name="mobile_id" type="text" autocorrect="off" autocapitalize="none" spellcheck="false">
-                      <p class="field-hint">同时填写 <code>deviceId</code> 与真机 <code>mobileId</code> 时会跳过 <code>loginDevice</code>，直接复用该手机槽位。</p>
                     </div>
                     <div class="field">
-                      <label for="imp-cuid">cUserId（可选）</label>
+                      <label for="imp-cuid">cUserId</label>
                       <input id="imp-cuid" name="c_user_id" type="text" autocorrect="off" autocapitalize="none" spellcheck="false">
                     </div>
                   </div>
                   <div class="form-actions">
-                    <button class="btn" type="submit">加密导入凭据</button>
+                    <button class="btn btn-sm" type="submit">导入</button>
                   </div>
                 </form>
               </div>
@@ -551,152 +500,49 @@
       </div>
     </div>
 
-    <!-- Panel 3: Geofences & TOU Tariffs -->
+    <!-- Panel 3: Geofences & Tariffs (Compact, Modal-driven) -->
     <div id="tab-energy" role="tabpanel" aria-labelledby="t-energy" hidden="until-found">
       <div class="panel-inner">
         <section class="card" aria-labelledby="geo-heading">
           <div class="card-header">
-            <h2 id="geo-heading" class="card-title">地理围栏（Geofences）</h2>
-            <span class="muted">坐标采用 WGS-84（与 Grafana 地图一致）</span>
+            <h2 id="geo-heading" class="card-title">地理围栏</h2>
+            <div class="row-actions">
+              <button type="button" class="btn btn-sm" id="open-geofence-stations">附近超充</button>
+              <button type="button" class="btn btn-primary btn-sm" id="open-geofence-new">＋ 新建围栏</button>
+            </div>
           </div>
 
           <div tabindex="0" role="region" aria-labelledby="geo-heading" class="table-wrapper">
             <table class="data-table">
-              <caption class="visually-hidden">已配置的地理围栏列表</caption>
               <thead>
                 <tr>
-                  <th scope="col">名称 / ID</th>
-                  <th scope="col">中心坐标 (WGS-84)</th>
+                  <th scope="col">名称</th>
+                  <th scope="col">坐标</th>
                   <th scope="col">半径</th>
-                  <th scope="col">绑定电价方案</th>
+                  <th scope="col">电价方案</th>
                   <th scope="col">操作</th>
                 </tr>
               </thead>
               <tbody>
                 {{range .Geofences}}
                 <tr>
-                  <th scope="row">{{.Name}} <span class="muted num">#{{.ID}}</span></th>
-                  <td data-label="中心坐标" class="num">{{printf "%.5f" .CenterLat}}, {{printf "%.5f" .CenterLon}}</td>
+                  <th scope="row">{{.Name}}</th>
+                  <td data-label="坐标" class="num">{{printf "%.5f" .CenterLat}}, {{printf "%.5f" .CenterLon}}</td>
                   <td data-label="半径" class="num">{{printf "%.0f" .RadiusMeters}} m</td>
-                  <td data-label="绑定电价方案">{{if .TariffName}}{{.TariffName}}{{else}}<span class="muted">未绑定</span>{{end}}</td>
+                  <td data-label="电价方案">{{if .TariffName}}{{.TariffName}}{{else}}<span class="muted">-</span>{{end}}</td>
                   <td data-label="操作">
-                    <form method="POST" action="/admin/geofences/{{.ID}}/delete" data-confirm="确定要删除地理围栏「{{.Name}}」吗？删除后需点击「重算围栏与电费」更新历史归属。">
-                      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                      <button class="btn btn-danger btn-sm" type="submit">删除</button>
-                    </form>
+                    <div class="row-actions">
+                      <button type="button" class="btn btn-sm" data-edit-geofence="{{toJSON .}}">编辑</button>
+                      <form method="POST" action="/admin/geofences/{{.ID}}/delete" data-confirm="删除地理围栏「{{.Name}}」？">
+                        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                        <button class="btn btn-danger btn-sm" type="submit">删除</button>
+                      </form>
+                    </div>
                   </td>
                 </tr>
                 {{else}}
                 <tr>
-                  <td colspan="5" class="muted">暂未配置地理围栏。</td>
-                </tr>
-                {{end}}
-              </tbody>
-            </table>
-          </div>
-
-          <form method="POST" action="/admin/geofences" class="mt-md">
-            <fieldset class="group">
-              <legend>添加圆形地理围栏（点击地图直接选点）</legend>
-              <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-
-              <div class="map-picker-wrap">
-                <div class="map-toolbar">
-                  <button type="button" class="btn btn-sm" id="map-zoom-in" aria-label="放大地图">＋ 放大</button>
-                  <button type="button" class="btn btn-sm" id="map-zoom-out" aria-label="缩小地图">－ 缩小</button>
-                  <button type="button" class="btn btn-sm" id="map-locate-car">定位到车辆</button>
-                  <input id="map-station-keyword" type="text" class="map-search-input" placeholder="搜站名/超充（留空查周边）" aria-label="搜索充电站或超充站">
-                  <button type="button" class="btn btn-sm btn-primary" id="map-find-stations">⚡ 识别附近超充/充电站</button>
-                  <span class="muted" id="map-zoom-label">点击地图选中心点 · 拖动平移 · 滑块调整半径</span>
-                </div>
-                <div id="geofence-map" class="map-picker" data-map-init="{{.MapInitJSON}}" data-csrf="{{.CSRFToken}}" role="application" aria-label="OpenStreetMap 地理围栏选点地图">
-                  <div class="map-tiles"></div>
-                  <canvas class="map-overlay"></canvas>
-                  <div class="map-attrib">© OpenStreetMap contributors</div>
-                </div>
-                <div id="nearby-stations-panel" class="stations-panel mt-sm" hidden>
-                  <div class="row-between">
-                    <strong id="nearby-stations-title">附近充电站</strong>
-                    <button type="button" class="btn btn-sm" id="nearby-stations-close">收起</button>
-                  </div>
-                  <div id="nearby-stations-list" class="station-list mt-sm"></div>
-                </div>
-              </div>
-
-              <div class="form-grid mt-sm">
-                <div class="field">
-                  <label for="geo-name">围栏名称</label>
-                  <input id="geo-name" name="name" type="text" placeholder="如：家" required>
-                </div>
-                <div class="field">
-                  <label for="geo-lat">纬度 (WGS-84)</label>
-                  <input id="geo-lat" name="center_lat" type="number" step="any" placeholder="如：39.9042" required>
-                </div>
-                <div class="field">
-                  <label for="geo-lon">经度 (WGS-84)</label>
-                  <input id="geo-lon" name="center_lon" type="number" step="any" placeholder="如：116.4074" required>
-                </div>
-                <div class="field">
-                  <label for="geo-rad">半径 (米)</label>
-                  <div class="range-row">
-                    <input id="geo-rad" name="radius_meters" type="number" step="1" min="1" value="150" required>
-                    <input id="geo-rad-slider" type="range" min="50" max="1000" step="10" value="150" aria-label="调整围栏半径">
-                  </div>
-                </div>
-                <div class="field">
-                  <label for="geo-plan">绑定电价方案</label>
-                  <select id="geo-plan" name="tariff_plan_id">
-                    <option value="">不绑定电价</option>
-                    {{range .TariffPlans}}
-                    <option value="{{.ID}}">{{.Name}} ({{.Currency}})</option>
-                    {{end}}
-                  </select>
-                </div>
-              </div>
-              <div class="form-actions">
-                <button class="btn btn-primary" type="submit">添加围栏</button>
-              </div>
-            </fieldset>
-          </form>
-        </section>
-
-        <section class="card" aria-labelledby="wallbox-tariff-heading">
-          <div class="card-header">
-            <h2 id="wallbox-tariff-heading" class="card-title">家充桩电价绑定（Home Wallbox）</h2>
-            <span class="muted">优先级高于地理围栏；自动按家充桩电表实测电量计费，地库无 GPS 也可精准计算</span>
-          </div>
-          <div tabindex="0" role="region" aria-labelledby="wallbox-tariff-heading" class="table-wrapper">
-            <table class="data-table">
-              <caption class="visually-hidden">绑定家充桩的电价方案</caption>
-              <thead>
-                <tr>
-                  <th scope="col">名称 / 型号</th>
-                  <th scope="col">本月 / 本年电量</th>
-                  <th scope="col">绑定电价方案</th>
-                </tr>
-              </thead>
-              <tbody>
-                {{range .HomeChargers}}
-                <tr>
-                  <th scope="row">{{.Name}} <span class="muted">{{.Model}}</span></th>
-                  <td data-label="本月/本年电量" class="num">{{fmtFloat .MonthKWh 1}} / {{fmtFloat .YearKWh 1}} kWh</td>
-                  <td data-label="绑定电价方案">
-                    <form method="POST" action="/admin/home-chargers/{{.ID}}/tariff" class="inline-form">
-                      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                      <select name="tariff_plan_id" aria-label="{{.Name}} 绑定电价方案">
-                        <option value="">自动（回退至地理围栏）</option>
-                        {{$cur := derefInt64 .TariffPlanID}}
-                        {{range $.TariffPlans}}
-                        <option value="{{.ID}}" {{if eq .ID $cur}}selected{{end}}>{{.Name}} ({{.Currency}})</option>
-                        {{end}}
-                      </select>
-                      <button class="btn btn-sm" type="submit">保存</button>
-                    </form>
-                  </td>
-                </tr>
-                {{else}}
-                <tr>
-                  <td colspan="3" class="muted">暂未检测到绑定的小米家充桩（仅主账号模式会同步）。无家充桩时请直接给下方「地理围栏」绑定电价方案。</td>
+                  <td colspan="5" class="muted">暂无围栏，点击右上角「新建围栏」或「附近超充」添加。</td>
                 </tr>
                 {{end}}
               </tbody>
@@ -706,233 +552,142 @@
 
         <section class="card" aria-labelledby="tariff-heading">
           <div class="card-header">
-            <h2 id="tariff-heading" class="card-title">分时与按年阶梯电价方案（TOU &amp; Annual Tiers）</h2>
-            <span class="muted">支持跨零点峰谷分段积分、纯按年阶梯电价，以及「峰谷 + 按年阶梯加价」叠加计费</span>
+            <h2 id="tariff-heading" class="card-title">电价方案</h2>
+            <button type="button" class="btn btn-primary btn-sm" id="open-tariff-new">＋ 新建方案</button>
           </div>
 
-          {{range .TariffPlans}}
-          <details class="disclosure" open>
-            <summary>
-              <span class="disclosure-summary-row">
-                <span>{{.Name}}</span>
-                <span class="badge">{{.Currency}}</span>
-                {{if .Description}}<span class="muted">{{.Description}}</span>{{end}}
-              </span>
-            </summary>
-            <div class="disclosure-body">
-              <div class="row-between">
-                <span class="muted">星期掩码说明：Mon(1) Tue(2) Wed(4) Thu(8) Fri(16) Sat(32) Sun(64)，127 = 每天</span>
-                <form method="POST" action="/admin/tariffs/{{.ID}}/delete" data-confirm="确定要删除分时电价方案「{{.Name}}」及其全部时段吗？">
-                  <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                  <button class="btn btn-danger btn-sm" type="submit">删除方案</button>
-                </form>
-              </div>
-              <div tabindex="0" role="region" aria-label="{{.Name}} 时段明细" class="table-wrapper">
-                <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">标签</th>
-                      <th scope="col">星期掩码</th>
-                      <th scope="col">时段</th>
-                      <th scope="col">单价 (/kWh)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {{range .Periods}}
-                    <tr>
-                      <th scope="row">{{.Label}}</th>
-                      <td data-label="星期掩码" class="num">{{.DayMask}}</td>
-                      <td data-label="时段" class="num">{{fmtMinute .StartMinute}} - {{fmtMinute .EndMinute}}</td>
-                      <td data-label="单价 (/kWh)" class="num">{{printf "%.4f" .PricePerKWh}}</td>
-                    </tr>
+          <div tabindex="0" role="region" aria-labelledby="tariff-heading" class="table-wrapper">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">方案</th>
+                  <th scope="col">分时时段</th>
+                  <th scope="col">按年阶梯</th>
+                  <th scope="col">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {{range .TariffPlans}}
+                <tr>
+                  <th scope="row">
+                    {{.Name}} <span class="badge badge-muted">{{.Currency}}</span>
+                    {{if .Description}}<div class="muted cell-sub">{{.Description}}</div>{{end}}
+                  </th>
+                  <td data-label="分时时段">
+                    {{if .Periods}}
+                    <div class="period-chips">
+                      {{range .Periods}}
+                      <span class="period-chip num">{{.Label}} {{fmtMinute .StartMinute}}–{{fmtMinute .EndMinute}} ¥{{printf "%.2f" .PricePerKWh}} · {{fmtDayMask .DayMask}}</span>
+                      {{end}}
+                    </div>
                     {{else}}
-                    <tr>
-                      <td colspan="4" class="muted">暂无时段，请在下方添加。</td>
-                    </tr>
+                    <span class="muted">-</span>
                     {{end}}
-                  </tbody>
-                </table>
-              </div>
-              <form method="POST" action="/admin/tariffs/{{.ID}}/periods" class="mt-sm">
-                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                <div class="form-grid">
-                  <div class="field">
-                    <label for="tp-label-{{.ID}}">时段标签</label>
-                    <input id="tp-label-{{.ID}}" name="label" type="text" placeholder="valley / flat / peak" required>
-                  </div>
-                  <div class="field">
-                    <label for="tp-mask-{{.ID}}">星期掩码</label>
-                    <input id="tp-mask-{{.ID}}" name="day_mask" type="number" value="127" min="1" max="127">
-                  </div>
-                  <div class="field">
-                    <label for="tp-start-{{.ID}}">开始时间</label>
-                    <input id="tp-start-{{.ID}}" name="start_time" type="text" value="00:00" placeholder="00:00" required>
-                  </div>
-                  <div class="field">
-                    <label for="tp-end-{{.ID}}">结束时间</label>
-                    <input id="tp-end-{{.ID}}" name="end_time" type="text" value="07:00" placeholder="07:00" required>
-                  </div>
-                  <div class="field">
-                    <label for="tp-price-{{.ID}}">电价 (/kWh)</label>
-                    <input id="tp-price-{{.ID}}" name="price_per_kwh" type="number" step="0.0001" min="0" placeholder="0.30" required>
-                  </div>
-                </div>
-                <div class="form-actions">
-                  <button class="btn btn-sm" type="submit">添加时段</button>
-                </div>
-              </form>
+                  </td>
+                  <td data-label="按年阶梯" class="num">
+                    {{if .AnnualTiers}}{{len .AnnualTiers}} 档{{if gt .AnnualTierBaseKWh 0.0}}（偏移 {{printf "%.0f" .AnnualTierBaseKWh}}）{{end}}{{else}}<span class="muted">-</span>{{end}}
+                  </td>
+                  <td data-label="操作">
+                    <div class="row-actions">
+                      <button type="button" class="btn btn-sm" data-edit-tariff="{{toJSON .}}">编辑</button>
+                      <form method="POST" action="/admin/tariffs/{{.ID}}/delete" data-confirm="删除电价方案「{{.Name}}」？">
+                        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                        <button class="btn btn-danger btn-sm" type="submit">删除</button>
+                      </form>
+                    </div>
+                  </td>
+                </tr>
+                {{else}}
+                <tr>
+                  <td colspan="4" class="muted">暂无电价方案，点击右上角「新建方案」添加。</td>
+                </tr>
+                {{end}}
+              </tbody>
+            </table>
+          </div>
+        </section>
 
-              <hr class="mt-md">
-              <div class="row-between mt-sm">
-                <strong>按年阶梯电价规则（每年 1 月 1 日 CST 自动清零）</strong>
-                <form method="POST" action="/admin/tariffs/{{.ID}}/base-kwh" class="inline-form">
-                  <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                  <label for="tp-base-{{.ID}}" class="muted">年初基础用电偏移(kWh)</label>
-                  <input id="tp-base-{{.ID}}" name="annual_tier_base_kwh" type="number" step="1" min="0" value="{{printf "%.0f" .AnnualTierBaseKWh}}">
-                  <button class="btn btn-sm" type="submit">保存偏移</button>
-                </form>
-              </div>
-              <p class="field-hint">独立新能源电表填 <code>0</code>；若与家庭日常用电合表，可填写预计其他用电偏移量。选择「叠加加价」会在峰谷电价基础上加价；选择「固定单价」会直接按该档单价计费。</p>
-
-              <div class="table-wrapper mt-sm">
-                {{$planID := .ID}}
-                <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">档位</th>
-                      <th scope="col">年累计区间 (kWh)</th>
-                      <th scope="col">模式</th>
-                      <th scope="col">加价 / 单价 (/kWh)</th>
-                      <th scope="col">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {{range .AnnualTiers}}
-                    <tr>
-                      <th scope="row">#{{.TierIndex}} {{.Label}}</th>
-                      <td data-label="年累计区间" class="num">{{printf "%.0f" .MinKWh}} ~ {{if .MaxKWh}}{{fmtFloat .MaxKWh 0}}{{else}}无上限{{end}}</td>
-                      <td data-label="模式">{{if eq .PriceMode "override"}}<span class="badge">固定单价</span>{{else}}<span class="badge badge-ok">叠加加价</span>{{end}}</td>
-                      <td data-label="加价/单价" class="num">{{if eq .PriceMode "surcharge"}}+{{end}}{{printf "%.4f" .Rate}}</td>
-                      <td data-label="操作">
-                        <form method="POST" action="/admin/tariffs/{{$planID}}/tiers/{{.ID}}/delete">
-                          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                          <button class="btn btn-danger btn-sm" type="submit">删除</button>
-                        </form>
-                      </td>
-                    </tr>
-                    {{else}}
-                    <tr>
-                      <td colspan="5" class="muted">未配置按年阶梯规则（仅按上方分时电价计算）。</td>
-                    </tr>
-                    {{end}}
-                  </tbody>
-                </table>
-              </div>
-              <form method="POST" action="/admin/tariffs/{{.ID}}/tiers" class="mt-sm">
-                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                <div class="form-grid">
-                  <div class="field">
-                    <label for="tr-idx-{{.ID}}">档位序号</label>
-                    <input id="tr-idx-{{.ID}}" name="tier_index" type="number" min="1" max="10" value="1" required>
-                  </div>
-                  <div class="field">
-                    <label for="tr-label-{{.ID}}">档位名称</label>
-                    <input id="tr-label-{{.ID}}" name="label" type="text" placeholder="第一档 / 第二档 / 第三档" required>
-                  </div>
-                  <div class="field">
-                    <label for="tr-min-{{.ID}}">起始电量 (kWh)</label>
-                    <input id="tr-min-{{.ID}}" name="min_kwh" type="number" step="1" min="0" value="0" required>
-                  </div>
-                  <div class="field">
-                    <label for="tr-max-{{.ID}}">上限电量 (kWh, 留空无限)</label>
-                    <input id="tr-max-{{.ID}}" name="max_kwh" type="number" step="1" min="1" placeholder="如 2160">
-                  </div>
-                  <div class="field">
-                    <label for="tr-mode-{{.ID}}">计费模式</label>
-                    <select id="tr-mode-{{.ID}}" name="price_mode">
-                      <option value="surcharge">叠加加价（在峰谷价上 +X 元）</option>
-                      <option value="override">固定单价（纯阶梯 = X 元）</option>
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label for="tr-rate-{{.ID}}">加价或单价 (/kWh)</label>
-                    <input id="tr-rate-{{.ID}}" name="rate" type="number" step="0.0001" placeholder="如 0.05 或 0.55" required>
-                  </div>
-                </div>
-                <div class="form-actions">
-                  <button class="btn btn-sm" type="submit">保存阶梯档位</button>
-                </div>
-              </form>
-            </div>
-          </details>
-          {{else}}
-          <p class="muted">暂未配置分时电价方案。</p>
-          {{end}}
-
-          <form method="POST" action="/admin/tariffs" class="mt-md">
-            <fieldset class="group">
-              <legend>创建新电价方案</legend>
-              <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-              <div class="form-grid">
-                <div class="field">
-                  <label for="tf-name">方案名称</label>
-                  <input id="tf-name" name="name" type="text" placeholder="如：北京居民峰谷" required>
-                </div>
-                <div class="field">
-                  <label for="tf-cur">币种</label>
-                  <input id="tf-cur" name="currency" type="text" value="CNY" maxlength="8">
-                </div>
-                <div class="field">
-                  <label for="tf-desc">备注（可选）</label>
-                  <input id="tf-desc" name="description" type="text" placeholder="说明">
-                </div>
-              </div>
-              <div class="form-actions">
-                <button class="btn btn-primary" type="submit">创建方案</button>
-              </div>
-            </fieldset>
-          </form>
+        <section class="card" aria-labelledby="wallbox-tariff-heading">
+          <div class="card-header">
+            <h2 id="wallbox-tariff-heading" class="card-title">家充桩电价</h2>
+            <span class="muted">优先于地理围栏</span>
+          </div>
+          <div tabindex="0" role="region" aria-labelledby="wallbox-tariff-heading" class="table-wrapper">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">名称 / 型号</th>
+                  <th scope="col">本月 / 本年</th>
+                  <th scope="col">绑定方案</th>
+                </tr>
+              </thead>
+              <tbody>
+                {{range .HomeChargers}}
+                <tr>
+                  <th scope="row">{{.Name}} <span class="muted">{{.Model}}</span></th>
+                  <td data-label="本月/本年" class="num">{{fmtFloat .MonthKWh 1}} / {{fmtFloat .YearKWh 1}} kWh</td>
+                  <td data-label="绑定方案">
+                    <form method="POST" action="/admin/home-chargers/{{.ID}}/tariff" class="inline-form">
+                      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                      <select name="tariff_plan_id" aria-label="{{.Name}} 电价方案">
+                        <option value="">自动（按围栏）</option>
+                        {{$cur := derefInt64 .TariffPlanID}}
+                        {{range $.TariffPlans}}
+                        <option value="{{.ID}}" {{if eq .ID $cur}}selected{{end}}>{{.Name}}</option>
+                        {{end}}
+                      </select>
+                      <button class="btn btn-sm" type="submit">保存</button>
+                    </form>
+                  </td>
+                </tr>
+                {{else}}
+                <tr>
+                  <td colspan="3" class="muted">未检测到家充桩，可在上方地理围栏中绑定电价方案。</td>
+                </tr>
+                {{end}}
+              </tbody>
+            </table>
+          </div>
         </section>
       </div>
     </div>
 
-    <!-- Panel 4: Recent Charging Cost Overrides -->
+    <!-- Panel 4: Charging Logs & Overrides -->
     <div id="tab-charges" role="tabpanel" aria-labelledby="t-charges" hidden="until-found">
       <div class="panel-inner">
         <section class="card" aria-labelledby="charges-heading">
           <div class="card-header">
-            <h2 id="charges-heading" class="card-title">最近充电记录 · 实付补录</h2>
-            <span class="muted">手动补录的实付金额优先级高于分时电价估算</span>
+            <h2 id="charges-heading" class="card-title">充电记录</h2>
+            <span class="muted">补录实付金额会覆盖估算值</span>
           </div>
 
           <div tabindex="0" role="region" aria-labelledby="charges-heading" class="table-wrapper">
             <table class="data-table">
-              <caption class="visually-hidden">最近 20 条充电记录与实付修正</caption>
               <thead>
                 <tr>
-                  <th scope="col">ID / 开始时间</th>
-                  <th scope="col">地点 / 围栏</th>
-                  <th scope="col">电量 (kWh)</th>
+                  <th scope="col">时间</th>
+                  <th scope="col">地点</th>
+                  <th scope="col">电量</th>
                   <th scope="col">来源</th>
-                  <th scope="col">当前费用</th>
-                  <th scope="col">手工修正实付</th>
+                  <th scope="col">费用</th>
+                  <th scope="col">修正实付</th>
                 </tr>
               </thead>
               <tbody>
                 {{range .Charges}}
                 <tr>
-                  <th scope="row" class="num">#{{.ID}} · {{.StartedAt.Format "2006-01-02 15:04"}}</th>
-                  <td data-label="地点 / 围栏">
+                  <th scope="row" class="num">{{.StartedAt.Format "2006-01-02 15:04"}}</th>
+                  <td data-label="地点">
                     {{if .GeofenceName}}<span class="badge badge-ok">{{.GeofenceName}}</span> {{end}}
-                    {{if .LocationName}}{{.LocationName}}{{else if not .GeofenceName}}<span class="muted">待解析（点击「重算围栏与电费」）</span>{{end}}
+                    {{if .LocationName}}{{.LocationName}}{{else if not .GeofenceName}}<span class="muted">-</span>{{end}}
                     {{if and .WGS84Lat .WGS84Lon}}
                     <button type="button" class="btn btn-sm ml-xs" data-pick-geofence data-lat="{{printf "%.6f" .WGS84Lat}}" data-lon="{{printf "%.6f" .WGS84Lon}}" data-name="{{if .LocationName}}{{.LocationName}}{{end}}">设为围栏</button>
                     {{end}}
                   </td>
-                  <td data-label="电量 (kWh)" class="num">{{fmtFloat .EffectiveEnergyKWh 2}}</td>
+                  <td data-label="电量" class="num">{{fmtFloat .EffectiveEnergyKWh 2}} kWh</td>
                   <td data-label="来源"><span class="badge">{{zhEnergySource .EnergySourcePriority}}</span></td>
-                  <td data-label="当前费用" class="num">{{fmtFloat .EffectiveCost 2}} {{.CostCurrency}}{{if .PointsUsed}} <span class="badge badge-muted">积分</span>{{end}}</td>
-                  <td data-label="手工修正实付">
+                  <td data-label="费用" class="num">{{fmtFloat .EffectiveCost 2}} {{.CostCurrency}}{{if .PointsUsed}} <span class="badge badge-muted">积分</span>{{end}}</td>
+                  <td data-label="修正实付">
                     <form class="inline-form" method="POST" action="/admin/charges/{{.ID}}/cost">
                       <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
                       <input name="manual_cost" type="number" step="0.01" min="0" inputmode="decimal" placeholder="实付" aria-label="充电 #{{.ID}} 实付金额" required>
@@ -955,17 +710,17 @@
     {{end}}
 
     {{if .HasSettings}}
-    <!-- Panel 5: Hot-reloaded Settings -->
+    <!-- Panel 5: Settings -->
     <div id="tab-settings" role="tabpanel" aria-labelledby="t-settings" hidden="until-found">
       <div class="panel-inner">
         <section class="card" aria-labelledby="settings-heading">
           <div class="card-header">
-            <h2 id="settings-heading" class="card-title">系统设置（保存即热生效，无需重启容器）</h2>
-            <span class="muted">敏感凭据采用 AES-256-GCM 加密存库，密码框留空表示保持原值</span>
+            <h2 id="settings-heading" class="card-title">系统设置</h2>
+            <span class="muted">保存后立即生效，密码框留空保持原值</span>
           </div>
 
           <fieldset class="group">
-            <legend>外观主题（仅保存在当前浏览器）</legend>
+            <legend>主题</legend>
             <div class="choice-row">
               <label class="check-label">
                 <input type="radio" name="ui_theme" value="system" checked>
@@ -973,128 +728,117 @@
               </label>
               <label class="check-label">
                 <input type="radio" name="ui_theme" value="light">
-                浅色模式
+                浅色
               </label>
               <label class="check-label">
                 <input type="radio" name="ui_theme" value="dark">
-                深色模式
+                深色
               </label>
             </div>
           </fieldset>
 
-          <form method="POST" action="/admin/settings">
+          <form method="POST" action="/admin/settings" id="settings-form">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 
             <fieldset class="group">
-              <legend>基础设置</legend>
-              <div class="field">
-                <label for="cfg-grafana">Grafana 看板访问地址</label>
-                <input id="cfg-grafana" name="grafana_url" type="url" value="{{.Settings.GrafanaURL}}" placeholder="http://192.168.1.10:3000" aria-describedby="cfg-grafana-hint">
-                <p id="cfg-grafana-hint" class="field-hint">用于顶部「Grafana 看板 ↗」快捷跳转，如 http://192.168.1.10:3000</p>
-              </div>
-            </fieldset>
-
-            <fieldset class="group">
-              <legend>地理地址解析（OpenStreetMap Nominatim）</legend>
+              <legend>基础</legend>
               <div class="form-grid">
+                <div class="field">
+                  <label for="cfg-grafana">Grafana 地址</label>
+                  <input id="cfg-grafana" name="grafana_url" type="url" value="{{.Settings.GrafanaURL}}" placeholder="http://192.168.1.10:3000">
+                </div>
+                <div class="field">
+                  <label for="cfg-nominatim">Nominatim 地址</label>
+                  <input id="cfg-nominatim" name="nominatim_url" type="url" value="{{.Settings.NominatimURL}}" placeholder="https://nominatim.openstreetmap.org">
+                </div>
                 <div class="field form-grid-wide">
                   <label class="check-label">
                     <input type="checkbox" name="geocoding_enabled" {{if .Settings.GeocodingEnabled}}checked{{end}}>
-                    启用 OpenStreetMap 逆地理编码（自动把坐标缓存为区/街道/地标）
+                    启用地址解析（将坐标转为区县与街道，仅发送经纬度）
                   </label>
-                  <p class="field-hint">严格限速 ≤ 1 次/秒，结果按 ~110 米网格永久缓存至 <code>core.addresses</code>；仅发送经纬度，绝不携带账号/VIN/车牌。</p>
-                </div>
-                <div class="field form-grid-wide">
-                  <label for="cfg-nominatim">Nominatim 服务地址</label>
-                  <input id="cfg-nominatim" name="nominatim_url" type="url" value="{{.Settings.NominatimURL}}" placeholder="https://nominatim.openstreetmap.org">
-                  <p class="field-hint">默认使用公共 OpenStreetMap Nominatim，也可指向内网自建 Nominatim（如 http://192.168.1.10:8080）。</p>
                 </div>
               </div>
             </fieldset>
 
             <fieldset class="group">
-              <legend>休眠保护与夜间免打扰（Sleep-Safe · CST）</legend>
+              <legend>休眠与采样</legend>
               <div class="form-grid">
                 <div class="field">
-                  <label for="cfg-quiet">夜间免打扰时段</label>
-                  <input id="cfg-quiet" name="quiet_hours" type="text" value="{{.Settings.QuietHours}}" placeholder="00:00-06:00" aria-describedby="cfg-quiet-hint">
-                  <p id="cfg-quiet-hint" class="field-hint">格式 HH:MM-HH:MM（如 00:00-06:00），留空关闭</p>
+                  <label for="cfg-quiet-start">免打扰时段</label>
+                  <input type="hidden" id="cfg-quiet-hidden" name="quiet_hours" value="{{.Settings.QuietHours}}">
+                  <div class="time-range-row">
+                    <input id="cfg-quiet-start" name="quiet_start" type="time" aria-label="免打扰开始时间">
+                    <span class="muted">至</span>
+                    <input id="cfg-quiet-end" name="quiet_end" type="time" aria-label="免打扰结束时间">
+                    <button type="button" class="btn btn-sm" id="cfg-quiet-clear">清空</button>
+                  </div>
                 </div>
                 <div class="field">
-                  <label for="cfg-fallback">休眠兜底探测间隔 (分钟)</label>
-                  <input id="cfg-fallback" name="safe_fallback_minutes" type="number" min="0" value="{{.Settings.SafeFallbackMinutes}}" aria-describedby="cfg-fb-hint">
-                  <p id="cfg-fb-hint" class="field-hint">0 = 彻底不主动探测（最省电）</p>
+                  <label for="cfg-fallback">休眠探测间隔（分钟）</label>
+                  <input id="cfg-fallback" name="safe_fallback_minutes" type="number" min="0" value="{{.Settings.SafeFallbackMinutes}}">
                 </div>
                 <div class="field">
-                  <label for="cfg-idle">静置转等待休眠 (分钟)</label>
+                  <label for="cfg-idle">静置观察（分钟）</label>
                   <input id="cfg-idle" name="idle_to_sleep_minutes" type="number" min="1" value="{{.Settings.IdleToSleepMinutes}}">
                 </div>
                 <div class="field">
-                  <label for="cfg-pending">等待休眠保护窗口 (分钟)</label>
+                  <label for="cfg-pending">休眠等待（分钟）</label>
                   <input id="cfg-pending" name="sleep_pending_minutes" type="number" min="1" value="{{.Settings.SleepPendingMinutes}}">
                 </div>
               </div>
             </fieldset>
 
             <fieldset class="group">
-              <legend>Bark iOS 推送 &amp; Webhook 告警</legend>
+              <legend>消息推送</legend>
               <div class="form-grid">
                 <div class="field form-grid-wide">
-                  <label for="cfg-bark-url">
-                    Bark URL
-                    {{if .Settings.HasBarkURL}}<span class="badge badge-ok"><span aria-hidden="true">✓</span>已配置</span>{{else}}<span class="badge badge-muted">未配置</span>{{end}}
-                  </label>
+                  <label for="cfg-bark-url">Bark URL {{if .Settings.HasBarkURL}}<span class="badge badge-ok">已配置</span>{{end}}</label>
                   <div class="input-group">
-                    <input id="cfg-bark-url" name="bark_url" type="password" value="" autocomplete="new-password" placeholder="留空保持原值" aria-describedby="cfg-bark-hint">
+                    <input id="cfg-bark-url" name="bark_url" type="password" value="" autocomplete="new-password" placeholder="留空保持原值">
                     <button type="button" class="btn btn-sm" data-toggle-password="cfg-bark-url" aria-pressed="false" aria-label="显示 Bark URL">显示</button>
                   </div>
-                  <p id="cfg-bark-hint" class="field-hint">留空保持原值，格式如 https://api.day.app/&lt;device_key&gt;</p>
-                  <label class="check-label"><input type="checkbox" name="clear_bark_url">清空已保存的 Bark URL</label>
+                  <label class="check-label"><input type="checkbox" name="clear_bark_url">清空 Bark URL</label>
                 </div>
                 <div class="field">
                   <label for="cfg-bark-group">Bark 分组</label>
                   <input id="cfg-bark-group" name="bark_group" type="text" value="{{.Settings.BarkGroup}}">
                 </div>
                 <div class="field">
-                  <label for="cfg-bark-sound">Bark 铃声（可选）</label>
+                  <label for="cfg-bark-sound">Bark 铃声</label>
                   <input id="cfg-bark-sound" name="bark_sound" type="text" value="{{.Settings.BarkSound}}">
                 </div>
                 <div class="field">
-                  <label for="cfg-bark-ts">重要告警事件</label>
+                  <label for="cfg-bark-ts">重要事件</label>
                   <input id="cfg-bark-ts" name="bark_time_sensitive" type="text" value="{{.Settings.BarkTimeSensitive}}" placeholder="auth_expired,sentry_event">
                 </div>
                 <div class="field">
-                  <label for="cfg-bark-hosts">Bark 自建域名白名单</label>
+                  <label for="cfg-bark-hosts">Bark 白名单</label>
                   <input id="cfg-bark-hosts" name="bark_allowed_hosts" type="text" value="{{.Settings.BarkAllowedHosts}}" placeholder="可选，逗号分隔">
                 </div>
-
                 <div class="field form-grid-wide">
                   <label for="cfg-wh-url">Webhook URL</label>
                   <input id="cfg-wh-url" name="webhook_url" type="url" value="{{.Settings.WebhookURL}}" placeholder="https://hooks.example.com/mimate">
                 </div>
                 <div class="field">
-                  <label for="cfg-wh-sec">
-                    Webhook Secret
-                    {{if .Settings.HasWebhookSecret}}<span class="badge badge-ok"><span aria-hidden="true">✓</span>已配置</span>{{else}}<span class="badge badge-muted">未配置</span>{{end}}
-                  </label>
+                  <label for="cfg-wh-sec">Webhook Secret {{if .Settings.HasWebhookSecret}}<span class="badge badge-ok">已配置</span>{{end}}</label>
                   <div class="input-group">
                     <input id="cfg-wh-sec" name="webhook_secret" type="password" value="" autocomplete="new-password" placeholder="留空保持原值">
-                    <button type="button" class="btn btn-sm" data-toggle-password="cfg-wh-sec" aria-pressed="false" aria-label="显示 Webhook Secret">显示</button>
+                    <button type="button" class="btn btn-sm" data-toggle-password="cfg-wh-sec" aria-pressed="false" aria-label="显示 Secret">显示</button>
                   </div>
                   <label class="check-label"><input type="checkbox" name="clear_webhook_secret">清空 Secret</label>
                 </div>
                 <div class="field">
-                  <label for="cfg-wh-hosts">Webhook 域名白名单</label>
+                  <label for="cfg-wh-hosts">Webhook 白名单</label>
                   <input id="cfg-wh-hosts" name="webhook_allowed_hosts" type="text" value="{{.Settings.WebhookAllowedHosts}}" placeholder="可选，逗号分隔">
                 </div>
               </div>
             </fieldset>
 
             <fieldset class="group">
-              <legend>Home Assistant MQTT &amp; Tier 1 可选控制开关</legend>
+              <legend>MQTT 与远程开关</legend>
               <div class="form-grid">
                 <div class="field">
-                  <label for="cfg-mqtt-broker">MQTT Broker 地址</label>
+                  <label for="cfg-mqtt-broker">Broker</label>
                   <input id="cfg-mqtt-broker" name="mqtt_broker" type="text" value="{{.Settings.MQTTBroker}}" placeholder="tcp://192.168.1.10:1883">
                 </div>
                 <div class="field">
@@ -1102,28 +846,24 @@
                   <input id="cfg-mqtt-user" name="mqtt_username" type="text" value="{{.Settings.MQTTUsername}}" autocomplete="off">
                 </div>
                 <div class="field">
-                  <label for="cfg-mqtt-pass">
-                    密码
-                    {{if .Settings.HasMQTTPassword}}<span class="badge badge-ok"><span aria-hidden="true">✓</span>已配置</span>{{else}}<span class="badge badge-muted">未配置</span>{{end}}
-                  </label>
+                  <label for="cfg-mqtt-pass">密码 {{if .Settings.HasMQTTPassword}}<span class="badge badge-ok">已配置</span>{{end}}</label>
                   <div class="input-group">
                     <input id="cfg-mqtt-pass" name="mqtt_password" type="password" value="" autocomplete="new-password" placeholder="留空保持原值">
-                    <button type="button" class="btn btn-sm" data-toggle-password="cfg-mqtt-pass" aria-pressed="false" aria-label="显示 MQTT 密码">显示</button>
+                    <button type="button" class="btn btn-sm" data-toggle-password="cfg-mqtt-pass" aria-pressed="false" aria-label="显示密码">显示</button>
                   </div>
                   <label class="check-label"><input type="checkbox" name="clear_mqtt_password">清空密码</label>
                 </div>
               </div>
-              <div class="choice-row mt-sm">
-                <label class="check-label"><input type="checkbox" name="mqtt_tls" {{if .Settings.MQTTTLS}}checked{{end}}>启用 TLS</label>
-                <label class="check-label"><input type="checkbox" name="enable_climate_control" {{if .Settings.EnableClimateControl}}checked{{end}}>允许空调控制</label>
-                <label class="check-label"><input type="checkbox" name="enable_sentry_control" {{if .Settings.EnableSentryControl}}checked{{end}}>允许哨兵开关</label>
-                <label class="check-label"><input type="checkbox" name="enable_charging_control" {{if .Settings.EnableChargingControl}}checked{{end}}>允许交流充电启停/调流</label>
+              <div class="choice-row mt-xs">
+                <label class="check-label"><input type="checkbox" name="mqtt_tls" {{if .Settings.MQTTTLS}}checked{{end}}>TLS</label>
+                <label class="check-label"><input type="checkbox" name="enable_climate_control" {{if .Settings.EnableClimateControl}}checked{{end}}>空调开关</label>
+                <label class="check-label"><input type="checkbox" name="enable_sentry_control" {{if .Settings.EnableSentryControl}}checked{{end}}>哨兵开关</label>
+                <label class="check-label"><input type="checkbox" name="enable_charging_control" {{if .Settings.EnableChargingControl}}checked{{end}}>交流充电启停/调流</label>
               </div>
-              <p class="field-hint mt-sm">安全红线：门锁、前后备箱、车窗、解锁充电枪与远程启动已在源码层永久禁止。</p>
             </fieldset>
 
             <div class="form-actions">
-              <button class="btn btn-primary" type="submit">保存并热生效</button>
+              <button class="btn btn-primary" type="submit">保存设置</button>
             </div>
           </form>
         </section>
@@ -1131,77 +871,76 @@
     </div>
     {{end}}
 
-    <!-- Panel 6: Monthly / Yearly Vehicle Report -->
+    <!-- Panel 6: Monthly Report -->
     <div id="tab-report" role="tabpanel" aria-labelledby="t-report" hidden="until-found">
       <div class="panel-inner">
-        <section class="kpi-grid" aria-label="近 12 个月用车汇总">
+        <section class="kpi-grid" aria-label="近 12 个月汇总">
           <div class="kpi-card">
-            <div class="kpi-label">总行驶里程（近 {{.ReportAgg.Months}} 个月）</div>
+            <div class="kpi-label">总里程（{{.ReportAgg.Months}} 个月）</div>
             <div class="kpi-value num">{{printf "%.1f" .ReportAgg.TotalDistanceKM}} <span class="muted">km</span></div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">智驾里程 / 占比</div>
+            <div class="kpi-label">智驾里程</div>
             <div class="kpi-value num">{{printf "%.1f" .ReportAgg.TotalAssistedKM}} <span class="muted">km ({{printf "%.1f" .ReportAgg.ADRatioPct}}%)</span></div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">累计充电量 / 费用</div>
-            <div class="kpi-value num">¥{{printf "%.2f" .ReportAgg.TotalChargeCost}} <span class="muted">({{printf "%.1f" .ReportAgg.TotalChargeKWh}} kWh)</span></div>
+            <div class="kpi-label">充电费用</div>
+            <div class="kpi-value num">¥{{printf "%.2f" .ReportAgg.TotalChargeCost}} <span class="muted">({{printf "%.0f" .ReportAgg.TotalChargeKWh}} kWh)</span></div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">对比油车预计省钱</div>
+            <div class="kpi-label">较油车节省</div>
             <div class="kpi-value num">¥{{printf "%.2f" .ReportAgg.TotalSavingsRMB}}</div>
           </div>
         </section>
 
         <section class="card" aria-labelledby="report-heading">
           <div class="card-header">
-            <h2 id="report-heading" class="card-title">月度用车报告（含油电成本对比）</h2>
-            <span class="muted">参考油车基准：8.5L/100km × ¥7.8/L（¥0.663/km）</span>
+            <h2 id="report-heading" class="card-title">月度报告</h2>
+            <span class="muted">油车参考：8.5L/100km × ¥7.8/L</span>
           </div>
           <div class="table-wrapper">
             <table class="data-table">
-              <caption class="visually-hidden">月度用车报告</caption>
               <thead>
                 <tr>
                   <th scope="col">月份</th>
-                  <th scope="col">行程数</th>
-                  <th scope="col">总里程(km)</th>
-                  <th scope="col">智驾(km / %)</th>
-                  <th scope="col">百公里电耗</th>
-                  <th scope="col">充电量 / 花费</th>
-                  <th scope="col">预计省钱</th>
+                  <th scope="col">行程</th>
+                  <th scope="col">里程</th>
+                  <th scope="col">智驾</th>
+                  <th scope="col">电耗</th>
+                  <th scope="col">充电 / 费用</th>
+                  <th scope="col">节省</th>
                   <th scope="col">最远单程</th>
-                  <th scope="col">常去地点</th>
+                  <th scope="col">常去地</th>
                 </tr>
               </thead>
               <tbody>
                 {{range .Reports}}
                 <tr>
                   <th scope="row" class="num">{{.MonthLabel}}</th>
-                  <td data-label="行程数" class="num">{{.TripCount}}</td>
-                  <td data-label="总里程" class="num">{{printf "%.1f" .TotalDistanceKM}}</td>
+                  <td data-label="行程" class="num">{{.TripCount}}</td>
+                  <td data-label="里程" class="num">{{printf "%.1f" .TotalDistanceKM}}</td>
                   <td data-label="智驾" class="num">{{printf "%.1f" .TotalAssistedKM}} ({{printf "%.1f" .ADRatioPct}}%)</td>
-                  <td data-label="百公里电耗" class="num">{{fmtFloat .AvgKWhPer100KM 1}}</td>
-                  <td data-label="充电量/花费" class="num">{{printf "%.1f" .TotalChargeKWh}} kWh / ¥{{printf "%.2f" .TotalChargeCost}}</td>
-                  <td data-label="预计省钱" class="num">¥{{printf "%.2f" .EstimatedSavingsRMB}}</td>
+                  <td data-label="电耗" class="num">{{fmtFloat .AvgKWhPer100KM 1}}</td>
+                  <td data-label="充电/费用" class="num">{{printf "%.1f" .TotalChargeKWh}} kWh / ¥{{printf "%.2f" .TotalChargeCost}}</td>
+                  <td data-label="节省" class="num">¥{{printf "%.2f" .EstimatedSavingsRMB}}</td>
                   <td data-label="最远单程" class="num">{{printf "%.1f" .MaxTripKM}} km</td>
-                  <td data-label="常去地点">{{if .TopDestination}}{{.TopDestination}}{{else}}<span class="muted">-</span>{{end}}</td>
+                  <td data-label="常去地">{{if .TopDestination}}{{.TopDestination}}{{else}}<span class="muted">-</span>{{end}}</td>
                 </tr>
                 {{else}}
                 <tr>
-                  <td colspan="9" class="muted">暂无月度统计数据，请等待同步或点击「完整回补」。</td>
+                  <td colspan="9" class="muted">暂无数据。</td>
                 </tr>
                 {{end}}
               </tbody>
             </table>
           </div>
 
-          <details class="disclosure mt-md">
-            <summary>Markdown 报告摘要（可一键复制分享或存档）</summary>
+          <details class="disclosure mt-sm">
+            <summary>Markdown 摘要</summary>
             <div class="disclosure-body">
               <textarea id="report-md" class="code-box" readonly rows="10">{{.ReportMD}}</textarea>
               <div class="form-actions">
-                <button type="button" class="btn btn-sm" data-copy-target="report-md">复制 Markdown 报告</button>
+                <button type="button" class="btn btn-sm" data-copy-target="report-md">复制</button>
               </div>
             </div>
           </details>
@@ -1209,80 +948,74 @@
       </div>
     </div>
 
-    <!-- Panel 7: Home Assistant Integration Hub -->
+    <!-- Panel 7: Home Assistant -->
     <div id="tab-ha" role="tabpanel" aria-labelledby="t-ha" hidden="until-found">
       <div class="panel-inner">
         <section class="card" aria-labelledby="ha-heading">
           <div class="card-header">
-            <h2 id="ha-heading" class="card-title">Home Assistant 集成指南（双方案任选）</h2>
+            <h2 id="ha-heading" class="card-title">Home Assistant 集成</h2>
             <span class="badge {{if .Settings.MQTTBroker}}badge-ok{{else}}badge-muted{{end}}">{{if .Settings.MQTTBroker}}MQTT 已配置{{else}}MQTT 未配置{{end}}</span>
           </div>
           <div class="ha-compare-grid">
             <div class="subcard">
-              <h3>方案 A：MQTT 自动发现（推荐 · 零插件）</h3>
-              <p class="field-hint">在「系统设置」填入 HA 的 Mosquitto Broker 地址后，MiMate 自动注册 35+ 只读传感器、GPS 定位、泊车俯视图、OTA 状态及今日/本月智驾里程与提醒倒计时。</p>
-              <ul class="plain-list mt-sm">
-                <li><strong>实时性</strong>：推送级即时更新，支持 LWT 离线状态。</li>
-                <li><strong>可选控制</strong>：可按需勾选空调、哨兵、交流充电启停与调流（锁车/车窗/后备箱永久禁止）。</li>
-                <li><strong>Topic 前缀</strong>：<code>mimate/vehicles/&lt;id&gt;/...</code></li>
+              <h3>MQTT 自动发现</h3>
+              <p class="field-hint">在「设置」填入 Broker 地址即可自动发现实体。</p>
+              <ul class="plain-list mt-xs">
+                <li>前缀：<code>mimate/vehicles/&lt;id&gt;/...</code></li>
+                <li>包含电量、续航、位置、智驾、泊车图与提醒倒计时。</li>
               </ul>
             </div>
             <div class="subcard">
-              <h3>方案 B：免 MQTT 轻量 HACS 只读插件</h3>
-              <p class="field-hint">如果你没有部署 MQTT，可将仓库内 <code>homeassistant/custom_components/mimate</code> 复制到 HA 的 <code>/config/custom_components/</code> 目录，重启后在「设备与服务」添加 MiMate。</p>
-              <ul class="plain-list mt-sm">
-                <li><strong>零重复请求</strong>：只轮询 MiMate 本地 <code>/api/v1/*</code> 接口，绝不直连小米云或唤醒车辆。</li>
-                <li><strong>需要鉴权</strong>：配置 MiMate 访问地址 + <code>MIMATE_API_TOKEN</code>。</li>
-              </ul>
+              <h3>HACS 插件（免 MQTT）</h3>
+              <p class="field-hint">复制 <code>homeassistant/custom_components/mimate</code> 到 HA 的 <code>custom_components/</code>，填写 MiMate 地址和 API Token。</p>
             </div>
           </div>
 
-          <div class="mt-md">
+          <div class="mt-sm">
             <div class="card-header">
-              <h3 class="card-title">专属 Lovelace 看板 YAML 模板</h3>
-              <button type="button" class="btn btn-sm" data-copy-target="ha-lovelace-yaml">复制 YAML 模板</button>
+              <h3 class="card-title">Lovelace 卡片模板</h3>
+              <button type="button" class="btn btn-sm" data-copy-target="ha-lovelace-yaml">复制</button>
             </div>
-            <textarea id="ha-lovelace-yaml" class="code-box" readonly rows="18">{{.HALovelaceYAML}}</textarea>
-            <p class="field-hint mt-sm">在 HA「仪表盘 → 编辑 → 右上角原始配置编辑器」或新建手动卡片视图即可粘贴使用；另附谷电自动启充、离家/抵家提醒蓝图位于仓库 <code>homeassistant/blueprints/</code>。</p>
+            <textarea id="ha-lovelace-yaml" class="code-box" readonly rows="16">{{.HALovelaceYAML}}</textarea>
+            <p class="field-hint mt-xs">自动化蓝图位于 <code>homeassistant/blueprints/</code>。</p>
           </div>
         </section>
       </div>
     </div>
 
-    <!-- Panel 8: Live Sanitized Logs -->
+    <!-- Panel 8: Logs -->
     <div id="tab-logs" role="tabpanel" aria-labelledby="t-logs" hidden="until-found">
       <div class="panel-inner">
         <section class="card" aria-labelledby="logs-heading">
           <div class="card-header">
-            <h2 id="logs-heading" class="card-title">运行日志（自动脱敏）</h2>
-            <span class="muted">与 <code>docker logs -f mimate</code> 同步输出；Token、密码、验证码、Cookie、VIN、车牌与精确坐标已自动脱敏</span>
+            <h2 id="logs-heading" class="card-title">运行日志</h2>
           </div>
 
           <div class="log-toolbar">
             <label class="log-filter-label" for="log-level-filter">
-              筛选级别
+              级别
               <select id="log-level-filter">
                 <option value="all">全部</option>
-                <option value="warn">仅 WARN / ERROR</option>
-                <option value="info">INFO 及以上</option>
-                <option value="debug">仅 DEBUG</option>
+                <option value="warn">WARN / ERROR</option>
+                <option value="info">INFO+</option>
+                <option value="debug">DEBUG</option>
               </select>
             </label>
             <label class="check-label">
               <input type="checkbox" id="log-auto-refresh" checked>
-              自动刷新（3 秒）
+              自动刷新
             </label>
-            <button type="button" id="log-refresh-btn" class="btn btn-sm">立即刷新</button>
+            <button type="button" id="log-refresh-btn" class="btn btn-sm">刷新</button>
             {{if .HasLogBuffer}}
             <form method="POST" action="/admin/logs/level" class="inline-form log-level-form">
               <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
               {{if eq .LogLevel "debug"}}
               <input type="hidden" name="level" value="info">
-              <span class="badge badge-warn">当前：DEBUG</span>
+              <span class="badge badge-warn">DEBUG</span>
               <button type="submit" class="btn btn-sm">切回 INFO</button>
               {{else}}
               <input type="hidden" name="level" value="debug">
-              <span class="badge">当前：INFO</span>
+              <span class="badge">INFO</span>
               <button type="submit" class="btn btn-sm">开启 DEBUG</button>
               {{end}}
             </form>
@@ -1290,16 +1023,188 @@
           </div>
 
           <div id="log-list" class="log-list" role="log" aria-live="off">
-            <div class="log-empty">切换到本标签页后将自动加载最近日志…</div>
+            <div class="log-empty">加载中…</div>
           </div>
         </section>
       </div>
     </div>
   </main>
 
+  {{if .HasAdmin}}
+  <!-- Modal: Geofence Create / Edit -->
+  <dialog id="geofence-modal" class="modal-dialog modal-wide" closedby="none" aria-labelledby="geo-modal-title">
+    <form id="geofence-form" method="POST" action="/admin/geofences/save" class="modal-shell">
+      <div class="modal-header">
+        <h1 id="geo-modal-title">新建围栏</h1>
+        <button type="button" class="btn-icon" data-close-modal="geofence-modal" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" id="geo-id" name="id" value="">
+
+        <div class="map-picker-wrap">
+          <div class="map-toolbar">
+            <button type="button" class="btn btn-sm" id="map-zoom-in" aria-label="放大">＋</button>
+            <button type="button" class="btn btn-sm" id="map-zoom-out" aria-label="缩小">－</button>
+            <button type="button" class="btn btn-sm" id="map-locate-car">定位车辆</button>
+            <input id="map-station-keyword" type="text" class="map-search-input" placeholder="搜充电站/超充" aria-label="搜索充电站">
+            <button type="button" class="btn btn-sm" id="map-find-stations">附近超充</button>
+            <span class="muted" id="map-zoom-label"></span>
+          </div>
+          <div id="geofence-map" class="map-picker" data-map-init="{{.MapInitJSON}}" data-csrf="{{.CSRFToken}}" role="application" aria-label="地理围栏选点地图">
+            <div class="map-tiles"></div>
+            <canvas class="map-overlay"></canvas>
+            <div class="map-attrib">© OpenStreetMap contributors</div>
+          </div>
+          <div id="nearby-stations-panel" class="stations-panel mt-xs" hidden>
+            <div class="row-between">
+              <strong id="nearby-stations-title">附近充电站</strong>
+              <button type="button" class="btn btn-sm" id="nearby-stations-close">收起</button>
+            </div>
+            <div id="nearby-stations-list" class="station-list mt-xs"></div>
+          </div>
+        </div>
+
+        <div class="form-grid mt-sm">
+          <div class="field">
+            <label for="geo-name">名称</label>
+            <input id="geo-name" name="name" type="text" placeholder="如：家" required autofocus>
+          </div>
+          <div class="field">
+            <label for="geo-plan">电价方案</label>
+            <select id="geo-plan" name="tariff_plan_id">
+              <option value="">不绑定</option>
+              {{range .TariffPlans}}
+              <option value="{{.ID}}">{{.Name}} ({{.Currency}})</option>
+              {{end}}
+            </select>
+          </div>
+          <div class="field">
+            <label for="geo-lat">纬度</label>
+            <input id="geo-lat" name="center_lat" type="number" step="any" placeholder="39.9042" required>
+          </div>
+          <div class="field">
+            <label for="geo-lon">经度</label>
+            <input id="geo-lon" name="center_lon" type="number" step="any" placeholder="116.4074" required>
+          </div>
+          <div class="field form-grid-wide">
+            <label for="geo-rad">半径（米）</label>
+            <div class="range-row">
+              <input id="geo-rad" name="radius_meters" type="number" step="1" min="1" value="150" required>
+              <input id="geo-rad-slider" type="range" min="50" max="1000" step="10" value="150" aria-label="调整半径">
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-close-modal="geofence-modal">取消</button>
+        <button type="submit" class="btn btn-primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Tariff Plan Create / Edit -->
+  <dialog id="tariff-modal" class="modal-dialog modal-wide" closedby="none" aria-labelledby="tariff-modal-title">
+    <form id="tariff-form" method="POST" action="/admin/tariffs/save" class="modal-shell">
+      <div class="modal-header">
+        <h1 id="tariff-modal-title">新建电价方案</h1>
+        <button type="button" class="btn-icon" data-close-modal="tariff-modal" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" id="tariff-payload" name="payload" value="">
+        <input type="hidden" id="tf-id" value="">
+
+        <div class="form-grid form-grid-3">
+          <div class="field">
+            <label for="tf-name">方案名称</label>
+            <input id="tf-name" type="text" placeholder="如：北京居民峰谷" required autofocus>
+          </div>
+          <div class="field">
+            <label for="tf-cur">币种</label>
+            <input id="tf-cur" type="text" value="CNY" maxlength="8">
+          </div>
+          <div class="field">
+            <label for="tf-desc">备注</label>
+            <input id="tf-desc" type="text" placeholder="可选">
+          </div>
+        </div>
+
+        <div class="modal-section mt-sm">
+          <div class="row-between">
+            <strong>分时时段</strong>
+            <div class="row-actions">
+              <button type="button" class="btn btn-sm" id="tf-preset-tou">峰谷模板</button>
+              <button type="button" class="btn btn-sm" id="tf-preset-flat">全天统一价</button>
+              <button type="button" class="btn btn-sm" id="tf-add-period">＋ 添加时段</button>
+            </div>
+          </div>
+          <datalist id="tariff-label-list">
+            <option value="谷"></option>
+            <option value="平"></option>
+            <option value="峰"></option>
+            <option value="尖"></option>
+          </datalist>
+          <div id="tf-periods-list" class="editor-list mt-xs"></div>
+          <p class="field-hint mt-xs">结束时间选 00:00 表示 24:00，支持跨零点时段。</p>
+        </div>
+
+        <details id="tf-tiers-details" class="disclosure mt-sm">
+          <summary>按年阶梯电价（可选，1 月 1 日清零）</summary>
+          <div class="disclosure-body">
+            <div class="row-between">
+              <label class="inline-field" for="tf-base-kwh">
+                <span class="muted">年初偏移量 (kWh)</span>
+                <input id="tf-base-kwh" type="number" step="1" min="0" value="0">
+              </label>
+              <button type="button" class="btn btn-sm" id="tf-add-tier">＋ 添加档位</button>
+            </div>
+            <div id="tf-tiers-list" class="editor-list mt-xs"></div>
+          </div>
+        </details>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-close-modal="tariff-modal">取消</button>
+        <button type="submit" class="btn btn-primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Vehicle Edit -->
+  <dialog id="vehicle-modal" class="modal-dialog" closedby="none" aria-labelledby="vehicle-modal-title">
+    <form id="vehicle-form" method="POST" action="/admin/vehicles/0/settings" class="modal-shell">
+      <div class="modal-header">
+        <h1 id="vehicle-modal-title">编辑车辆</h1>
+        <button type="button" class="btn-icon" data-close-modal="vehicle-modal" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="stack-sm">
+          <div class="field">
+            <label for="veh-name">显示名称</label>
+            <input id="veh-name" name="display_name" type="text" required autofocus>
+          </div>
+          <div class="field">
+            <label for="veh-cap">电池容量 (kWh)</label>
+            <input id="veh-cap" name="battery_capacity_kwh" type="number" step="0.1" min="1" placeholder="如：101.7">
+          </div>
+          <label class="check-label">
+            <input id="veh-enabled" type="checkbox" name="enabled">
+            启用后台采集
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn" data-close-modal="vehicle-modal">取消</button>
+        <button type="submit" class="btn btn-primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+  {{end}}
+
   <dialog id="confirm-dialog" class="confirm-dialog" closedby="any" aria-labelledby="confirm-title">
-    <h1 id="confirm-title">确认删除</h1>
-    <p id="confirm-message">确定要执行此操作吗？</p>
+    <h1 id="confirm-title">确认操作</h1>
+    <p id="confirm-message">确定继续吗？</p>
     <form method="dialog" class="dialog-actions">
       <button type="submit" class="btn" value="cancel" autofocus>取消</button>
       <button type="submit" class="btn btn-danger" value="confirm">确认删除</button>

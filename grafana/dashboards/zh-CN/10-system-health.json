@@ -95,21 +95,6 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**系统健康**：监控 MiMate 后台采集器近 24 小时的接口成功率、错误/限流/鉴权失效次数与响应延迟趋势。若出现 `鉴权失效`，请回到 MiMate 管理台「账号绑定」重新短信登录。",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
@@ -128,7 +113,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 2,
       "options": {
@@ -155,7 +140,7 @@
           "refId": "A"
         }
       ],
-      "title": "近 24h 同步次数",
+      "title": "24h 同步次数",
       "type": "stat"
     },
     {
@@ -346,7 +331,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "左轴折线为平均响应耗时（ms），右轴柱状为异常次数",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -449,7 +434,7 @@
           "refId": "A"
         }
       ],
-      "title": "接口延迟 (线) 与异常次数 (柱)",
+      "title": "接口延迟与异常",
       "type": "timeseries"
     },
     {
@@ -594,5 +579,5 @@
   "timezone": "browser",
   "title": "10 · 系统健康",
   "uid": "mimate-10-system-health",
-  "version": 11
+  "version": 12
 }

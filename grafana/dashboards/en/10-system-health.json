@@ -95,21 +95,6 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**System Health**: Monitors collector sync success rate, errors/rate-limits/auth expirations, and latency trend over the last 24h.",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
@@ -128,7 +113,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 2,
       "options": {
@@ -346,7 +331,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Avg HTTP latency line (left ms) \u0026 error bars (right)",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -449,7 +434,7 @@
           "refId": "A"
         }
       ],
-      "title": "Latency (Line) \u0026 Errors (Bars)",
+      "title": "Latency \u0026 Errors",
       "type": "timeseries"
     },
     {
@@ -594,5 +579,5 @@
   "timezone": "browser",
   "title": "10 · System Health",
   "uid": "mimate-en-10-system-health",
-  "version": 11
+  "version": 12
 }

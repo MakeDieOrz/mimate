@@ -95,31 +95,16 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**能耗与智驾**：展示**近 30 天每日智驾里程 vs 人驾里程与智驾占比**、月均百公里电耗、**月度能耗构成（驱动 / 温控 / 设备 / 其他）**以及 HNOA / CNOA / LCC / ACC 细分智驾占比。",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 601,
       "panels": [],
-      "title": "⚡ 能耗深度分析",
+      "title": "能耗分析",
       "type": "row"
     },
     {
@@ -963,7 +948,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "来自小米云端 getVehicleAdPeriodData dayAdData",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -1043,7 +1028,7 @@
           "refId": "A"
         }
       ],
-      "title": "近 30 天每日智驾明细",
+      "title": "近 30 天每日智驾",
       "type": "table"
     },
     {
@@ -1122,5 +1107,5 @@
   "timezone": "browser",
   "title": "06 · 能耗与智驾",
   "uid": "mimate-06-efficiency",
-  "version": 11
+  "version": 12
 }

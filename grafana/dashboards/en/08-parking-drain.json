@@ -95,26 +95,11 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**Parking \u0026 Drain**: Compares battery drain rates (%/h) between Sentry ON and Natural Standby parking sessions, with a sleep-ratio gauge.",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Higher is better (\u003e=80% ideal)",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -146,7 +131,7 @@
         "h": 5,
         "w": 8,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 2,
       "options": {
@@ -289,7 +274,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Average hourly SOC drop by mode",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -333,7 +318,7 @@
           "refId": "A"
         }
       ],
-      "title": "Sentry ON vs Natural Standby Drain",
+      "title": "Sentry ON vs Standby",
       "type": "table"
     },
     {
@@ -575,5 +560,5 @@
   "timezone": "browser",
   "title": "08 · Parking \u0026 Drain",
   "uid": "mimate-en-08-parking-drain",
-  "version": 11
+  "version": 12
 }

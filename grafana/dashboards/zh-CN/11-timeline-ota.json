@@ -95,31 +95,16 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**时间轴与 OTA 历程（对标 TeslaMate Timeline / Updates / Mileage）**：上方用色带展示**行驶 / 充电 / 静置 / 休眠状态时间轴**及统一行程/充电流水；中部追踪**每个 OTA 软件版本停留天数、行驶里程与百公里电耗对比**；底部展示**累计里程增长曲线**。",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 1101,
       "panels": [],
-      "title": "⏱️ 车辆状态时间轴与统一流水 (Timeline)",
+      "title": "状态时间轴与流水",
       "type": "row"
     },
     {
@@ -338,7 +323,7 @@
       },
       "id": 1102,
       "panels": [],
-      "title": "⬆️ OTA 软件更新历程与跨版本对比 (Updates)",
+      "title": "OTA 更新记录",
       "type": "row"
     },
     {
@@ -703,7 +688,7 @@
       },
       "id": 1103,
       "panels": [],
-      "title": "🏆 累计里程趋势 (Mileage)",
+      "title": "累计里程",
       "type": "row"
     },
     {
@@ -801,5 +786,5 @@
   "timezone": "browser",
   "title": "11 · 时间轴与 OTA 历程",
   "uid": "mimate-11-timeline-ota",
-  "version": 11
+  "version": 12
 }

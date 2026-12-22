@@ -103,7 +103,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**电池与胎压**：重要提示——在没有 BMS 官方电芯容量数据时，`range_km / (SOC/100)` 推算的满电续航趋势反映温度、驾驶风格与标定变化，**不能直接等同于电池真实 SOH 衰减。** 胎压绿区：2.3–2.9 bar。",
+        "content": "注：由表显续航推算的满电续航受温度与驾驶习惯影响，不等同于电池真实 SOH。",
         "mode": "markdown"
       },
       "transparent": true,
@@ -729,5 +729,5 @@
   "timezone": "browser",
   "title": "07 · 电池与胎压",
   "uid": "mimate-07-battery",
-  "version": 11
+  "version": 12
 }

@@ -95,21 +95,6 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**Footprint \u0026 Events**: Combines offline China admin boundaries with **cached OpenStreetMap Nominatim addresses** to rank visited places (geofence / district · street / POI), districts, and cities, alongside inbox \u0026 OTA events.",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
@@ -128,7 +113,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 2,
       "options": {
@@ -323,7 +308,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Aggregates all historical GPS tracks into ~110m cells sized and colored by visit frequency",
+      "description": "",
       "gridPos": {
         "h": 11,
         "w": 24,
@@ -396,7 +381,7 @@
           "refId": "A"
         }
       ],
-      "title": "All-Time Driving Footprint Heatmap (OpenStreetMap · WGS-84)",
+      "title": "Footprint Heatmap",
       "type": "geomap"
     },
     {
@@ -542,7 +527,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Key-free OpenStreetMap showing latest coordinates",
+      "description": "",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -611,7 +596,7 @@
           "refId": "A"
         }
       ],
-      "title": "Latest Vehicle Positions (OpenStreetMap · WGS-84)",
+      "title": "Latest Location",
       "type": "geomap"
     },
     {
@@ -753,5 +738,5 @@
   "timezone": "browser",
   "title": "09 · Footprint \u0026 Events",
   "uid": "mimate-en-09-footprint",
-  "version": 11
+  "version": 12
 }

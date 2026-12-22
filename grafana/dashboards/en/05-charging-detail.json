@@ -95,21 +95,6 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**Charging Detail**: Select any session above. Shows summary, **reconciled wallbox \u0026 public order details**, and live sample curves (historical cloud backfills do not include second-level power curves).",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
@@ -129,7 +114,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 2,
       "options": {
@@ -553,7 +538,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Populated during live polling; cloud-backfilled sessions have summary only",
+      "description": "Live-polled sessions only",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -627,7 +612,7 @@
           "refId": "A"
         }
       ],
-      "title": "Power \u0026 SOC (Live Polls Only)",
+      "title": "Power \u0026 SOC",
       "type": "timeseries"
     },
     {
@@ -635,7 +620,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Populated during live polling",
+      "description": "Live-polled sessions only",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -701,7 +686,7 @@
           "refId": "A"
         }
       ],
-      "title": "Voltage \u0026 Current (Live Polls Only)",
+      "title": "Voltage \u0026 Current",
       "type": "timeseries"
     }
   ],
@@ -758,5 +743,5 @@
   "timezone": "browser",
   "title": "05 · Charging Detail",
   "uid": "mimate-en-05-charging-detail",
-  "version": 11
+  "version": 12
 }

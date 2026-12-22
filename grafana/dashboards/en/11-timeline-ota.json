@@ -95,31 +95,16 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**Timeline \u0026 OTA**: Mirrors TeslaMate's Timeline, Updates, and Mileage views — continuous collector state timeline, unified drive/charge ledger, OTA firmware version history with cross-version consumption comparison, and cumulative odometer curve.",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 1101,
       "panels": [],
-      "title": "⏱️ State Timeline \u0026 Activity Log",
+      "title": "Timeline \u0026 Activity Log",
       "type": "row"
     },
     {
@@ -338,7 +323,7 @@
       },
       "id": 1102,
       "panels": [],
-      "title": "⬆️ OTA Update History \u0026 Comparison",
+      "title": "OTA Updates",
       "type": "row"
     },
     {
@@ -703,7 +688,7 @@
       },
       "id": 1103,
       "panels": [],
-      "title": "🏆 Cumulative Odometer Growth",
+      "title": "Odometer Growth",
       "type": "row"
     },
     {
@@ -801,5 +786,5 @@
   "timezone": "browser",
   "title": "11 · Timeline \u0026 OTA",
   "uid": "mimate-en-11-timeline-ota",
-  "version": 11
+  "version": 12
 }

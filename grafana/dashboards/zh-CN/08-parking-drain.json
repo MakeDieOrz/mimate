@@ -95,26 +95,11 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**停车与静置掉电**：对比「开启哨兵模式」与「自然静置休眠」两种场景下的掉电速率（%/h），并通过仪表盘监控平均休眠占比。",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "占比越高越省电（≥80% 为理想水平）",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -146,7 +131,7 @@
         "h": 5,
         "w": 8,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 2,
       "options": {
@@ -289,7 +274,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "直观看清哨兵模式每小时多消耗多少电量",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -333,7 +318,7 @@
           "refId": "A"
         }
       ],
-      "title": "哨兵开启 vs 自然静置 掉电对比",
+      "title": "哨兵开启 vs 自然静置",
       "type": "table"
     },
     {
@@ -575,5 +560,5 @@
   "timezone": "browser",
   "title": "08 · 停车与静置掉电",
   "uid": "mimate-08-parking-drain",
-  "version": 11
+  "version": 12
 }

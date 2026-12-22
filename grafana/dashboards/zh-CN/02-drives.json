@@ -95,31 +95,16 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**行程记录**：统计时间范围内的行驶次数、里程、平均电耗与智驾里程。**点击下方表格中的任意「ID」可一键跳转到 `03 · 行程详情` 查看轨迹与车速/SOC 曲线。**",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 201,
       "panels": [],
-      "title": "🛣️ 行驶概览",
+      "title": "行驶概览",
       "type": "row"
     },
     {
@@ -346,7 +331,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "左轴柱状为每日行驶里程（km），右轴折线为日均百公里电耗",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -454,7 +439,7 @@
           "refId": "A"
         }
       ],
-      "title": "每日行驶里程 (柱) 与平均电耗 (线)",
+      "title": "每日里程与电耗",
       "type": "timeseries"
     },
     {
@@ -467,7 +452,7 @@
       },
       "id": 202,
       "panels": [],
-      "title": "🕒 用车时间规律与极值榜",
+      "title": "出行规律与排行",
       "type": "row"
     },
     {
@@ -475,7 +460,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "双坐标轴：左轴里程（km），右轴行程次数，识别早晚高峰与夜间出行习惯",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -567,7 +552,7 @@
           "refId": "A"
         }
       ],
-      "title": "按小时出行分布 (0–23h · CST)",
+      "title": "出行时段分布 (0–23h)",
       "type": "barchart"
     },
     {
@@ -575,7 +560,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "双坐标轴：左轴里程（km），右轴平均百公里电耗",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -667,7 +652,7 @@
           "refId": "A"
         }
       ],
-      "title": "按星期出行里程与平均电耗",
+      "title": "每周里程与电耗",
       "type": "barchart"
     },
     {
@@ -1008,5 +993,5 @@
   "timezone": "browser",
   "title": "02 · 行程记录",
   "uid": "mimate-02-drives",
-  "version": 11
+  "version": 12
 }

@@ -103,7 +103,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**Battery \u0026 Tires**: **Note** — Full-charge range derived from `range_km / (SOC/100)` reflects weather \u0026 driving style, **NOT** official BMS SOH degradation. Green tire range: 2.3–2.9 bar.",
+        "content": "Note: Full-charge range inferred from SOC reflects weather and driving style, not official BMS SOH.",
         "mode": "markdown"
       },
       "transparent": true,
@@ -729,5 +729,5 @@
   "timezone": "browser",
   "title": "07 · Battery \u0026 Tires",
   "uid": "mimate-en-07-battery",
-  "version": 11
+  "version": 12
 }

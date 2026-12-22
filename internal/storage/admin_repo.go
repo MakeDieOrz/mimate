@@ -117,6 +117,23 @@ func (r *PGRepo) CreateCircleGeofence(ctx context.Context, name string, lat, lon
 	return id, err
 }
 
+// UpdateGeofence updates an existing circular WGS-84 geofence.
+func (r *PGRepo) UpdateGeofence(ctx context.Context, id int64, name string, lat, lon, radiusM float64, tariffPlanID *int64) error {
+	name = strings.TrimSpace(name)
+	if id <= 0 || name == "" {
+		return errors.New("storage: geofence id and name are required")
+	}
+	if lat < -90 || lat > 90 || lon < -180 || lon > 180 || radiusM <= 0 {
+		return errors.New("storage: invalid geofence coordinates or radius")
+	}
+	_, err := r.pool.Exec(ctx, `
+		UPDATE core.geofences
+		SET name = $2, center_lat = $3, center_lon = $4, radius_meters = $5, tariff_plan_id = $6, updated_at = now()
+		WHERE id = $1`,
+		id, name, lat, lon, radiusM, tariffPlanID)
+	return err
+}
+
 // DeleteGeofence deletes a geofence by ID.
 func (r *PGRepo) DeleteGeofence(ctx context.Context, id int64) error {
 	if id <= 0 {
@@ -235,6 +252,120 @@ func (r *PGRepo) AddTariffPeriod(ctx context.Context, planID int64, label string
 		RETURNING id`,
 		planID, label, dayMask, startMin, endMin, pricePerKWh).Scan(&id)
 	return id, err
+}
+
+// DeleteTariffPeriod removes a single time-of-use period row.
+func (r *PGRepo) DeleteTariffPeriod(ctx context.Context, periodID int64) error {
+	if periodID <= 0 {
+		return errors.New("storage: invalid period id")
+	}
+	_, err := r.pool.Exec(ctx, `DELETE FROM core.tariff_periods WHERE id = $1`, periodID)
+	return err
+}
+
+// SaveTariffPlan atomically creates or updates a tariff plan along with all of its
+// time-of-use periods and annual cumulative kWh tiers inside one transaction.
+func (r *PGRepo) SaveTariffPlan(ctx context.Context, plan TariffPlanRecord) (int64, error) {
+	name := strings.TrimSpace(plan.Name)
+	if name == "" {
+		return 0, errors.New("storage: tariff plan name is required")
+	}
+	currency := strings.TrimSpace(strings.ToUpper(plan.Currency))
+	if currency == "" {
+		currency = "CNY"
+	}
+	if plan.AnnualTierBaseKWh < 0 {
+		return 0, errors.New("storage: annual_tier_base_kwh must be non-negative")
+	}
+	for i := range plan.Periods {
+		p := &plan.Periods[i]
+		p.Label = strings.TrimSpace(p.Label)
+		if p.Label == "" {
+			return 0, errors.New("storage: period label is required")
+		}
+		if p.DayMask <= 0 || p.DayMask > 127 {
+			p.DayMask = 127
+		}
+		if p.StartMinute < 0 || p.StartMinute >= 1440 || p.EndMinute <= 0 || p.EndMinute > 1440 || p.StartMinute == p.EndMinute {
+			return 0, fmt.Errorf("storage: invalid period window %d..%d", p.StartMinute, p.EndMinute)
+		}
+		if p.PricePerKWh < 0 {
+			return 0, errors.New("storage: price_per_kwh must be non-negative")
+		}
+	}
+	for i := range plan.AnnualTiers {
+		tr := &plan.AnnualTiers[i]
+		if tr.TierIndex <= 0 {
+			tr.TierIndex = i + 1
+		}
+		tr.Label = strings.TrimSpace(tr.Label)
+		if tr.Label == "" {
+			return 0, errors.New("storage: annual tier label is required")
+		}
+		if tr.MinKWh < 0 || (tr.MaxKWh != nil && *tr.MaxKWh <= tr.MinKWh) {
+			return 0, errors.New("storage: invalid annual tier kWh range")
+		}
+		tr.PriceMode = strings.ToLower(strings.TrimSpace(tr.PriceMode))
+		if tr.PriceMode != "surcharge" && tr.PriceMode != "override" {
+			return 0, errors.New("storage: price_mode must be surcharge or override")
+		}
+	}
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	planID := plan.ID
+	if planID <= 0 {
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO core.tariff_plans (name, currency, description, annual_tier_base_kwh, updated_at)
+			VALUES ($1, $2, $3, $4, now())
+			RETURNING id`,
+			name, currency, strings.TrimSpace(plan.Description), plan.AnnualTierBaseKWh).Scan(&planID); err != nil {
+			return 0, err
+		}
+	} else {
+		tag, err := tx.Exec(ctx, `
+			UPDATE core.tariff_plans
+			SET name = $2, currency = $3, description = $4, annual_tier_base_kwh = $5, updated_at = now()
+			WHERE id = $1`,
+			planID, name, currency, strings.TrimSpace(plan.Description), plan.AnnualTierBaseKWh)
+		if err != nil {
+			return 0, err
+		}
+		if tag.RowsAffected() == 0 {
+			return 0, errors.New("storage: tariff plan not found")
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM core.tariff_periods WHERE plan_id = $1`, planID); err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM core.tariff_annual_tiers WHERE plan_id = $1`, planID); err != nil {
+			return 0, err
+		}
+	}
+
+	for _, p := range plan.Periods {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO core.tariff_periods (plan_id, label, day_mask, start_minute, end_minute, price_per_kwh)
+			VALUES ($1, $2, $3, $4, $5, $6)`,
+			planID, p.Label, p.DayMask, p.StartMinute, p.EndMinute, p.PricePerKWh); err != nil {
+			return 0, err
+		}
+	}
+	for _, tr := range plan.AnnualTiers {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO core.tariff_annual_tiers (plan_id, tier_index, label, min_kwh, max_kwh, price_mode, price_delta_or_rate)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			planID, tr.TierIndex, tr.Label, tr.MinKWh, tr.MaxKWh, tr.PriceMode, tr.Rate); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return planID, nil
 }
 
 // DeleteTariffPlan removes a tariff plan and cascades its periods and annual tiers.

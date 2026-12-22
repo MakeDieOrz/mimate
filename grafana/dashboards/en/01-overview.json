@@ -95,31 +95,16 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**Overview**: Live battery SOC gauge, range, parking spot/sentry, vehicle position (key-free OpenStreetMap), consumable life bars, and wallbox status. Use the top bar to navigate or `简体中文` for Chinese.",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 101,
       "panels": [],
-      "title": "🚗 Live Vehicle Status \u0026 Location",
+      "title": "Live Status \u0026 Location",
       "type": "row"
     },
     {
@@ -439,7 +424,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Key-free OpenStreetMap showing latest WGS-84 coordinates",
+      "description": "",
       "gridPos": {
         "h": 9,
         "w": 12,
@@ -508,7 +493,7 @@
           "refId": "A"
         }
       ],
-      "title": "Current Vehicle Position (OpenStreetMap · WGS-84)",
+      "title": "Current Location",
       "type": "geomap"
     },
     {
@@ -516,7 +501,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Sleep-safe collector FSM state",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -560,7 +545,7 @@
           "refId": "A"
         }
       ],
-      "title": "Vehicles \u0026 Collector State",
+      "title": "Vehicles \u0026 Status",
       "type": "table"
     },
     {
@@ -908,5 +893,5 @@
   "timezone": "browser",
   "title": "01 · Overview",
   "uid": "mimate-en-01-overview",
-  "version": 11
+  "version": 12
 }

@@ -95,21 +95,6 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**行程详情**：可在左上角下拉框切换任意行程（或从 `02 · 行程记录` 点击 ID 进入）。使用免 Key **OpenStreetMap** 绘制路线与轨迹点，下方展示本次行程的**能耗构成（驱动 / 温控 / 设备 / 其他）**与**五维驾驶评分（安全 / 节能 / 舒适 / 智能 / 文明）**。若旧行程暂缺构成数据，请在管理台点击「完整回补」。",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
@@ -129,7 +114,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 2,
       "options": {
@@ -346,7 +331,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "免 Key OpenStreetMap 底图，蓝色轨迹线 + 车速着色点，自动缩放到全程范围",
+      "description": "",
       "gridPos": {
         "h": 12,
         "w": 12,
@@ -437,7 +422,7 @@
           "refId": "A"
         }
       ],
-      "title": "行驶轨迹地图 (OpenStreetMap · WGS-84)",
+      "title": "行驶轨迹",
       "type": "geomap"
     },
     {
@@ -445,7 +430,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "来自小米云端行程详情 energyPerformance",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -554,7 +539,7 @@
           "refId": "A"
         }
       ],
-      "title": "本次行程能耗构成（驱动 / 温控 / 设备 / 其他）",
+      "title": "能耗构成",
       "type": "piechart"
     },
     {
@@ -562,7 +547,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "来自小米云端行程详情 drivingPerformance（0–100 分）",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -616,7 +601,7 @@
           "refId": "A"
         }
       ],
-      "title": "本次驾驶评分（安全 / 节能 / 舒适 / 智能 / 文明）",
+      "title": "驾驶评分",
       "type": "bargauge"
     },
     {
@@ -749,7 +734,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "云端回补轨迹仅包含经纬度坐标；MiMate 实时轮询行程才会绘制车速与 SOC 曲线",
+      "description": "仅实时采集的行程含曲线数据",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -823,7 +808,7 @@
           "refId": "A"
         }
       ],
-      "title": "车速 (左轴) 与 SOC 电量 (右轴) · 仅实时采集",
+      "title": "车速与电量",
       "type": "timeseries"
     }
   ],
@@ -881,5 +866,5 @@
   "timezone": "browser",
   "title": "03 · 行程详情",
   "uid": "mimate-03-trip-detail",
-  "version": 11
+  "version": 12
 }

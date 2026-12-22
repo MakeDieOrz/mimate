@@ -13,39 +13,34 @@
   <main class="login-page">
     <form class="login-card" method="POST" action="/login" aria-labelledby="login-title">
       <div class="brand-row">
-        <h1 id="login-title" class="brand-title"><span class="brand-dot" aria-hidden="true"></span>MiMate 管理台</h1>
+        <h1 id="login-title" class="brand-title"><span class="brand-dot" aria-hidden="true"></span>MiMate</h1>
       </div>
-      <div class="choice-row mt-sm">
-        <span class="badge badge-ok"><span aria-hidden="true">🔒</span>物理只读</span>
-        <span class="badge"><span aria-hidden="true">🌙</span>休眠保护</span>
-      </div>
-      <p class="muted mt-sm">本地私有化部署 · 零遥测上报</p>
 
       {{if .Error}}
-      <div class="alert-error mt-md" role="alert">
-        <span aria-hidden="true">⚠️</span>
+      <div class="alert-error mt-sm" role="alert">
+        <span aria-hidden="true">⚠</span>
         <span>{{.Error}}</span>
       </div>
       {{end}}
 
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 
-      <div class="field mt-md">
-        <label for="username">管理员用户名</label>
+      <div class="field mt-sm">
+        <label for="username">用户名</label>
         <input id="username" name="username" type="text" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" data-error="login-user-err" required>
-        <div id="login-user-err" class="field-error"><span role="img" aria-label="错误">❌</span> 请输入管理员用户名。</div>
+        <div id="login-user-err" class="field-error">请输入用户名。</div>
       </div>
 
       <div class="field">
-        <label for="password">管理员密码</label>
+        <label for="password">密码</label>
         <div class="input-group">
           <input id="password" name="password" type="password" autocomplete="current-password" enterkeyhint="done" data-error="login-pass-err" required>
           <button type="button" class="btn btn-sm" data-toggle-password="password" aria-pressed="false" aria-label="显示密码">显示</button>
         </div>
-        <div id="login-pass-err" class="field-error"><span role="img" aria-label="错误">❌</span> 请输入管理员密码。</div>
+        <div id="login-pass-err" class="field-error">请输入密码。</div>
       </div>
 
-      <button class="btn btn-primary btn-block" type="submit">登录管理台</button>
+      <button class="btn btn-primary btn-block" type="submit">登录</button>
     </form>
   </main>
 </body>

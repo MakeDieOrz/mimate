@@ -95,21 +95,6 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**Trip Detail**: Pick any trip from the dropdown (or click an ID in `02 · Drives`). Renders route on key-free **OpenStreetMap**, alongside **energy breakdown (Drive / HVAC / Device / Other)** and **5-axis driving scores**. Run a full backfill in Admin UI if older trips lack breakdown data.",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
@@ -129,7 +114,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 2,
       "options": {
@@ -346,7 +331,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Key-free OpenStreetMap with blue route line and speed-colored points",
+      "description": "",
       "gridPos": {
         "h": 12,
         "w": 12,
@@ -437,7 +422,7 @@
           "refId": "A"
         }
       ],
-      "title": "GPS Trajectory (OpenStreetMap · WGS-84)",
+      "title": "Route",
       "type": "geomap"
     },
     {
@@ -445,7 +430,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "From Xiaomi cloud trip detail energyPerformance",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -554,7 +539,7 @@
           "refId": "A"
         }
       ],
-      "title": "Trip Energy Breakdown (Drive / HVAC / Device / Other)",
+      "title": "Energy Breakdown",
       "type": "piechart"
     },
     {
@@ -562,7 +547,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "From Xiaomi cloud trip detail drivingPerformance (0-100)",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -616,7 +601,7 @@
           "refId": "A"
         }
       ],
-      "title": "Trip Driving Scores",
+      "title": "Driving Scores",
       "type": "bargauge"
     },
     {
@@ -749,7 +734,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Cloud-backfilled tracks contain coordinates only; live-polled drives populate speed \u0026 SOC curves",
+      "description": "Live-polled drives only",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -823,7 +808,7 @@
           "refId": "A"
         }
       ],
-      "title": "Speed (Left) \u0026 SOC (Right) · Live Polls Only",
+      "title": "Speed \u0026 SOC",
       "type": "timeseries"
     }
   ],
@@ -881,5 +866,5 @@
   "timezone": "browser",
   "title": "03 · Trip Detail",
   "uid": "mimate-en-03-trip-detail",
-  "version": 11
+  "version": 12
 }

@@ -133,6 +133,10 @@ func (f *fakeAdminStore) CreateCircleGeofence(_ context.Context, name string, la
 	f.geofences[id] = storage.GeofenceRecord{ID: id, Name: name, Kind: "circle", CenterLat: lat, CenterLon: lon, RadiusMeters: radiusM, TariffPlanID: tariffPlanID}
 	return id, nil
 }
+func (f *fakeAdminStore) UpdateGeofence(_ context.Context, id int64, name string, lat, lon, radiusM float64, tariffPlanID *int64) error {
+	f.geofences[id] = storage.GeofenceRecord{ID: id, Name: name, Kind: "circle", CenterLat: lat, CenterLon: lon, RadiusMeters: radiusM, TariffPlanID: tariffPlanID}
+	return nil
+}
 func (f *fakeAdminStore) DeleteGeofence(_ context.Context, id int64) error {
 	delete(f.geofences, id)
 	return nil
@@ -156,6 +160,39 @@ func (f *fakeAdminStore) AddTariffPeriod(_ context.Context, planID int64, label 
 	f.nextID++
 	p.Periods = append(p.Periods, storage.TariffPeriodRecord{ID: id, PlanID: planID, Label: label, DayMask: dayMask, StartMinute: startMin, EndMinute: endMin, PricePerKWh: pricePerKWh})
 	f.tariffs[planID] = p
+	return id, nil
+}
+func (f *fakeAdminStore) DeleteTariffPeriod(_ context.Context, periodID int64) error {
+	for pid, p := range f.tariffs {
+		var next []storage.TariffPeriodRecord
+		for _, pr := range p.Periods {
+			if pr.ID != periodID {
+				next = append(next, pr)
+			}
+		}
+		p.Periods = next
+		f.tariffs[pid] = p
+	}
+	return nil
+}
+func (f *fakeAdminStore) SaveTariffPlan(_ context.Context, plan storage.TariffPlanRecord) (int64, error) {
+	id := plan.ID
+	if id <= 0 {
+		id = f.nextID
+		f.nextID++
+	}
+	plan.ID = id
+	for i := range plan.Periods {
+		plan.Periods[i].ID = f.nextID
+		plan.Periods[i].PlanID = id
+		f.nextID++
+	}
+	for i := range plan.AnnualTiers {
+		plan.AnnualTiers[i].ID = f.nextID
+		plan.AnnualTiers[i].PlanID = id
+		f.nextID++
+	}
+	f.tariffs[id] = plan
 	return id, nil
 }
 func (f *fakeAdminStore) DeleteTariffPlan(_ context.Context, id int64) error {
@@ -1231,15 +1268,15 @@ func TestAdminAnnualTiersAndWallboxTariffCSRF(t *testing.T) {
 		t.Fatalf("add annual tier failed: code=%d tiers=%d", rwTier.Code, len(admin.tariffs[pid].AnnualTiers))
 	}
 
-	// Verify rendered HTML has correct plan ID & tier ID in delete action URL, and delete works.
+	// Verify tariff plan & annual tier appear in GET / HTML and direct delete works.
 	tid := admin.tariffs[pid].AnnualTiers[0].ID
 	wantAction := "/admin/tariffs/" + strconv.FormatInt(pid, 10) + "/tiers/" + strconv.FormatInt(tid, 10) + "/delete"
 	reqIdx2 := httptest.NewRequest(http.MethodGet, "/", nil)
 	reqIdx2.AddCookie(sessCookie)
 	rwIdx2 := httptest.NewRecorder()
 	h.ServeHTTP(rwIdx2, reqIdx2)
-	if !strings.Contains(rwIdx2.Body.String(), wantAction) {
-		t.Fatalf("expected delete action %q in GET / HTML", wantAction)
+	if !strings.Contains(rwIdx2.Body.String(), "第二档") || !strings.Contains(rwIdx2.Body.String(), "data-edit-tariff=") {
+		t.Fatalf("expected tariff modal edit payload in GET / HTML")
 	}
 	reqDel := httptest.NewRequest(http.MethodPost, wantAction, strings.NewReader(url.Values{"csrf_token": {csrf}}.Encode()))
 	reqDel.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -1248,6 +1285,127 @@ func TestAdminAnnualTiersAndWallboxTariffCSRF(t *testing.T) {
 	h.ServeHTTP(rwDel, reqDel)
 	if rwDel.Code != http.StatusSeeOther || len(admin.tariffs[pid].AnnualTiers) != 0 {
 		t.Fatalf("delete annual tier failed: code=%d tiers=%d", rwDel.Code, len(admin.tariffs[pid].AnnualTiers))
+	}
+}
+
+func TestAdminModalsSaveTariffAndGeofenceCSRF(t *testing.T) {
+	fakeAdmin := newFakeAdminStore()
+	srv, err := NewServer(Config{
+		AdminUser:     "admin",
+		AdminPassword: "strong-password-123",
+		APIToken:      "tok",
+	}, query.NewMockQuerier(), nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	srv.SetAdminStore(fakeAdmin, nil)
+	h := srv.Handler()
+
+	rwLG := httptest.NewRecorder()
+	h.ServeHTTP(rwLG, httptest.NewRequest(http.MethodGet, "/login", nil))
+	loginCSRF := extractCSRF(t, rwLG.Body.String())
+	var preCookie *http.Cookie
+	for _, c := range rwLG.Result().Cookies() {
+		if c.Name == "mimate_csrf" {
+			preCookie = c
+		}
+	}
+	reqLogin := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{
+		"csrf_token": {loginCSRF}, "username": {"admin"}, "password": {"strong-password-123"},
+	}.Encode()))
+	reqLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqLogin.AddCookie(preCookie)
+	rwLP := httptest.NewRecorder()
+	h.ServeHTTP(rwLP, reqLogin)
+	var sessCookie *http.Cookie
+	for _, c := range rwLP.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			sessCookie = c
+		}
+	}
+	reqHome := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqHome.AddCookie(sessCookie)
+	rwHome := httptest.NewRecorder()
+	h.ServeHTTP(rwHome, reqHome)
+	csrf := extractCSRF(t, rwHome.Body.String())
+
+	// 1. Create tariff via modal save payload (23:00-00:00 -> 1380..1440, weekday mask=31).
+	createPayload := `{"name":"家用峰谷","currency":"CNY","description":"测试","annual_tier_base_kwh":100,"periods":[{"label":"谷","day_mask":31,"start_time":"23:00","end_time":"00:00","price_per_kwh":0.30},{"label":"平","day_mask":96,"start_time":"00:00","end_time":"00:00","price_per_kwh":0.50}],"annual_tiers":[{"tier_index":1,"label":"第一档","min_kwh":0,"max_kwh":2160,"price_mode":"surcharge","rate":0}]}`
+	reqBad := httptest.NewRequest(http.MethodPost, "/admin/tariffs/save", strings.NewReader(url.Values{"payload": {createPayload}}.Encode()))
+	reqBad.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqBad.AddCookie(sessCookie)
+	rwBad := httptest.NewRecorder()
+	h.ServeHTTP(rwBad, reqBad)
+	if rwBad.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 without CSRF on tariffs/save, got %d", rwBad.Code)
+	}
+
+	reqSave := httptest.NewRequest(http.MethodPost, "/admin/tariffs/save", strings.NewReader(url.Values{"csrf_token": {csrf}, "payload": {createPayload}}.Encode()))
+	reqSave.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqSave.AddCookie(sessCookie)
+	rwSave := httptest.NewRecorder()
+	h.ServeHTTP(rwSave, reqSave)
+	if rwSave.Code != http.StatusSeeOther || len(fakeAdmin.tariffs) != 1 {
+		t.Fatalf("tariffs/save create failed: code=%d body=%s", rwSave.Code, rwSave.Body.String())
+	}
+	var pid int64
+	for id, p := range fakeAdmin.tariffs {
+		pid = id
+		if len(p.Periods) != 2 || p.Periods[0].StartMinute != 1380 || p.Periods[0].EndMinute != 1440 || p.Periods[1].StartMinute != 0 || p.Periods[1].EndMinute != 1440 {
+			t.Fatalf("unexpected parsed period windows: %+v", p.Periods)
+		}
+		if p.Periods[0].DayMask != 31 || p.Periods[1].DayMask != 96 {
+			t.Fatalf("unexpected weekday masks: %+v", p.Periods)
+		}
+	}
+
+	// 2. Edit tariff via modal save payload (replace periods & clear tiers).
+	editPayload := `{"id":` + strconv.FormatInt(pid, 10) + `,"name":"家用峰谷已改","currency":"CNY","description":"","annual_tier_base_kwh":0,"periods":[{"label":"峰","day_mask":127,"start_time":"07:00","end_time":"23:00","price_per_kwh":0.65}],"annual_tiers":[]}`
+	reqEdit := httptest.NewRequest(http.MethodPost, "/admin/tariffs/save", strings.NewReader(url.Values{"csrf_token": {csrf}, "payload": {editPayload}}.Encode()))
+	reqEdit.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqEdit.AddCookie(sessCookie)
+	rwEdit := httptest.NewRecorder()
+	h.ServeHTTP(rwEdit, reqEdit)
+	if rwEdit.Code != http.StatusSeeOther || fakeAdmin.tariffs[pid].Name != "家用峰谷已改" || len(fakeAdmin.tariffs[pid].Periods) != 1 || len(fakeAdmin.tariffs[pid].AnnualTiers) != 0 {
+		t.Fatalf("tariffs/save edit failed: code=%d plan=%+v", rwEdit.Code, fakeAdmin.tariffs[pid])
+	}
+
+	// 3. Delete single tariff period.
+	periodID := fakeAdmin.tariffs[pid].Periods[0].ID
+	reqDelP := httptest.NewRequest(http.MethodPost, "/admin/tariffs/"+strconv.FormatInt(pid, 10)+"/periods/"+strconv.FormatInt(periodID, 10)+"/delete", strings.NewReader(url.Values{"csrf_token": {csrf}}.Encode()))
+	reqDelP.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDelP.AddCookie(sessCookie)
+	rwDelP := httptest.NewRecorder()
+	h.ServeHTTP(rwDelP, reqDelP)
+	if rwDelP.Code != http.StatusSeeOther || len(fakeAdmin.tariffs[pid].Periods) != 0 {
+		t.Fatalf("delete period failed: code=%d periods=%d", rwDelP.Code, len(fakeAdmin.tariffs[pid].Periods))
+	}
+
+	// 4. Create & update geofence via modal endpoint.
+	reqGF := httptest.NewRequest(http.MethodPost, "/admin/geofences/save", strings.NewReader(url.Values{
+		"csrf_token": {csrf}, "name": {"家"}, "center_lat": {"39.90"}, "center_lon": {"116.40"}, "radius_meters": {"150"},
+	}.Encode()))
+	reqGF.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqGF.AddCookie(sessCookie)
+	rwGF := httptest.NewRecorder()
+	h.ServeHTTP(rwGF, reqGF)
+	if rwGF.Code != http.StatusSeeOther || len(fakeAdmin.geofences) != 1 {
+		t.Fatalf("geofences/save create failed: code=%d", rwGF.Code)
+	}
+	var gid int64
+	for id := range fakeAdmin.geofences {
+		gid = id
+	}
+	reqGFEdit := httptest.NewRequest(http.MethodPost, "/admin/geofences/save", strings.NewReader(url.Values{
+		"csrf_token": {csrf}, "id": {strconv.FormatInt(gid, 10)}, "name": {"家里车位"}, "center_lat": {"39.91"}, "center_lon": {"116.41"}, "radius_meters": {"200"}, "tariff_plan_id": {strconv.FormatInt(pid, 10)},
+	}.Encode()))
+	reqGFEdit.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqGFEdit.AddCookie(sessCookie)
+	rwGFEdit := httptest.NewRecorder()
+	h.ServeHTTP(rwGFEdit, reqGFEdit)
+	g := fakeAdmin.geofences[gid]
+	if rwGFEdit.Code != http.StatusSeeOther || g.Name != "家里车位" || g.RadiusMeters != 200 || g.TariffPlanID == nil || *g.TariffPlanID != pid {
+		t.Fatalf("geofences/save edit failed: code=%d fence=%+v", rwGFEdit.Code, g)
 	}
 }
 

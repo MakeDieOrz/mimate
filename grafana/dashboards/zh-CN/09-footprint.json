@@ -95,21 +95,6 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**足迹与事件**：基于离线 341 项全国省市区行政区划 + **OpenStreetMap Nominatim 缓存地址**，细化统计常去地点（围栏/区县·街道/地标）、区县与城市；下方同时记录车辆消息与 OTA 版本变更事件。",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
@@ -128,7 +113,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 2,
       "options": {
@@ -323,7 +308,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "按 ~110m 网格聚合全部历史轨迹点，圆点大小与颜色表示经过频次（最多展示前 2500 个热点网格）",
+      "description": "",
       "gridPos": {
         "h": 11,
         "w": 24,
@@ -396,7 +381,7 @@
           "refId": "A"
         }
       ],
-      "title": "全历史行驶足迹热力图 (OpenStreetMap · WGS-84)",
+      "title": "行驶足迹热力图",
       "type": "geomap"
     },
     {
@@ -542,7 +527,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "免 Key OpenStreetMap 底图标记车辆最新坐标",
+      "description": "",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -611,7 +596,7 @@
           "refId": "A"
         }
       ],
-      "title": "最新车辆位置 (OpenStreetMap · WGS-84)",
+      "title": "最新车辆位置",
       "type": "geomap"
     },
     {
@@ -753,5 +738,5 @@
   "timezone": "browser",
   "title": "09 · 足迹与事件",
   "uid": "mimate-09-footprint",
-  "version": 11
+  "version": 12
 }

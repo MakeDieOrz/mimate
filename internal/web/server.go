@@ -39,10 +39,13 @@ type AdminStore interface {
 	UpdateVehicleSettings(ctx context.Context, vehicleID int64, displayName string, batteryCapacityKWh *float64, enabled bool) error
 	ListGeofences(ctx context.Context) ([]storage.GeofenceRecord, error)
 	CreateCircleGeofence(ctx context.Context, name string, lat, lon, radiusM float64, tariffPlanID *int64) (int64, error)
+	UpdateGeofence(ctx context.Context, id int64, name string, lat, lon, radiusM float64, tariffPlanID *int64) error
 	DeleteGeofence(ctx context.Context, id int64) error
 	ListTariffPlans(ctx context.Context) ([]storage.TariffPlanRecord, error)
 	CreateTariffPlan(ctx context.Context, name, currency, description string) (int64, error)
+	SaveTariffPlan(ctx context.Context, plan storage.TariffPlanRecord) (int64, error)
 	AddTariffPeriod(ctx context.Context, planID int64, label string, dayMask, startMin, endMin int, pricePerKWh float64) (int64, error)
+	DeleteTariffPeriod(ctx context.Context, periodID int64) error
 	DeleteTariffPlan(ctx context.Context, id int64) error
 	UpdateTariffAnnualBase(ctx context.Context, planID int64, baseKWh float64) error
 	AddTariffAnnualTier(ctx context.Context, planID int64, tierIndex int, label string, minKWh float64, maxKWh *float64, priceMode string, rate float64) (int64, error)
@@ -221,6 +224,14 @@ func NewServer(cfg Config, q query.Querier, sched *engine.SleepSafeScheduler) (*
 	tpl, err := template.New("").Funcs(template.FuncMap{
 		"fmtMinute": func(m int) string {
 			return fmt.Sprintf("%02d:%02d", m/60, m%60)
+		},
+		"fmtDayMask": formatDayMaskZH,
+		"toJSON": func(v interface{}) string {
+			b, err := json.Marshal(v)
+			if err != nil {
+				return "{}"
+			}
+			return string(b)
 		},
 		"fmtFloat": func(p *float64, prec int) string {
 			if p == nil {
@@ -427,12 +438,15 @@ func (s *Server) routes() {
 
 	// Authenticated CSRF-protected admin actions.
 	s.mux.HandleFunc("POST /admin/geofences", s.handleAdminCreateGeofence)
+	s.mux.HandleFunc("POST /admin/geofences/save", s.handleAdminSaveGeofence)
 	s.mux.HandleFunc("POST /admin/geofences/from-station", s.handleAdminCreateGeofenceFromStation)
 	s.mux.HandleFunc("POST /admin/geofences/{id}/delete", s.handleAdminDeleteGeofence)
 	s.mux.HandleFunc("GET /admin/stations/nearby", s.handleAdminNearbyStations)
 	s.mux.HandleFunc("GET /admin/stations/{id}/detail", s.handleAdminStationDetail)
 	s.mux.HandleFunc("POST /admin/tariffs", s.handleAdminCreateTariff)
+	s.mux.HandleFunc("POST /admin/tariffs/save", s.handleAdminSaveTariff)
 	s.mux.HandleFunc("POST /admin/tariffs/{id}/periods", s.handleAdminAddTariffPeriod)
+	s.mux.HandleFunc("POST /admin/tariffs/{id}/periods/{periodId}/delete", s.handleAdminDeleteTariffPeriod)
 	s.mux.HandleFunc("POST /admin/tariffs/{id}/delete", s.handleAdminDeleteTariff)
 	s.mux.HandleFunc("POST /admin/tariffs/{id}/base-kwh", s.handleAdminUpdateTariffBase)
 	s.mux.HandleFunc("POST /admin/tariffs/{id}/tiers", s.handleAdminAddTariffTier)
@@ -751,6 +765,44 @@ func (s *Server) handleAdminCreateGeofence(w http.ResponseWriter, r *http.Reques
 	redirectMsgTab(w, r, "已添加地理围栏："+name, "tab-energy")
 }
 
+func (s *Server) handleAdminSaveGeofence(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.admin == nil {
+		http.Error(w, "admin store not configured", http.StatusServiceUnavailable)
+		return
+	}
+	id, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("id")), 10, 64)
+	name := strings.TrimSpace(r.FormValue("name"))
+	lat, err1 := strconv.ParseFloat(strings.TrimSpace(r.FormValue("center_lat")), 64)
+	lon, err2 := strconv.ParseFloat(strings.TrimSpace(r.FormValue("center_lon")), 64)
+	rad, err3 := strconv.ParseFloat(strings.TrimSpace(r.FormValue("radius_meters")), 64)
+	if name == "" || err1 != nil || err2 != nil || err3 != nil || rad <= 0 {
+		http.Error(w, "invalid geofence input", http.StatusBadRequest)
+		return
+	}
+	var planID *int64
+	if rawPlan := strings.TrimSpace(r.FormValue("tariff_plan_id")); rawPlan != "" {
+		if pid, perr := strconv.ParseInt(rawPlan, 10, 64); perr == nil && pid > 0 {
+			planID = &pid
+		}
+	}
+	if id > 0 {
+		if err := s.admin.UpdateGeofence(r.Context(), id, name, lat, lon, rad, planID); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		redirectMsgTab(w, r, "已保存地理围栏："+name, "tab-energy")
+		return
+	}
+	if _, err := s.admin.CreateCircleGeofence(r.Context(), name, lat, lon, rad, planID); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	redirectMsgTab(w, r, "已添加地理围栏："+name, "tab-energy")
+}
+
 func (s *Server) handleAdminNearbyStations(w http.ResponseWriter, r *http.Request) {
 	if _, _, ok := s.currentSession(r); !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
@@ -956,6 +1008,117 @@ func (s *Server) handleAdminDeleteTariff(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	redirectMsgTab(w, r, "已删除电价方案", "tab-energy")
+}
+
+func (s *Server) handleAdminDeleteTariffPeriod(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.admin == nil {
+		http.Error(w, "admin store not configured", http.StatusServiceUnavailable)
+		return
+	}
+	periodID, err := strconv.ParseInt(r.PathValue("periodId"), 10, 64)
+	if err != nil || periodID <= 0 {
+		http.Error(w, "invalid period id", http.StatusBadRequest)
+		return
+	}
+	if err := s.admin.DeleteTariffPeriod(r.Context(), periodID); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	redirectMsgTab(w, r, "已删除分时时段", "tab-energy")
+}
+
+type tariffSavePayload struct {
+	ID                int64   `json:"id"`
+	Name              string  `json:"name"`
+	Currency          string  `json:"currency"`
+	Description       string  `json:"description"`
+	AnnualTierBaseKWh float64 `json:"annual_tier_base_kwh"`
+	Periods           []struct {
+		Label       string  `json:"label"`
+		DayMask     int     `json:"day_mask"`
+		StartTime   string  `json:"start_time"`
+		EndTime     string  `json:"end_time"`
+		PricePerKWh float64 `json:"price_per_kwh"`
+	} `json:"periods"`
+	AnnualTiers []struct {
+		TierIndex int      `json:"tier_index"`
+		Label     string   `json:"label"`
+		MinKWh    float64  `json:"min_kwh"`
+		MaxKWh    *float64 `json:"max_kwh"`
+		PriceMode string   `json:"price_mode"`
+		Rate      float64  `json:"rate"`
+	} `json:"annual_tiers"`
+}
+
+func (s *Server) handleAdminSaveTariff(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.admin == nil {
+		http.Error(w, "admin store not configured", http.StatusServiceUnavailable)
+		return
+	}
+	raw := strings.TrimSpace(r.FormValue("payload"))
+	if raw == "" {
+		http.Error(w, "missing tariff payload", http.StatusBadRequest)
+		return
+	}
+	var in tariffSavePayload
+	if err := json.Unmarshal([]byte(raw), &in); err != nil {
+		http.Error(w, "invalid tariff JSON", http.StatusBadRequest)
+		return
+	}
+	rec := storage.TariffPlanRecord{
+		ID:                in.ID,
+		Name:              strings.TrimSpace(in.Name),
+		Currency:          strings.TrimSpace(in.Currency),
+		Description:       strings.TrimSpace(in.Description),
+		AnnualTierBaseKWh: in.AnnualTierBaseKWh,
+	}
+	for _, p := range in.Periods {
+		sMin, eMin, err := parseTimeWindow(p.StartTime, p.EndTime)
+		if err != nil {
+			http.Error(w, "invalid period time: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		mask := p.DayMask
+		if mask <= 0 || mask > 127 {
+			mask = 127
+		}
+		rec.Periods = append(rec.Periods, storage.TariffPeriodRecord{
+			Label:       strings.TrimSpace(p.Label),
+			DayMask:     mask,
+			StartMinute: sMin,
+			EndMinute:   eMin,
+			PricePerKWh: p.PricePerKWh,
+		})
+	}
+	for i, tr := range in.AnnualTiers {
+		idx := tr.TierIndex
+		if idx <= 0 {
+			idx = i + 1
+		}
+		rec.AnnualTiers = append(rec.AnnualTiers, storage.TariffAnnualTierRecord{
+			TierIndex: idx,
+			Label:     strings.TrimSpace(tr.Label),
+			MinKWh:    tr.MinKWh,
+			MaxKWh:    tr.MaxKWh,
+			PriceMode: strings.TrimSpace(tr.PriceMode),
+			Rate:      tr.Rate,
+		})
+	}
+	if _, err := s.admin.SaveTariffPlan(r.Context(), rec); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	msg := "已创建电价方案：" + rec.Name
+	if rec.ID > 0 {
+		msg = "已保存电价方案：" + rec.Name
+	}
+	redirectMsgTab(w, r, msg, "tab-energy")
 }
 
 func (s *Server) handleAdminUpdateTariffBase(w http.ResponseWriter, r *http.Request) {
@@ -1493,9 +1656,12 @@ func (s *Server) handleAdminSaveSettings(w http.ResponseWriter, r *http.Request)
 	}
 
 	quietHours := strings.TrimSpace(r.FormValue("quiet_hours"))
+	if qStart, qEnd := strings.TrimSpace(r.FormValue("quiet_start")), strings.TrimSpace(r.FormValue("quiet_end")); qStart != "" && qEnd != "" {
+		quietHours = qStart + "-" + qEnd
+	}
 	if quietHours != "" {
 		if _, _, ok := engine.ParseQuietHours(quietHours); !ok {
-			redirectMsgTab(w, r, "保存失败：夜间免打扰格式无效，请使用 HH:MM-HH:MM（如 00:00-06:00）", "tab-settings")
+			redirectMsgTab(w, r, "保存失败：夜间免打扰时段格式无效（HH:MM-HH:MM）", "tab-settings")
 			return
 		}
 	}
@@ -1648,6 +1814,53 @@ func parseHHMMMinute(s string) (int, error) {
 		return 0, fmt.Errorf("invalid minute %q", s)
 	}
 	return v, nil
+}
+
+// parseTimeWindow parses HH:MM start/end strings from native <input type="time"> controls.
+// "00:00"–"00:00" represents full-day 0..1440, and ending at "00:00" after a non-zero
+// start maps to midnight 24:00 (1440). Overnight windows (e.g. 22:00–07:00) stay intact.
+func parseTimeWindow(startStr, endStr string) (int, int, error) {
+	sMin, err := parseHHMMMinute(startStr)
+	if err != nil {
+		return 0, 0, err
+	}
+	eMin, err := parseHHMMMinute(endStr)
+	if err != nil {
+		return 0, 0, err
+	}
+	if sMin == 1440 {
+		sMin = 0
+	}
+	if eMin == 0 {
+		eMin = 1440
+	}
+	if sMin == eMin {
+		return 0, 0, fmt.Errorf("start and end time cannot match (%s)", startStr)
+	}
+	return sMin, eMin, nil
+}
+
+func formatDayMaskZH(mask int) string {
+	if mask <= 0 || mask == 127 {
+		return "每天"
+	}
+	if mask == 31 {
+		return "工作日"
+	}
+	if mask == 96 {
+		return "周末"
+	}
+	names := []string{"一", "二", "三", "四", "五", "六", "日"}
+	var picked []string
+	for i, n := range names {
+		if mask&(1<<uint(i)) != 0 {
+			picked = append(picked, n)
+		}
+	}
+	if len(picked) == 0 {
+		return "每天"
+	}
+	return "周" + strings.Join(picked, "、")
 }
 
 func (s *Server) handleListVehicles(w http.ResponseWriter, r *http.Request) {

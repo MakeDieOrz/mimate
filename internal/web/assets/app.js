@@ -247,7 +247,61 @@
       });
   }
 
-  // 6. Native <dialog> confirmation for destructive actions + light-dismiss fallback.
+  // 6. Native <dialog> helper with top-layer exit animation fallback.
+  let supportsDisplayTransition;
+  const canTransitionDisplay = () => {
+    if (supportsDisplayTransition !== undefined) return supportsDisplayTransition;
+    if (!window.CSS?.supports?.("transition-behavior", "allow-discrete") || !document.body) {
+      return false;
+    }
+    const probe = document.createElement("div");
+    probe.style.cssText = "transition: display 1s allow-discrete !important; display: block;";
+    document.body.appendChild(probe);
+    getComputedStyle(probe).display;
+    probe.style.display = "none";
+    supportsDisplayTransition = getComputedStyle(probe).display === "block";
+    probe.remove();
+    return supportsDisplayTransition;
+  };
+  const supportsTopLayerExit = () =>
+    Boolean(window.CSS?.supports?.("overlay", "auto") && canTransitionDisplay());
+
+  const closeTopLayer = async (dialog, returnVal) => {
+    if (!dialog || !dialog.open) return;
+    if (!supportsTopLayerExit()) {
+      dialog.setAttribute("data-closing", "");
+      const anims = dialog.getAnimations ? dialog.getAnimations({ subtree: true }) : [];
+      if (anims.length > 0) {
+        await Promise.race([
+          Promise.allSettled(anims.map((a) => a.finished)),
+          new Promise((r) => setTimeout(r, 400)),
+        ]);
+      }
+      if (!dialog.hasAttribute("data-closing")) return;
+      dialog.removeAttribute("data-closing");
+    }
+    dialog.close(returnVal);
+  };
+
+  for (const dlg of document.querySelectorAll("dialog")) {
+    dlg.addEventListener("cancel", (e) => {
+      if (dlg.getAttribute("closedby") === "none") {
+        e.preventDefault();
+        return;
+      }
+      e.preventDefault();
+      closeTopLayer(dlg, "cancel");
+    });
+  }
+
+  for (const btn of document.querySelectorAll("[data-close-modal]")) {
+    btn.addEventListener("click", () => {
+      const dlg = document.getElementById(btn.dataset.closeModal);
+      if (dlg) closeTopLayer(dlg, "cancel");
+    });
+  }
+
+  // Native <dialog> confirmation for destructive actions + light-dismiss fallback.
   const confirmDialog = document.getElementById("confirm-dialog");
   const confirmDesc = document.getElementById("confirm-message");
   let pendingForm = null;
@@ -269,7 +323,7 @@
       });
       confirmDialog.addEventListener("pointerup", (e) => {
         if (pressedOutside && isOutside(e, confirmDialog)) {
-          confirmDialog.close("cancel");
+          closeTopLayer(confirmDialog, "cancel");
         }
       });
     }
@@ -295,12 +349,384 @@
         e.preventDefault();
         pendingForm = form;
         if (confirmDesc) {
-          confirmDesc.textContent =
-            form.dataset.confirm || "确定要执行此删除操作吗？";
+          confirmDesc.textContent = form.dataset.confirm || "确定继续吗？";
         }
         confirmDialog.showModal();
       });
     }
+  }
+
+  // Quiet-hours native <input type="time"> wiring inside Settings.
+  const quietHidden = document.getElementById("cfg-quiet-hidden");
+  const quietStart = document.getElementById("cfg-quiet-start");
+  const quietEnd = document.getElementById("cfg-quiet-end");
+  const quietClear = document.getElementById("cfg-quiet-clear");
+  if (quietHidden && quietStart && quietEnd) {
+    const parts = (quietHidden.value || "").split("-");
+    if (parts.length === 2) {
+      quietStart.value = parts[0].trim();
+      quietEnd.value = parts[1].trim();
+    }
+    const syncQuiet = () => {
+      quietHidden.value =
+        quietStart.value && quietEnd.value ? `${quietStart.value}-${quietEnd.value}` : "";
+    };
+    quietStart.addEventListener("change", syncQuiet);
+    quietEnd.addEventListener("change", syncQuiet);
+    if (quietClear) {
+      quietClear.addEventListener("click", () => {
+        quietStart.value = "";
+        quietEnd.value = "";
+        quietHidden.value = "";
+      });
+    }
+  }
+
+  // Vehicle edit modal controller.
+  const vehModal = document.getElementById("vehicle-modal");
+  const vehForm = document.getElementById("vehicle-form");
+  const vehName = document.getElementById("veh-name");
+  const vehCap = document.getElementById("veh-cap");
+  const vehEnabled = document.getElementById("veh-enabled");
+  if (vehModal && vehForm) {
+    for (const btn of document.querySelectorAll("[data-edit-vehicle]")) {
+      btn.addEventListener("click", () => {
+        let data = {};
+        try {
+          data = JSON.parse(btn.dataset.editVehicle || "{}");
+        } catch {
+          return;
+        }
+        vehForm.action = `/admin/vehicles/${data.id}/settings`;
+        if (vehName) vehName.value = data.display_name || "";
+        if (vehCap) vehCap.value = data.battery_capacity_kwh ? Number(data.battery_capacity_kwh).toFixed(1) : "";
+        if (vehEnabled) vehEnabled.checked = data.enabled !== false;
+        vehModal.showModal();
+      });
+    }
+  }
+
+  // Tariff plan create/edit modal controller (time pickers + visual weekday pills + templates).
+  const tfModal = document.getElementById("tariff-modal");
+  const tfForm = document.getElementById("tariff-form");
+  const tfTitle = document.getElementById("tariff-modal-title");
+  const tfPayload = document.getElementById("tariff-payload");
+  const tfID = document.getElementById("tf-id");
+  const tfName = document.getElementById("tf-name");
+  const tfCur = document.getElementById("tf-cur");
+  const tfDesc = document.getElementById("tf-desc");
+  const tfBaseKWh = document.getElementById("tf-base-kwh");
+  const tfPeriodsList = document.getElementById("tf-periods-list");
+  const tfTiersList = document.getElementById("tf-tiers-list");
+  const tfTiersDetails = document.getElementById("tf-tiers-details");
+
+  const minToHHMM = (min) => {
+    const m = Math.max(0, Math.min(1440, parseInt(min, 10) || 0));
+    if (m === 1440) return "00:00";
+    const h = String(Math.floor(m / 60)).padStart(2, "0");
+    const mm = String(m % 60).padStart(2, "0");
+    return `${h}:${mm}`;
+  };
+
+  if (tfModal && tfForm && tfPeriodsList && tfTiersList) {
+    const dayLabels = ["一", "二", "三", "四", "五", "六", "日"];
+    const makePeriodRow = (p = {}) => {
+      const row = document.createElement("div");
+      row.className = "editor-row";
+
+      const top = document.createElement("div");
+      top.className = "editor-row-grid";
+
+      const lblWrap = document.createElement("label");
+      lblWrap.className = "mini-field";
+      const lblText = document.createElement("span");
+      lblText.textContent = "标签";
+      const lblInput = document.createElement("input");
+      lblInput.type = "text";
+      lblInput.setAttribute("list", "tariff-label-list");
+      lblInput.dataset.field = "label";
+      lblInput.placeholder = "谷/平/峰";
+      lblInput.value = p.label || "";
+      lblInput.required = true;
+      lblWrap.append(lblText, lblInput);
+
+      const startWrap = document.createElement("label");
+      startWrap.className = "mini-field";
+      const startText = document.createElement("span");
+      startText.textContent = "开始";
+      const startInput = document.createElement("input");
+      startInput.type = "time";
+      startInput.dataset.field = "start_time";
+      startInput.value = p.start_time || (typeof p.StartMinute === "number" ? minToHHMM(p.StartMinute) : "00:00");
+      startInput.required = true;
+      startWrap.append(startText, startInput);
+
+      const endWrap = document.createElement("label");
+      endWrap.className = "mini-field";
+      const endText = document.createElement("span");
+      endText.textContent = "结束";
+      const endInput = document.createElement("input");
+      endInput.type = "time";
+      endInput.dataset.field = "end_time";
+      endInput.value = p.end_time || (typeof p.EndMinute === "number" ? minToHHMM(p.EndMinute) : "07:00");
+      endInput.required = true;
+      endWrap.append(endText, endInput);
+
+      const priceWrap = document.createElement("label");
+      priceWrap.className = "mini-field";
+      const priceText = document.createElement("span");
+      priceText.textContent = "单价(¥/kWh)";
+      const priceInput = document.createElement("input");
+      priceInput.type = "number";
+      priceInput.step = "0.0001";
+      priceInput.min = "0";
+      priceInput.inputMode = "decimal";
+      priceInput.dataset.field = "price_per_kwh";
+      priceInput.value = typeof p.PricePerKWh === "number" ? String(p.PricePerKWh) : (p.price_per_kwh !== undefined ? String(p.price_per_kwh) : "0.30");
+      priceInput.required = true;
+      priceWrap.append(priceText, priceInput);
+
+      const rmBtn = document.createElement("button");
+      rmBtn.type = "button";
+      rmBtn.className = "btn-icon btn-icon-danger";
+      rmBtn.setAttribute("aria-label", "删除时段");
+      rmBtn.textContent = "×";
+      rmBtn.addEventListener("click", () => row.remove());
+
+      top.append(lblWrap, startWrap, endWrap, priceWrap, rmBtn);
+
+      const dayRow = document.createElement("div");
+      dayRow.className = "day-row";
+      const pills = document.createElement("div");
+      pills.className = "day-pills";
+      const mask = p.DayMask > 0 ? p.DayMask : (p.day_mask > 0 ? p.day_mask : 127);
+      const boxes = [];
+      for (let i = 0; i < 7; i++) {
+        const bit = 1 << i;
+        const l = document.createElement("label");
+        l.className = "day-pill";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = String(bit);
+        cb.checked = (mask & bit) !== 0;
+        const s = document.createElement("span");
+        s.textContent = dayLabels[i];
+        l.append(cb, s);
+        pills.append(l);
+        boxes.push(cb);
+      }
+      const setMask = (m) => {
+        boxes.forEach((cb, i) => {
+          cb.checked = (m & (1 << i)) !== 0;
+        });
+      };
+      const quick = document.createElement("div");
+      quick.className = "day-quick";
+      for (const [label, m] of [["每天", 127], ["工作日", 31], ["周末", 96]]) {
+        const qb = document.createElement("button");
+        qb.type = "button";
+        qb.className = "link-btn";
+        qb.textContent = label;
+        qb.addEventListener("click", () => setMask(m));
+        quick.append(qb);
+      }
+      dayRow.append(pills, quick);
+      row.append(top, dayRow);
+      return row;
+    };
+
+    const makeTierRow = (t = {}, idxFallback = 1) => {
+      const row = document.createElement("div");
+      row.className = "editor-row editor-row-grid-tier";
+
+      const lblWrap = document.createElement("label");
+      lblWrap.className = "mini-field";
+      const lt = document.createElement("span");
+      lt.textContent = "档位";
+      const li = document.createElement("input");
+      li.type = "text";
+      li.dataset.field = "label";
+      li.placeholder = `第${idxFallback}档`;
+      li.value = t.Label || t.label || `第${idxFallback}档`;
+      li.required = true;
+      lblWrap.append(lt, li);
+
+      const minWrap = document.createElement("label");
+      minWrap.className = "mini-field";
+      const mint = document.createElement("span");
+      mint.textContent = "起(kWh)";
+      const mini = document.createElement("input");
+      mini.type = "number";
+      mini.step = "1";
+      mini.min = "0";
+      mini.dataset.field = "min_kwh";
+      mini.value = String(t.MinKWh ?? t.min_kwh ?? 0);
+      mini.required = true;
+      minWrap.append(mint, mini);
+
+      const maxWrap = document.createElement("label");
+      maxWrap.className = "mini-field";
+      const maxt = document.createElement("span");
+      maxt.textContent = "止(空为不限)";
+      const maxi = document.createElement("input");
+      maxi.type = "number";
+      maxi.step = "1";
+      maxi.min = "1";
+      maxi.dataset.field = "max_kwh";
+      maxi.value = t.MaxKWh != null ? String(t.MaxKWh) : (t.max_kwh != null ? String(t.max_kwh) : "");
+      maxWrap.append(maxt, maxi);
+
+      const modeWrap = document.createElement("label");
+      modeWrap.className = "mini-field";
+      const modet = document.createElement("span");
+      modet.textContent = "模式";
+      const modei = document.createElement("select");
+      modei.dataset.field = "price_mode";
+      for (const [val, txt] of [["surcharge", "叠加加价"], ["override", "固定单价"]]) {
+        const opt = document.createElement("option");
+        opt.value = val;
+        opt.textContent = txt;
+        modei.append(opt);
+      }
+      modei.value = t.PriceMode || t.price_mode || "surcharge";
+      modeWrap.append(modet, modei);
+
+      const rateWrap = document.createElement("label");
+      rateWrap.className = "mini-field";
+      const ratet = document.createElement("span");
+      ratet.textContent = "金额(¥/kWh)";
+      const ratei = document.createElement("input");
+      ratei.type = "number";
+      ratei.step = "0.0001";
+      ratei.dataset.field = "rate";
+      ratei.value = String(t.Rate ?? t.rate ?? 0);
+      ratei.required = true;
+      rateWrap.append(ratet, ratei);
+
+      const rmBtn = document.createElement("button");
+      rmBtn.type = "button";
+      rmBtn.className = "btn-icon btn-icon-danger";
+      rmBtn.setAttribute("aria-label", "删除档位");
+      rmBtn.textContent = "×";
+      rmBtn.addEventListener("click", () => row.remove());
+
+      row.append(lblWrap, minWrap, maxWrap, modeWrap, rateWrap, rmBtn);
+      return row;
+    };
+
+    const openTariffModal = (plan = null) => {
+      tfPeriodsList.replaceChildren();
+      tfTiersList.replaceChildren();
+      if (plan) {
+        if (tfTitle) tfTitle.textContent = "编辑电价方案";
+        if (tfID) tfID.value = String(plan.ID || plan.id || 0);
+        if (tfName) tfName.value = plan.Name || plan.name || "";
+        if (tfCur) tfCur.value = plan.Currency || plan.currency || "CNY";
+        if (tfDesc) tfDesc.value = plan.Description || plan.description || "";
+        if (tfBaseKWh) tfBaseKWh.value = String(plan.AnnualTierBaseKWh ?? plan.annual_tier_base_kwh ?? 0);
+        for (const p of plan.Periods || plan.periods || []) {
+          tfPeriodsList.append(makePeriodRow(p));
+        }
+        const tiers = plan.AnnualTiers || plan.annual_tiers || [];
+        for (let i = 0; i < tiers.length; i++) {
+          tfTiersList.append(makeTierRow(tiers[i], tiers[i].TierIndex || i + 1));
+        }
+        if (tfTiersDetails) tfTiersDetails.open = tiers.length > 0;
+      } else {
+        if (tfTitle) tfTitle.textContent = "新建电价方案";
+        if (tfID) tfID.value = "";
+        if (tfName) tfName.value = "";
+        if (tfCur) tfCur.value = "CNY";
+        if (tfDesc) tfDesc.value = "";
+        if (tfBaseKWh) tfBaseKWh.value = "0";
+        tfPeriodsList.append(makePeriodRow({ label: "谷", start_time: "00:00", end_time: "07:00", price_per_kwh: 0.30, day_mask: 127 }));
+        tfPeriodsList.append(makePeriodRow({ label: "峰", start_time: "07:00", end_time: "23:00", price_per_kwh: 0.60, day_mask: 127 }));
+        tfPeriodsList.append(makePeriodRow({ label: "谷", start_time: "23:00", end_time: "00:00", price_per_kwh: 0.30, day_mask: 127 }));
+        if (tfTiersDetails) tfTiersDetails.open = false;
+      }
+      tfModal.showModal();
+    };
+
+    const newTariffBtn = document.getElementById("open-tariff-new");
+    if (newTariffBtn) newTariffBtn.addEventListener("click", () => openTariffModal(null));
+    for (const btn of document.querySelectorAll("[data-edit-tariff]")) {
+      btn.addEventListener("click", () => {
+        try {
+          openTariffModal(JSON.parse(btn.dataset.editTariff || "{}"));
+        } catch {
+          // ignore malformed payload
+        }
+      });
+    }
+    const addPeriodBtn = document.getElementById("tf-add-period");
+    if (addPeriodBtn) {
+      addPeriodBtn.addEventListener("click", () => {
+        tfPeriodsList.append(makePeriodRow({ label: "平", start_time: "08:00", end_time: "18:00", price_per_kwh: 0.50, day_mask: 127 }));
+      });
+    }
+    const presetTOU = document.getElementById("tf-preset-tou");
+    if (presetTOU) {
+      presetTOU.addEventListener("click", () => {
+        tfPeriodsList.replaceChildren(
+          makePeriodRow({ label: "谷", start_time: "00:00", end_time: "07:00", price_per_kwh: 0.30, day_mask: 127 }),
+          makePeriodRow({ label: "峰", start_time: "07:00", end_time: "23:00", price_per_kwh: 0.60, day_mask: 127 }),
+          makePeriodRow({ label: "谷", start_time: "23:00", end_time: "00:00", price_per_kwh: 0.30, day_mask: 127 })
+        );
+      });
+    }
+    const presetFlat = document.getElementById("tf-preset-flat");
+    if (presetFlat) {
+      presetFlat.addEventListener("click", () => {
+        tfPeriodsList.replaceChildren(
+          makePeriodRow({ label: "平", start_time: "00:00", end_time: "00:00", price_per_kwh: 0.50, day_mask: 127 })
+        );
+      });
+    }
+    const addTierBtn = document.getElementById("tf-add-tier");
+    if (addTierBtn) {
+      addTierBtn.addEventListener("click", () => {
+        const idx = tfTiersList.children.length + 1;
+        tfTiersList.append(makeTierRow({ label: `第${idx}档`, min_kwh: 0, price_mode: "surcharge", rate: 0 }, idx));
+      });
+    }
+
+    tfForm.addEventListener("submit", () => {
+      const periods = Array.from(tfPeriodsList.children).map((row) => {
+        let mask = 0;
+        for (const cb of row.querySelectorAll('.day-pills input[type="checkbox"]')) {
+          if (cb.checked) mask |= parseInt(cb.value, 10) || 0;
+        }
+        return {
+          label: row.querySelector('[data-field="label"]')?.value.trim() || "",
+          start_time: row.querySelector('[data-field="start_time"]')?.value || "00:00",
+          end_time: row.querySelector('[data-field="end_time"]')?.value || "00:00",
+          price_per_kwh: parseFloat(row.querySelector('[data-field="price_per_kwh"]')?.value || "0") || 0,
+          day_mask: mask > 0 ? mask : 127,
+        };
+      });
+      const annualTiers = Array.from(tfTiersList.children).map((row, idx) => {
+        const rawMax = row.querySelector('[data-field="max_kwh"]')?.value.trim() || "";
+        return {
+          tier_index: idx + 1,
+          label: row.querySelector('[data-field="label"]')?.value.trim() || `第${idx + 1}档`,
+          min_kwh: parseFloat(row.querySelector('[data-field="min_kwh"]')?.value || "0") || 0,
+          max_kwh: rawMax === "" ? null : parseFloat(rawMax),
+          price_mode: row.querySelector('[data-field="price_mode"]')?.value || "surcharge",
+          rate: parseFloat(row.querySelector('[data-field="rate"]')?.value || "0") || 0,
+        };
+      });
+      if (tfPayload) {
+        tfPayload.value = JSON.stringify({
+          id: parseInt(tfID?.value || "0", 10) || 0,
+          name: tfName?.value.trim() || "",
+          currency: tfCur?.value.trim() || "CNY",
+          description: tfDesc?.value.trim() || "",
+          annual_tier_base_kwh: parseFloat(tfBaseKWh?.value || "0") || 0,
+          periods,
+          annual_tiers: annualTiers,
+        });
+      }
+    });
   }
 
   // 7. Prevent accidental double POST submission once form passes native validation.
@@ -758,8 +1184,77 @@
     if (lonInput) lonInput.addEventListener("change", syncFromInputs);
 
     window.addEventListener("resize", () => {
-      if (!document.getElementById("tab-energy")?.hidden) renderMap();
+      if (geofenceModal?.open) renderMap();
     });
+
+    const geofenceModal = document.getElementById("geofence-modal");
+    const geoModalTitle = document.getElementById("geo-modal-title");
+    const geoIDInput = document.getElementById("geo-id");
+    const geoPlanSelect = document.getElementById("geo-plan");
+
+    const openGeofenceModal = (fence = null, triggerNearby = false) => {
+      if (!geofenceModal) return;
+      if (fence) {
+        if (geoModalTitle) geoModalTitle.textContent = "编辑围栏";
+        if (geoIDInput) geoIDInput.value = String(fence.ID || fence.id || "");
+        if (nameInput) nameInput.value = fence.Name || fence.name || "";
+        const radVal = Math.round(fence.RadiusMeters || fence.radius_meters || 150);
+        if (radInput) radInput.value = String(radVal);
+        if (radSlider) radSlider.value = String(Math.max(50, Math.min(1000, radVal)));
+        if (geoPlanSelect) geoPlanSelect.value = fence.TariffPlanID ? String(fence.TariffPlanID) : "";
+        const la = Number(fence.CenterLat ?? fence.center_lat);
+        const lo = Number(fence.CenterLon ?? fence.center_lon);
+        if (Number.isFinite(la) && Number.isFinite(lo)) {
+          selectedLat = la;
+          selectedLon = lo;
+          centerLat = la;
+          centerLon = lo;
+          zoom = 16;
+          if (latInput) latInput.value = la.toFixed(6);
+          if (lonInput) lonInput.value = lo.toFixed(6);
+        }
+      } else {
+        if (geoModalTitle) geoModalTitle.textContent = "新建围栏";
+        if (geoIDInput) geoIDInput.value = "";
+        if (nameInput) nameInput.value = "";
+        if (radInput) radInput.value = "150";
+        if (radSlider) radSlider.value = "150";
+        if (geoPlanSelect) geoPlanSelect.value = "";
+        if (cfg.hasVehicle) {
+          selectedLat = cfg.vehicleLat;
+          selectedLon = cfg.vehicleLon;
+          centerLat = cfg.vehicleLat;
+          centerLon = cfg.vehicleLon;
+          zoom = 15;
+          if (latInput) latInput.value = cfg.vehicleLat.toFixed(6);
+          if (lonInput) lonInput.value = cfg.vehicleLon.toFixed(6);
+        } else {
+          selectedLat = null;
+          selectedLon = null;
+          if (latInput) latInput.value = "";
+          if (lonInput) lonInput.value = "";
+        }
+      }
+      geofenceModal.showModal();
+      requestAnimationFrame(() => {
+        renderMap();
+        if (triggerNearby && findStationsBtn) findStationsBtn.click();
+      });
+    };
+
+    const newFenceBtn = document.getElementById("open-geofence-new");
+    if (newFenceBtn) newFenceBtn.addEventListener("click", () => openGeofenceModal(null, false));
+    const nearbyFenceBtn = document.getElementById("open-geofence-stations");
+    if (nearbyFenceBtn) nearbyFenceBtn.addEventListener("click", () => openGeofenceModal(null, true));
+    for (const btn of document.querySelectorAll("[data-edit-geofence]")) {
+      btn.addEventListener("click", () => {
+        try {
+          openGeofenceModal(JSON.parse(btn.dataset.editGeofence || "{}"), false);
+        } catch {
+          // ignore malformed payload
+        }
+      });
+    }
 
     // Quick-create geofence from any charging record that has WGS-84 coordinates.
     for (const btn of document.querySelectorAll("[data-pick-geofence]")) {
@@ -767,18 +1262,15 @@
         const la = parseFloat(btn.dataset.lat || "");
         const lo = parseFloat(btn.dataset.lon || "");
         if (!Number.isFinite(la) || !Number.isFinite(lo)) return;
-        const energyTab = document.getElementById("t-energy");
-        if (energyTab) energyTab.click();
-        if (nameInput && !nameInput.value.trim() && btn.dataset.name) {
-          nameInput.value = btn.dataset.name;
-        }
-        setSelection(la, lo, true, 16);
-        mapEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        openGeofenceModal({
+          ID: "",
+          Name: btn.dataset.name || "",
+          CenterLat: la,
+          CenterLon: lo,
+          RadiusMeters: 150,
+          TariffPlanID: null,
+        }, false);
       });
-    }
-
-    if (!document.getElementById("tab-energy")?.hidden) {
-      renderMap();
     }
 
     // Nearby Xiaomi supercharger / public charging station discovery & auto TOU preset.

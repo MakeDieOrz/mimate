@@ -95,31 +95,16 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**Drives**: Trip count, distance, average consumption, and assisted driving mileage within the selected time range. **Click any `ID` below to open `03 · Trip Detail`.**",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 201,
       "panels": [],
-      "title": "🛣️ Driving Overview",
+      "title": "Driving Overview",
       "type": "row"
     },
     {
@@ -346,7 +331,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Daily distance bars (left km) with avg consumption line (right kWh/100km)",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -454,7 +439,7 @@
           "refId": "A"
         }
       ],
-      "title": "Daily Distance (Bars) \u0026 Avg Consumption (Line)",
+      "title": "Daily Distance \u0026 Consumption",
       "type": "timeseries"
     },
     {
@@ -467,7 +452,7 @@
       },
       "id": 202,
       "panels": [],
-      "title": "🕒 Time Patterns \u0026 Records",
+      "title": "Patterns \u0026 Top Drives",
       "type": "row"
     },
     {
@@ -475,7 +460,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Dual Y-axis: distance (left km) \u0026 trip count (right)",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -567,7 +552,7 @@
           "refId": "A"
         }
       ],
-      "title": "Trips by Hour of Day (0-23h CST)",
+      "title": "Drives by Hour (0-23h)",
       "type": "barchart"
     },
     {
@@ -575,7 +560,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Dual Y-axis: distance (left km) \u0026 avg consumption (right kWh/100km)",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -667,7 +652,7 @@
           "refId": "A"
         }
       ],
-      "title": "Distance \u0026 Consumption by Weekday",
+      "title": "Drives by Weekday",
       "type": "barchart"
     },
     {
@@ -1008,5 +993,5 @@
   "timezone": "browser",
   "title": "02 · Drives",
   "uid": "mimate-en-02-drives",
-  "version": 11
+  "version": 12
 }

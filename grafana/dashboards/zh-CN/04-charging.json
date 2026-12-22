@@ -95,26 +95,11 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**充电与费用**：按日统计充电量，并按**充电桩 / 地理围栏 / 超充站来源**拆解占比（家充桩电表与官方订单自动对账）。**点击表格任意「ID」可进入 `05 · 充电详情` 查看账单明细与实时曲线。**",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "所选时间范围内的充电记录数",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -128,7 +113,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 2,
       "options": {
@@ -326,7 +311,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "左轴柱状为每日有效充电电量（kWh），右轴折线为当日充电费用（¥）",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -434,7 +419,7 @@
           "refId": "A"
         }
       ],
-      "title": "每日充电电量 (柱) 与费用 (线)",
+      "title": "每日充电量与费用",
       "type": "timeseries"
     },
     {
@@ -498,7 +483,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "双坐标轴：左轴充电量（kWh），右轴充电次数，检验是否集中在夜间谷电时段",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -590,7 +575,7 @@
           "refId": "A"
         }
       ],
-      "title": "按小时充电启动分布 (0–23h · CST)",
+      "title": "充电启动时段 (0–23h)",
       "type": "barchart"
     },
     {
@@ -879,5 +864,5 @@
   "timezone": "browser",
   "title": "04 · 充电与费用",
   "uid": "mimate-04-charging",
-  "version": 11
+  "version": 12
 }

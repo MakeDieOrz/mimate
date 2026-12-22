@@ -95,26 +95,11 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**Charging**: Daily charging energy and breakdown by **charger / geofence / station origin** (auto-reconciled with wallbox meter and public orders). **Click any `ID` below for `05 · Charging Detail`.**",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Sessions in range",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -128,7 +113,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 2,
       "options": {
@@ -326,7 +311,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Daily energy bars (left kWh) with daily cost line (right CNY)",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -434,7 +419,7 @@
           "refId": "A"
         }
       ],
-      "title": "Daily Charging Energy (Bars) \u0026 Cost (Line)",
+      "title": "Daily Energy \u0026 Cost",
       "type": "timeseries"
     },
     {
@@ -498,7 +483,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Dual Y-axis: energy (left kWh) \u0026 session count (right)",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -590,7 +575,7 @@
           "refId": "A"
         }
       ],
-      "title": "Charging Start Hour (0-23h CST)",
+      "title": "Charging Start Hour (0-23h)",
       "type": "barchart"
     },
     {
@@ -879,5 +864,5 @@
   "timezone": "browser",
   "title": "04 · Charging",
   "uid": "mimate-en-04-charging",
-  "version": 11
+  "version": 12
 }

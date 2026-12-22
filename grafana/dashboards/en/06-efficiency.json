@@ -95,31 +95,16 @@
   ],
   "panels": [
     {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "**Efficiency \u0026 AD**: **30-day daily assisted vs manual driving \u0026 AD ratio**, monthly consumption, **monthly energy breakdown (Drive / HVAC / Device / Other)**, and HNOA / CNOA / LCC / ACC tier breakdown.",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
-    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 601,
       "panels": [],
-      "title": "⚡ Energy Consumption Analysis",
+      "title": "Energy Consumption",
       "type": "row"
     },
     {
@@ -963,7 +948,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "From Xiaomi cloud getVehicleAdPeriodData dayAdData",
+      "description": "",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -1043,7 +1028,7 @@
           "refId": "A"
         }
       ],
-      "title": "Daily Assisted Driving Detail (30d)",
+      "title": "Daily Assisted Driving (30d)",
       "type": "table"
     },
     {
@@ -1122,5 +1107,5 @@
   "timezone": "browser",
   "title": "06 · Efficiency \u0026 AD",
   "uid": "mimate-en-06-efficiency",
-  "version": 11
+  "version": 12
 }
