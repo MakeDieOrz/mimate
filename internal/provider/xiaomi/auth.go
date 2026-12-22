@@ -295,6 +295,7 @@ func (c *Client) ExchangePassToken(ctx context.Context, creds provider.AccountCr
 // PassportSession retains cookies across a two-step SMS login flow.
 type PassportSession struct {
 	Context       string
+	IdentityBase  string
 	DeviceID      string
 	DeviceProfile string
 	passportUA    string
@@ -458,14 +459,18 @@ func (c *Client) LoginStartWithProfile(ctx context.Context, username, password, 
 		return ps, provider.LoginChallenge{NeedCode: false}, nil
 	}
 
-	// Step 2b: Visit notificationUrl (up to 3 allowlisted hops) to obtain identity_session cookie.
-	parsed, err := c.followAllowlistedGETWithUA(ctx, hc, step2.NotificationURL, 3, nil, prof.PassportUA)
+	// Step 2b: Visit notificationUrl (up to 5 allowlisted hops) to obtain identity_session cookie.
+	notifURL := step2.NotificationURL
+	if strings.HasPrefix(notifURL, "/") && !strings.HasPrefix(notifURL, "//") {
+		notifURL = c.accountBase + notifURL
+	}
+	parsed, err := c.followAllowlistedGETWithUA(ctx, hc, notifURL, 5, nil, prof.PassportUA)
 	if err != nil {
 		return nil, provider.LoginChallenge{}, err
 	}
 	verifyCtx := parsed.Query().Get("context")
 	if verifyCtx == "" {
-		if orig, perr := url.Parse(step2.NotificationURL); perr == nil {
+		if orig, perr := url.Parse(notifURL); perr == nil {
 			verifyCtx = orig.Query().Get("context")
 		}
 	}
@@ -473,13 +478,25 @@ func (c *Client) LoginStartWithProfile(ctx context.Context, username, password, 
 		return nil, provider.LoginChallenge{}, fmt.Errorf("%w: missing verification context", ErrInvalidResponse)
 	}
 
+	identityBase := c.accountBase
+	if parsed != nil && parsed.Scheme != "" && parsed.Host != "" {
+		candidate := parsed.Scheme + "://" + parsed.Host
+		if candidate != c.accountBase {
+			identityBase = candidate
+			jar.SetCookies(&url.URL{Scheme: parsed.Scheme, Host: parsed.Host, Path: "/"}, []*http.Cookie{
+				{Name: "deviceId", Value: deviceID, Path: "/"},
+				{Name: "sdkVersion", Value: prof.SDKVersion, Path: "/"},
+			})
+		}
+	}
+
 	// Step 2c: Warm up identity/list and verifyPhone(_flag=4) as expected by Xiaomi Passport.
 	listURL := fmt.Sprintf("%s/identity/list?sid=%s&supportedMask=0&_locale=zh_CN&context=%s",
-		c.accountBase, ServiceID, url.QueryEscape(verifyCtx))
+		identityBase, ServiceID, url.QueryEscape(verifyCtx))
 	if err := c.drainGETWithUA(ctx, hc, listURL, prof.PassportUA); err != nil {
 		return nil, provider.LoginChallenge{}, err
 	}
-	vp4URL := fmt.Sprintf("%s/identity/auth/verifyPhone?_flag=4&_json=true", c.accountBase)
+	vp4URL := fmt.Sprintf("%s/identity/auth/verifyPhone?_flag=4&_json=true", identityBase)
 	if err := c.drainGETWithUA(ctx, hc, vp4URL, prof.PassportUA); err != nil {
 		return nil, provider.LoginChallenge{}, err
 	}
@@ -487,7 +504,7 @@ func (c *Client) LoginStartWithProfile(ctx context.Context, username, password, 
 	// Step 2d: Request SMS verification ticket.
 	sendForm := url.Values{"retry": {"0"}, "icode": {""}, "_json": {"true"}}
 	sendURL := fmt.Sprintf("%s/identity/auth/sendPhoneTicket?sid=%s&context=%s&_locale=zh_CN",
-		c.accountBase, ServiceID, url.QueryEscape(verifyCtx))
+		identityBase, ServiceID, url.QueryEscape(verifyCtx))
 	sendReq, err := http.NewRequestWithContext(ctx, http.MethodPost, sendURL, strings.NewReader(sendForm.Encode()))
 	if err != nil {
 		return nil, provider.LoginChallenge{}, err
@@ -522,6 +539,7 @@ func (c *Client) LoginStartWithProfile(ctx context.Context, username, password, 
 
 	return &PassportSession{
 		Context:       verifyCtx,
+		IdentityBase:  identityBase,
 		DeviceID:      deviceID,
 		DeviceProfile: prof.Name,
 		passportUA:    prof.PassportUA,
@@ -549,8 +567,12 @@ func (c *Client) LoginVerifySMS(ctx context.Context, ps *PassportSession, code, 
 	}
 	profName := NormalizeDeviceProfile(ps.DeviceProfile)
 
+	identityBase := ps.IdentityBase
+	if identityBase == "" {
+		identityBase = c.accountBase
+	}
 	verifyURL := fmt.Sprintf("%s/identity/auth/verifyPhone?_flag=8&_json=true&sid=%s&context=%s&mask=0&_locale=zh_CN",
-		c.accountBase, ServiceID, url.QueryEscape(ps.Context))
+		identityBase, ServiceID, url.QueryEscape(ps.Context))
 	form := url.Values{
 		"_flag":  {"8"},
 		"ticket": {code},
@@ -598,19 +620,27 @@ func (c *Client) LoginVerifySMS(ctx context.Context, ps *PassportSession, code, 
 	passToken := collected["passToken"]
 	userID := collected["userId"]
 	cUserID := collected["cUserId"]
-	for _, ck := range ps.client.Jar.Cookies(u) {
-		switch ck.Name {
-		case "passToken":
-			if ck.Value != "" {
-				passToken = ck.Value
-			}
-		case "userId":
-			if ck.Value != "" {
-				userID = ck.Value
-			}
-		case "cUserId":
-			if ck.Value != "" {
-				cUserID = ck.Value
+	cookieURLs := []*url.URL{u}
+	if identityBase != c.accountBase {
+		if iu, ierr := url.Parse(identityBase); ierr == nil {
+			cookieURLs = append(cookieURLs, iu)
+		}
+	}
+	for _, cu := range cookieURLs {
+		for _, ck := range ps.client.Jar.Cookies(cu) {
+			switch ck.Name {
+			case "passToken":
+				if ck.Value != "" {
+					passToken = ck.Value
+				}
+			case "userId":
+				if ck.Value != "" {
+					userID = ck.Value
+				}
+			case "cUserId":
+				if ck.Value != "" {
+					cUserID = ck.Value
+				}
 			}
 		}
 	}

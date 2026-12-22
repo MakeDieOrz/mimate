@@ -454,6 +454,26 @@ func TestStripHTML(t *testing.T) {
 	}
 }
 
+func TestValidateAllowedURLIdentityHostsAndFragment(t *testing.T) {
+	c := NewClient()
+	u, err := c.validateAllowedURL("https://cn.account.xiaomi.com/fe/service/identity/authStart?context=abc#step1")
+	if err != nil {
+		t.Fatalf("expected official identity host with fragment allowed, got %v", err)
+	}
+	if u.Fragment != "" {
+		t.Fatalf("expected fragment stripped, got %q", u.Fragment)
+	}
+	if _, err := c.validateAllowedURL("https://evil.example.com/identity"); !errors.Is(err, ErrUntrustedHost) || !strings.Contains(err.Error(), "evil.example.com") {
+		t.Fatalf("expected ErrUntrustedHost mentioning evil.example.com, got %v", err)
+	}
+	if _, err := c.validateSTSLocations("https://cn.account.xiaomi.com/mobile/sts"); !errors.Is(err, ErrUntrustedHost) {
+		t.Fatalf("validateSTSLocations must still reject non-mobile host, got %v", err)
+	}
+	if _, err := c.validateSTSLocations("https://mobile.iccc.xiaomiev.com/mobile/sts#frag"); !errors.Is(err, ErrUntrustedHost) {
+		t.Fatalf("validateSTSLocations must still reject fragments, got %v", err)
+	}
+}
+
 func TestFetchTelemetryLiveChargingFields(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{

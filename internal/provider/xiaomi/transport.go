@@ -195,11 +195,16 @@ func NewClient(opts ...Option) *Client {
 		carshopBase: "https://" + DefaultCarshopHost,
 		retailBase:  "https://" + DefaultRetailHost,
 		allowedHosts: map[string]bool{
-			DefaultAccountHost: true,
-			DefaultMobileHost:  true,
-			DefaultEVADHost:    true,
-			DefaultCarshopHost: true,
-			DefaultRetailHost:  true,
+			DefaultAccountHost:       true,
+			"cn.account.xiaomi.com":  true,
+			"api.account.xiaomi.com": true,
+			"fe.account.xiaomi.com":  true,
+			"id.mi.com":              true,
+			"verify.sec.xiaomi.com":  true,
+			DefaultMobileHost:        true,
+			DefaultEVADHost:          true,
+			DefaultCarshopHost:       true,
+			DefaultRetailHost:        true,
 		},
 		userAgent: defaultUserAgent,
 		deviceHeader: map[string]string{
@@ -227,18 +232,20 @@ func rejectRedirect(_ *http.Request, _ []*http.Request) error {
 }
 
 func (c *Client) validateAllowedURL(raw string) (*url.URL, error) {
-	if raw == "" || strings.ContainsAny(raw, "\\#\r\n\t ") {
+	if raw == "" || strings.ContainsAny(raw, "\\\r\n\t ") {
 		return nil, ErrUntrustedHost
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return nil, fmt.Errorf("%w: parse error", ErrUntrustedHost)
 	}
+	// Strip URL fragments (never transmitted over HTTP, used by Xiaomi Passport SPA notificationUrl routes).
+	u.Fragment = ""
 	host := strings.ToLower(u.Host)
 	hostNoPort := strings.ToLower(u.Hostname())
 	allowed := c.allowedHosts[host] || c.allowedHosts[hostNoPort]
 	if !allowed {
-		return nil, ErrUntrustedHost
+		return nil, fmt.Errorf("%w: host %q", ErrUntrustedHost, hostNoPort)
 	}
 	if u.Scheme != "https" {
 		// Allow non-HTTPS only when the target host matches an explicitly injected test base URL scheme.
@@ -253,11 +260,11 @@ func (c *Client) validateAllowedURL(raw string) (*url.URL, error) {
 			}
 		}
 		if !matched {
-			return nil, ErrUntrustedHost
+			return nil, fmt.Errorf("%w: scheme %q", ErrUntrustedHost, u.Scheme)
 		}
 	}
 	if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") {
-		return nil, ErrUntrustedHost
+		return nil, fmt.Errorf("%w: invalid path", ErrUntrustedHost)
 	}
 	return u, nil
 }
