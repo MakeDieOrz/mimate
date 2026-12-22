@@ -107,6 +107,20 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 						t.Fatalf("03-trip-detail duration stat panel must set reduceOptions.fields='/.*/', got %v", ro["fields"])
 					}
 				}
+				if spec.Slug == "03-trip-detail" {
+					for _, col := range []string{"driving_energy_pct", "temp_ctrl_energy_pct", "device_energy_pct", "other_energy_pct", "driving_scores", "idle_energy_kwh"} {
+						if !strings.Contains(rawStr, col) {
+							t.Fatalf("03-trip-detail in %s must query %s", p, col)
+						}
+					}
+				}
+				if spec.Slug == "06-efficiency" {
+					for _, token := range []string{"analytics.v_daily_ad", "driving_energy_pct"} {
+						if !strings.Contains(rawStr, token) {
+							t.Fatalf("06-efficiency in %s must query %s", p, token)
+						}
+					}
+				}
 				if spec.Slug == "06-efficiency" && panel["id"] == float64(6) {
 					if panel["type"] != "barchart" {
 						t.Fatalf("06-efficiency monthly distance vs AD panel must be barchart, got %v", panel["type"])

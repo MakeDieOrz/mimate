@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -52,6 +53,31 @@ type VehicleEventRecord struct {
 	OccurredAt time.Time
 }
 
+// MonthlyVehicleStatsRecord holds official Xiaomi monthly mileage, AD, and energy breakdown stats.
+type MonthlyVehicleStatsRecord struct {
+	MonthStart        time.Time
+	MonthLabel        string
+	OfficialMileageKM *float64
+	OfficialADKM      *float64
+	HNOAKM            *float64
+	CNOAKM            *float64
+	TotalEnergyKWh    *float64
+	AvgConsumption    *float64
+	DrivingEnergyPct  *float64
+	TempCtrlEnergyPct *float64
+	DeviceEnergyPct   *float64
+	OtherEnergyPct    *float64
+}
+
+// DailyADRecord holds one calendar day's assisted-driving vs manual driving distance.
+type DailyADRecord struct {
+	StatDate       time.Time // Calendar date (YYYY-MM-DD in UTC)
+	HumanMileageKM float64
+	ADMileageKM    float64
+	TotalMileageKM float64
+	ADMileagePct   float64
+}
+
 // SyncRunRecord logs a collector or reconciler execution outcome.
 type SyncRunRecord struct {
 	VehicleID    *int64
@@ -92,7 +118,8 @@ type Store interface {
 	ReconcileChargingLedger(ctx context.Context, vehicleID, accountID int64) (int, error)
 	UpsertMaintenanceItems(ctx context.Context, vehicleID int64, items []provider.MaintenanceItem) error
 	UpsertADSummary(ctx context.Context, vehicleID int64, ad provider.ADSummary) error
-	UpsertMonthlyVehicleStats(ctx context.Context, vehicleID int64, monthStart time.Time, monthLabel string, officialMileageKM, officialADKM, hnoaKM, cnoaKM, totalEnergyKWh, avgConsumption *float64) error
+	UpsertMonthlyVehicleStats(ctx context.Context, vehicleID int64, rec MonthlyVehicleStatsRecord) error
+	UpsertDailyADStats(ctx context.Context, vehicleID int64, records []DailyADRecord) error
 	UpsertVehicleEvents(ctx context.Context, vehicleID *int64, source string, events []VehicleEventRecord) (int, error)
 	UpsertParkingPhotoMeta(ctx context.Context, vehicleID int64, photos []provider.ParkingPhoto) (int, error)
 
@@ -723,14 +750,36 @@ func (r *PGRepo) UpsertVehicleConfigs(ctx context.Context, vehicleID int64, item
 	return nil
 }
 
+// extractTripEnergyBreakdown maps Xiaomi's named energy breakdown items into
+// explicit driving / temp_ctrl / device / other percentage pointers.
+func extractTripEnergyBreakdown(items []provider.TripScoreItem) (driving, tempCtrl, device, other *float64) {
+	for _, it := range items {
+		label := strings.ToLower(strings.TrimSpace(it.Item))
+		val := it.Score
+		switch label {
+		case "驱动", "driving", "drive":
+			driving = &val
+		case "温控", "空调", "climate", "temp", "hvac":
+			tempCtrl = &val
+		case "设备", "device", "devices":
+			device = &val
+		case "其他", "other":
+			other = &val
+		}
+	}
+	return driving, tempCtrl, device, other
+}
+
 // UpsertTrip idempotently saves an official cloud trip record and optional detail.
 func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.TripRecord, detail *provider.TripDetail) (int64, bool, error) {
 	var existingID int64
 	var hasDetail bool
-	err := r.pool.QueryRow(ctx, `SELECT id, (avg_speed_kmh IS NOT NULL) FROM core.trips WHERE vehicle_id = $1 AND external_id = $2`, vehicleID, trip.ExternalID).Scan(&existingID, &hasDetail)
+	err := r.pool.QueryRow(ctx, `SELECT id, (avg_speed_kmh IS NOT NULL AND energy_breakdown IS NOT NULL) FROM core.trips WHERE vehicle_id = $1 AND external_id = $2`, vehicleID, trip.ExternalID).Scan(&existingID, &hasDetail)
 	isNew := errors.Is(err, pgx.ErrNoRows)
 
 	var avgSpd, maxSpd, energyUsed, avgCons, adKM *float64
+	var idleEnergy, drivingPct, tempCtrlPct, devicePct, otherPct *float64
+	var drivingScoresJSON, energyBreakdownJSON []byte
 	var sProv, sCity, sCode, eProv, eCity, eCode string
 	sAddr := trip.StartLocation
 	eAddr := trip.EndLocation
@@ -746,6 +795,22 @@ func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.
 		maxSpd = detail.MaxSpeedKMH
 		energyUsed = detail.TotalPowerKWh
 		avgCons = detail.EnergyConsumptionKWhPer100KM
+		idleEnergy = detail.IdlePowerKWh
+		drivingPct, tempCtrlPct, devicePct, otherPct = extractTripEnergyBreakdown(detail.EnergyBreakdown)
+		if len(detail.DrivingScores) == 0 {
+			drivingScoresJSON = []byte("[]")
+		} else if b, merr := json.Marshal(detail.DrivingScores); merr == nil {
+			drivingScoresJSON = b
+		} else {
+			drivingScoresJSON = []byte("[]")
+		}
+		if len(detail.EnergyBreakdown) == 0 {
+			energyBreakdownJSON = []byte("[]")
+		} else if b, merr := json.Marshal(detail.EnergyBreakdown); merr == nil {
+			energyBreakdownJSON = b
+		} else {
+			energyBreakdownJSON = []byte("[]")
+		}
 		if detail.NOAMileageKM != nil || detail.LCCMileageKM != nil {
 			var sum float64
 			if detail.NOAMileageKM != nil {
@@ -791,11 +856,15 @@ func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.
 			vehicle_id, source, external_id, quality, started_at, ended_at,
 			duration_sec, distance_km, energy_used_kwh, avg_consumption, avg_speed_kmh, max_speed_kmh, assisted_drive_km,
 			start_province, start_city, start_adcode, start_address, end_province, end_city, end_adcode, end_address,
+			idle_energy_kwh, driving_energy_pct, temp_ctrl_energy_pct, device_energy_pct, other_energy_pct,
+			driving_scores, energy_breakdown,
 			observed_at, received_at, reconciled_at
 		) VALUES (
 			$1, 'cloud_history', $2, $3, $4, $5,
 			$6, $7, $8, $9, $10, $11, $12,
 			NULLIF($13, ''), NULLIF($14, ''), NULLIF($15, ''), NULLIF($16, ''), NULLIF($17, ''), NULLIF($18, ''), NULLIF($19, ''), NULLIF($20, ''),
+			$21, $22, $23, $24, $25,
+			$26, $27,
 			$4, now(), now()
 		)
 		ON CONFLICT (vehicle_id, external_id) WHERE external_id IS NOT NULL DO UPDATE SET
@@ -816,13 +885,23 @@ func (r *PGRepo) UpsertTrip(ctx context.Context, vehicleID int64, trip provider.
 			end_city = COALESCE(NULLIF(EXCLUDED.end_city, ''), core.trips.end_city),
 			end_adcode = COALESCE(NULLIF(EXCLUDED.end_adcode, ''), core.trips.end_adcode),
 			end_address = COALESCE(NULLIF(core.trips.end_address, ''), NULLIF(EXCLUDED.end_address, '')),
+			idle_energy_kwh = COALESCE(EXCLUDED.idle_energy_kwh, core.trips.idle_energy_kwh),
+			driving_energy_pct = COALESCE(EXCLUDED.driving_energy_pct, core.trips.driving_energy_pct),
+			temp_ctrl_energy_pct = COALESCE(EXCLUDED.temp_ctrl_energy_pct, core.trips.temp_ctrl_energy_pct),
+			device_energy_pct = COALESCE(EXCLUDED.device_energy_pct, core.trips.device_energy_pct),
+			other_energy_pct = COALESCE(EXCLUDED.other_energy_pct, core.trips.other_energy_pct),
+			driving_scores = COALESCE(EXCLUDED.driving_scores, core.trips.driving_scores),
+			energy_breakdown = COALESCE(EXCLUDED.energy_breakdown, core.trips.energy_breakdown),
 			reconciled_at = now()
 		RETURNING id`,
 		vehicleID, trip.ExternalID, quality, trip.StartedAt, trip.EndedAt,
 		int(trip.DurationSec), trip.DistanceKM, energyUsed, avgCons, avgSpd, maxSpd, adKM,
 		sProv, sCity, sCode, sAddr, eProv, eCity, eCode, eAddr,
+		idleEnergy, drivingPct, tempCtrlPct, devicePct, otherPct,
+		drivingScoresJSON, energyBreakdownJSON,
 	).Scan(&id)
-	return id, isNew || (!hasDetail && detail != nil), err
+	needsDetail := isNew || (!hasDetail && detail == nil)
+	return id, needsDetail, err
 }
 
 // ReplaceTripPositions inserts cloud GPS track points idempotently when none exist for tripID.
@@ -1200,16 +1279,10 @@ func (r *PGRepo) RecordSyncRun(ctx context.Context, run SyncRunRecord) error {
 	return err
 }
 
-// UpsertMonthlyVehicleStats idempotently stores official Xiaomi monthly mileage &
-// assisted-driving totals used by analytics.v_efficiency.
-func (r *PGRepo) UpsertMonthlyVehicleStats(
-	ctx context.Context,
-	vehicleID int64,
-	monthStart time.Time,
-	monthLabel string,
-	officialMileageKM, officialADKM, hnoaKM, cnoaKM, totalEnergyKWh, avgConsumption *float64,
-) error {
-	if vehicleID <= 0 || monthLabel == "" {
+// UpsertMonthlyVehicleStats idempotently stores official Xiaomi monthly mileage,
+// assisted-driving totals, and energy breakdown used by analytics.v_efficiency.
+func (r *PGRepo) UpsertMonthlyVehicleStats(ctx context.Context, vehicleID int64, rec MonthlyVehicleStatsRecord) error {
+	if vehicleID <= 0 || rec.MonthLabel == "" {
 		return nil
 	}
 	_, err := r.pool.Exec(ctx, `
@@ -1217,8 +1290,10 @@ func (r *PGRepo) UpsertMonthlyVehicleStats(
 			vehicle_id, month, month_label,
 			official_mileage_km, official_ad_mileage_km,
 			hnoa_mileage_km, cnoa_mileage_km,
-			total_energy_kwh, avg_consumption, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+			total_energy_kwh, avg_consumption,
+			driving_energy_pct, temp_ctrl_energy_pct, device_energy_pct, other_energy_pct,
+			updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())
 		ON CONFLICT (vehicle_id, month_label) DO UPDATE SET
 			month = EXCLUDED.month,
 			official_mileage_km = COALESCE(NULLIF(EXCLUDED.official_mileage_km, 0), core.monthly_vehicle_stats.official_mileage_km),
@@ -1227,11 +1302,49 @@ func (r *PGRepo) UpsertMonthlyVehicleStats(
 			cnoa_mileage_km = COALESCE(NULLIF(EXCLUDED.cnoa_mileage_km, 0), core.monthly_vehicle_stats.cnoa_mileage_km),
 			total_energy_kwh = COALESCE(NULLIF(EXCLUDED.total_energy_kwh, 0), core.monthly_vehicle_stats.total_energy_kwh),
 			avg_consumption = COALESCE(NULLIF(EXCLUDED.avg_consumption, 0), core.monthly_vehicle_stats.avg_consumption),
+			driving_energy_pct = COALESCE(NULLIF(EXCLUDED.driving_energy_pct, 0), core.monthly_vehicle_stats.driving_energy_pct),
+			temp_ctrl_energy_pct = COALESCE(NULLIF(EXCLUDED.temp_ctrl_energy_pct, 0), core.monthly_vehicle_stats.temp_ctrl_energy_pct),
+			device_energy_pct = COALESCE(NULLIF(EXCLUDED.device_energy_pct, 0), core.monthly_vehicle_stats.device_energy_pct),
+			other_energy_pct = COALESCE(NULLIF(EXCLUDED.other_energy_pct, 0), core.monthly_vehicle_stats.other_energy_pct),
 			updated_at = now()`,
-		vehicleID, monthStart, monthLabel,
-		officialMileageKM, officialADKM, hnoaKM, cnoaKM, totalEnergyKWh, avgConsumption,
+		vehicleID, rec.MonthStart, rec.MonthLabel,
+		rec.OfficialMileageKM, rec.OfficialADKM, rec.HNOAKM, rec.CNOAKM, rec.TotalEnergyKWh, rec.AvgConsumption,
+		rec.DrivingEnergyPct, rec.TempCtrlEnergyPct, rec.DeviceEnergyPct, rec.OtherEnergyPct,
 	)
 	return err
+}
+
+// UpsertDailyADStats idempotently stores daily assisted-driving vs manual driving mileage.
+func (r *PGRepo) UpsertDailyADStats(ctx context.Context, vehicleID int64, records []DailyADRecord) error {
+	if vehicleID <= 0 || len(records) == 0 {
+		return nil
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for _, rec := range records {
+		if rec.StatDate.IsZero() {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO core.daily_ad_stats (
+				vehicle_id, stat_date, human_mileage_km, ad_mileage_km, total_mileage_km, ad_mileage_pct, updated_at
+			) VALUES ($1, $2::date, $3, $4, $5, $6, now())
+			ON CONFLICT (vehicle_id, stat_date) DO UPDATE SET
+				human_mileage_km = EXCLUDED.human_mileage_km,
+				ad_mileage_km = EXCLUDED.ad_mileage_km,
+				total_mileage_km = EXCLUDED.total_mileage_km,
+				ad_mileage_pct = EXCLUDED.ad_mileage_pct,
+				updated_at = now()`,
+			vehicleID, rec.StatDate.Format("2006-01-02"),
+			rec.HumanMileageKM, rec.ADMileageKM, rec.TotalMileageKM, rec.ADMileagePct,
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 // RepairGCJ02CloudHistoryOnce performs a one-time idempotent GCJ-02 -> WGS-84

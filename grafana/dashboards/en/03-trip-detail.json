@@ -94,7 +94,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**Trip Detail**: Pick any trip from the dropdown (or click an ID in `02 · Drives`). Renders route \u0026 speed-colored points on key-free **OpenStreetMap**.",
+        "content": "**Trip Detail**: Pick any trip from the dropdown (or click an ID in `02 · Drives`). Renders route on key-free **OpenStreetMap**, alongside **energy breakdown (Drive / HVAC / Device / Other)** and **5-axis driving scores**. Run a full backfill in Admin UI if older trips lack breakdown data.",
         "mode": "markdown"
       },
       "transparent": true,
@@ -324,7 +324,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Key summary metrics for selected trip",
+      "description": "Key summary metrics and energy share for selected trip",
       "fieldConfig": {
         "defaults": {
           "filterable": true
@@ -365,6 +365,42 @@
                 "value": " kWh"
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Idle (kWh)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " kWh"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Drive (%)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "HVAC (%)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
           }
         ]
       },
@@ -385,7 +421,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", display_name AS \"Vehicle\", started_at AS \"Started At\", ended_at AS \"Ended At\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\", distance_km AS \"Distance (km)\", energy_used_kwh AS \"Energy (kWh)\", avg_consumption AS \"kWh/100km\", assisted_drive_km AS \"AD (km)\", start_soc AS \"Start SOC\", end_soc AS \"End SOC\", COALESCE(quality, '-') AS \"Quality\" FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "rawSql": "SELECT id AS \"ID\", display_name AS \"Vehicle\", started_at AS \"Started At\", ended_at AS \"Ended At\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\", distance_km AS \"Distance (km)\", energy_used_kwh AS \"Energy (kWh)\", idle_energy_kwh AS \"Idle (kWh)\", avg_consumption AS \"kWh/100km\", driving_energy_pct AS \"Drive (%)\", temp_ctrl_energy_pct AS \"HVAC (%)\", assisted_drive_km AS \"AD (km)\", start_soc AS \"Start SOC\", end_soc AS \"End SOC\", COALESCE(quality, '-') AS \"Quality\" FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
           "refId": "A"
         }
       ],
@@ -399,7 +435,7 @@
       },
       "description": "Key-free OpenStreetMap with blue route line and speed-colored points",
       "gridPos": {
-        "h": 13,
+        "h": 12,
         "w": 12,
         "x": 0,
         "y": 10
@@ -541,7 +577,7 @@
         ]
       },
       "gridPos": {
-        "h": 13,
+        "h": 12,
         "w": 12,
         "x": 12,
         "y": 10
@@ -572,6 +608,124 @@
       ],
       "title": "Speed (Left) \u0026 SOC (Right) · Live Polls Only",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "From Xiaomi cloud trip detail energyPerformance",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "percent"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 22
+      },
+      "id": 9,
+      "options": {
+        "displayLabels": [
+          "percent"
+        ],
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "values": [
+            "value",
+            "percent"
+          ]
+        },
+        "pieType": "donut",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "WITH tr AS (\n  SELECT driving_energy_pct, temp_ctrl_energy_pct, device_energy_pct, other_energy_pct\n  FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END)\n)\nSELECT 'Drive' AS metric, driving_energy_pct AS value FROM tr WHERE COALESCE(driving_energy_pct, 0) \u003e 0\nUNION ALL SELECT 'HVAC', temp_ctrl_energy_pct FROM tr WHERE COALESCE(temp_ctrl_energy_pct, 0) \u003e 0\nUNION ALL SELECT 'Device', device_energy_pct FROM tr WHERE COALESCE(device_energy_pct, 0) \u003e 0\nUNION ALL SELECT 'Other', other_energy_pct FROM tr WHERE COALESCE(other_energy_pct, 0) \u003e 0;",
+          "refId": "A"
+        }
+      ],
+      "title": "Trip Energy Breakdown (Drive / HVAC / Device / Other)",
+      "type": "piechart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "From Xiaomi cloud trip detail drivingPerformance (0-100)",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "max": 100,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 60
+              },
+              {
+                "color": "green",
+                "value": 80
+              }
+            ]
+          }
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 22
+      },
+      "id": 10,
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true
+        },
+        "showUnfilled": true,
+        "valueMode": "color"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT elem-\u003e\u003e'item' AS metric, (elem-\u003e\u003e'score')::double precision AS value FROM analytics.v_drives, LATERAL jsonb_array_elements(COALESCE(driving_scores, '[]'::jsonb)) AS elem WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) AND jsonb_typeof(driving_scores) = 'array';",
+          "refId": "A"
+        }
+      ],
+      "title": "Trip Driving Scores",
+      "type": "bargauge"
     }
   ],
   "refresh": "5m",
@@ -628,5 +782,5 @@
   "timezone": "browser",
   "title": "03 · Trip Detail",
   "uid": "mimate-en-03-trip-detail",
-  "version": 7
+  "version": 8
 }

@@ -94,7 +94,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**能耗与智驾**：按月对比百公里电耗与辅助驾驶里程，下方通过环形图拆分 HNOA / CNOA / NOA / LCC / ACC 里程构成。",
+        "content": "**能耗与智驾**：展示**近 30 天每日智驾里程 vs 人驾里程与智驾占比**、月均百公里电耗、**月度能耗构成（驱动 / 温控 / 设备 / 其他）**以及 HNOA / CNOA / LCC / ACC 细分智驾占比。",
         "mode": "markdown"
       },
       "transparent": true,
@@ -253,6 +253,134 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
+      "description": "左轴为每日堆叠里程（智驾 + 人驾），右轴折线为智驾占比（%）",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 78,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "unit": " km"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "智驾里程(km)"
+            },
+            "properties": [
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "group": "A",
+                  "mode": "normal"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "人驾里程(km)"
+            },
+            "properties": [
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "group": "A",
+                  "mode": "normal"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "智驾占比(%)"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "always"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 6
+      },
+      "id": 9,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max",
+            "sum"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT day_ts AS time, ROUND(ad_mileage_km::numeric, 1) AS \"智驾里程(km)\", ROUND(human_mileage_km::numeric, 1) AS \"人驾里程(km)\", ROUND(ad_mileage_pct::numeric, 1) AS \"智驾占比(%)\" FROM analytics.v_daily_ad WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(day_ts) ORDER BY stat_date;",
+          "refId": "A"
+        }
+      ],
+      "title": "近 30 天每日智驾里程 vs 人驾里程 \u0026 智驾占比",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
       "description": "数值越低表示能耗效率越高（跟随右上角时间范围）",
       "fieldConfig": {
         "defaults": {
@@ -275,7 +403,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 6
+        "y": 15
       },
       "id": 5,
       "options": {
@@ -327,7 +455,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 6
+        "y": 15
       },
       "id": 6,
       "options": {
@@ -360,6 +488,58 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
+      "description": "优先使用小米月度统计，缺失时回退为当月行程平均值",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 82,
+            "gradientMode": "scheme",
+            "lineWidth": 0
+          },
+          "max": 100,
+          "unit": "percent"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 23
+      },
+      "id": 10,
+      "options": {
+        "barWidth": 0.88,
+        "groupWidth": 0.72,
+        "legend": {
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "auto",
+        "stacking": "normal",
+        "tooltip": {
+          "mode": "multi"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT month_label AS \"月份\", ROUND(COALESCE(driving_energy_pct, 0)::numeric, 1) AS \"驱动(%)\", ROUND(COALESCE(temp_ctrl_energy_pct, 0)::numeric, 1) AS \"温控(%)\", ROUND(COALESCE(device_energy_pct, 0)::numeric, 1) AS \"设备(%)\", ROUND(COALESCE(other_energy_pct, 0)::numeric, 1) AS \"其他(%)\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(month) AND (COALESCE(driving_energy_pct, 0) + COALESCE(temp_ctrl_energy_pct, 0) + COALESCE(device_energy_pct, 0) + COALESCE(other_energy_pct, 0)) \u003e 0 ORDER BY month_label;",
+          "refId": "A"
+        }
+      ],
+      "title": "月度能耗构成（驱动 / 温控 / 设备 / 其他）",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
       "description": "按互斥的细分智驾等级拆分（HNOA + CNOA = NOA，不重复统计）",
       "fieldConfig": {
         "defaults": {
@@ -371,9 +551,9 @@
       },
       "gridPos": {
         "h": 9,
-        "w": 9,
-        "x": 0,
-        "y": 14
+        "w": 12,
+        "x": 12,
+        "y": 23
       },
       "id": 7,
       "options": {
@@ -416,6 +596,91 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
+      "description": "来自小米云端 getVehicleAdPeriodData dayAdData",
+      "fieldConfig": {
+        "defaults": {
+          "filterable": true
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "总里程(km)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " km"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "智驾里程(km)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " km"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "人驾里程(km)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " km"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "智驾占比(%)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 32
+      },
+      "id": 11,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT stat_date AS \"日期\", ROUND(total_mileage_km::numeric, 1) AS \"总里程(km)\", ROUND(ad_mileage_km::numeric, 1) AS \"智驾里程(km)\", ROUND(human_mileage_km::numeric, 1) AS \"人驾里程(km)\", ROUND(ad_mileage_pct::numeric, 1) AS \"智驾占比(%)\" FROM analytics.v_daily_ad WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY stat_date DESC LIMIT 35;",
+          "refId": "A"
+        }
+      ],
+      "title": "近 30 天每日智驾明细",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
       "description": "来自云端智驾统计快照",
       "fieldConfig": {
         "defaults": {
@@ -423,10 +688,10 @@
         }
       },
       "gridPos": {
-        "h": 9,
-        "w": 15,
-        "x": 9,
-        "y": 14
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 32
       },
       "id": 8,
       "options": {
@@ -484,5 +749,5 @@
   "timezone": "browser",
   "title": "06 · 能耗与智驾",
   "uid": "mimate-06-efficiency",
-  "version": 7
+  "version": 8
 }

@@ -94,7 +94,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**行程详情**：可在左上角下拉框切换任意行程（或从 `02 · 行程记录` 点击 ID 进入）。使用免 Key **OpenStreetMap** 绘制路线与按车速着色的轨迹点；**若只有单个点，说明该行程为稀疏/摘要定位。**",
+        "content": "**行程详情**：可在左上角下拉框切换任意行程（或从 `02 · 行程记录` 点击 ID 进入）。使用免 Key **OpenStreetMap** 绘制路线与轨迹点，下方展示本次行程的**能耗构成（驱动 / 温控 / 设备 / 其他）**与**五维驾驶评分（安全 / 节能 / 舒适 / 智能 / 文明）**。若旧行程暂缺构成数据，请在管理台点击「完整回补」。",
         "mode": "markdown"
       },
       "transparent": true,
@@ -324,7 +324,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "当前所选行程的关键统计指标",
+      "description": "当前所选行程的关键统计指标与能耗占比",
       "fieldConfig": {
         "defaults": {
           "filterable": true
@@ -365,6 +365,42 @@
                 "value": " kWh"
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "驻车/怠速(kWh)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " kWh"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "驱动(%)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "温控(%)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
           }
         ]
       },
@@ -385,7 +421,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", display_name AS \"车辆\", started_at AS \"开始时间\", ended_at AS \"结束时间\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"时长\", distance_km AS \"里程(km)\", energy_used_kwh AS \"耗电(kWh)\", avg_consumption AS \"电耗(kWh/100km)\", assisted_drive_km AS \"智驾(km)\", start_soc AS \"出发SOC(%)\", end_soc AS \"到达SOC(%)\", CASE quality WHEN 'reconciled' THEN '已对账' WHEN 'official' THEN '官方记录' WHEN 'live' THEN '实时采集' WHEN 'estimated' THEN '估算' ELSE COALESCE(quality, '-') END AS \"质量\" FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "rawSql": "SELECT id AS \"ID\", display_name AS \"车辆\", started_at AS \"开始时间\", ended_at AS \"结束时间\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"时长\", distance_km AS \"里程(km)\", energy_used_kwh AS \"耗电(kWh)\", idle_energy_kwh AS \"驻车/怠速(kWh)\", avg_consumption AS \"电耗(kWh/100km)\", driving_energy_pct AS \"驱动(%)\", temp_ctrl_energy_pct AS \"温控(%)\", assisted_drive_km AS \"智驾(km)\", start_soc AS \"出发SOC(%)\", end_soc AS \"到达SOC(%)\", CASE quality WHEN 'reconciled' THEN '已对账' WHEN 'official' THEN '官方记录' WHEN 'live' THEN '实时采集' WHEN 'estimated' THEN '估算' ELSE COALESCE(quality, '-') END AS \"质量\" FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
           "refId": "A"
         }
       ],
@@ -399,7 +435,7 @@
       },
       "description": "免 Key OpenStreetMap 底图，蓝色轨迹线 + 车速着色点，自动缩放到全程范围",
       "gridPos": {
-        "h": 13,
+        "h": 12,
         "w": 12,
         "x": 0,
         "y": 10
@@ -541,7 +577,7 @@
         ]
       },
       "gridPos": {
-        "h": 13,
+        "h": 12,
         "w": 12,
         "x": 12,
         "y": 10
@@ -572,6 +608,124 @@
       ],
       "title": "车速 (左轴) 与 SOC 电量 (右轴) · 仅实时采集",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "来自小米云端行程详情 energyPerformance",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "percent"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 22
+      },
+      "id": 9,
+      "options": {
+        "displayLabels": [
+          "percent"
+        ],
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "values": [
+            "value",
+            "percent"
+          ]
+        },
+        "pieType": "donut",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "WITH tr AS (\n  SELECT driving_energy_pct, temp_ctrl_energy_pct, device_energy_pct, other_energy_pct\n  FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END)\n)\nSELECT '驱动' AS metric, driving_energy_pct AS value FROM tr WHERE COALESCE(driving_energy_pct, 0) \u003e 0\nUNION ALL SELECT '温控', temp_ctrl_energy_pct FROM tr WHERE COALESCE(temp_ctrl_energy_pct, 0) \u003e 0\nUNION ALL SELECT '设备', device_energy_pct FROM tr WHERE COALESCE(device_energy_pct, 0) \u003e 0\nUNION ALL SELECT '其他', other_energy_pct FROM tr WHERE COALESCE(other_energy_pct, 0) \u003e 0;",
+          "refId": "A"
+        }
+      ],
+      "title": "本次行程能耗构成（驱动 / 温控 / 设备 / 其他）",
+      "type": "piechart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "来自小米云端行程详情 drivingPerformance（0–100 分）",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "max": 100,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 60
+              },
+              {
+                "color": "green",
+                "value": 80
+              }
+            ]
+          }
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 22
+      },
+      "id": 10,
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true
+        },
+        "showUnfilled": true,
+        "valueMode": "color"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT elem-\u003e\u003e'item' AS metric, (elem-\u003e\u003e'score')::double precision AS value FROM analytics.v_drives, LATERAL jsonb_array_elements(COALESCE(driving_scores, '[]'::jsonb)) AS elem WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) AND jsonb_typeof(driving_scores) = 'array';",
+          "refId": "A"
+        }
+      ],
+      "title": "本次驾驶评分（安全 / 节能 / 舒适 / 智能 / 文明）",
+      "type": "bargauge"
     }
   ],
   "refresh": "5m",
@@ -628,5 +782,5 @@
   "timezone": "browser",
   "title": "03 · 行程详情",
   "uid": "mimate-03-trip-detail",
-  "version": 7
+  "version": 8
 }

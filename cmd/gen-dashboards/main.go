@@ -323,6 +323,14 @@ func makeStringStatPanel(id int, title, desc string, gp map[string]int, sql stri
 }
 
 func makeGroupedBarChartPanel(id int, title, desc string, gp map[string]int, sql, unit string) map[string]interface{} {
+	return makeVerticalBarChartPanel(id, title, desc, gp, sql, unit, "none", nil)
+}
+
+func makeStackedBarChartPanel(id int, title, desc string, gp map[string]int, sql, unit string, maxVal *float64) map[string]interface{} {
+	return makeVerticalBarChartPanel(id, title, desc, gp, sql, unit, "normal", maxVal)
+}
+
+func makeVerticalBarChartPanel(id int, title, desc string, gp map[string]int, sql, unit, stacking string, maxVal *float64) map[string]interface{} {
 	defaults := map[string]interface{}{
 		"color": map[string]interface{}{"mode": "palette-classic"},
 		"custom": map[string]interface{}{
@@ -333,6 +341,9 @@ func makeGroupedBarChartPanel(id int, title, desc string, gp map[string]int, sql
 	}
 	if unit != "" {
 		defaults["unit"] = unit
+	}
+	if maxVal != nil {
+		defaults["max"] = *maxVal
 	}
 	return map[string]interface{}{
 		"id":          id,
@@ -346,7 +357,7 @@ func makeGroupedBarChartPanel(id int, title, desc string, gp map[string]int, sql
 		"options": map[string]interface{}{
 			"orientation":        "vertical",
 			"showValue":          "auto",
-			"stacking":           "none",
+			"stacking":           stacking,
 			"groupWidth":         0.72,
 			"barWidth":           0.88,
 			"xTickLabelRotation": 0,
@@ -726,6 +737,36 @@ func overrideAxisRight(name, unit string, minVal, maxVal *float64) map[string]in
 	}
 }
 
+func overrideSeriesStack(name, group string) map[string]interface{} {
+	return map[string]interface{}{
+		"matcher": map[string]interface{}{"id": "byName", "options": name},
+		"properties": []map[string]interface{}{
+			{"id": "custom.stacking", "value": map[string]interface{}{"group": group, "mode": "normal"}},
+		},
+	}
+}
+
+func overrideSeriesLineRight(name, unit string, minVal, maxVal *float64) map[string]interface{} {
+	props := []map[string]interface{}{
+		{"id": "custom.drawStyle", "value": "line"},
+		{"id": "custom.fillOpacity", "value": 0},
+		{"id": "custom.lineWidth", "value": 2},
+		{"id": "custom.showPoints", "value": "always"},
+		{"id": "custom.axisPlacement", "value": "right"},
+		{"id": "unit", "value": unit},
+	}
+	if minVal != nil {
+		props = append(props, map[string]interface{}{"id": "min", "value": *minVal})
+	}
+	if maxVal != nil {
+		props = append(props, map[string]interface{}{"id": "max", "value": *maxVal})
+	}
+	return map[string]interface{}{
+		"matcher":    map[string]interface{}{"id": "byName", "options": name},
+		"properties": props,
+	}
+}
+
 func overrideWidth(name string, width int) map[string]interface{} {
 	return map[string]interface{}{
 		"matcher": map[string]interface{}{"id": "byName", "options": name},
@@ -918,6 +959,11 @@ func allSpecs() []dashSpec {
 		{"color": "orange", "value": 20},
 		{"color": "red", "value": 24},
 	}
+	scoreThresholds := []map[string]interface{}{
+		{"color": "red", "value": nil},
+		{"color": "yellow", "value": 60},
+		{"color": "green", "value": 80},
+	}
 
 	return []dashSpec{
 		// 01 · Overview
@@ -1085,13 +1131,16 @@ func allSpecs() []dashSpec {
 			Ref:   "5m",
 			Vars:  []string{"vehicle", "trip"},
 			Guide: locText{
-				ZH: "**行程详情**：可在左上角下拉框切换任意行程（或从 `02 · 行程记录` 点击 ID 进入）。使用免 Key **OpenStreetMap** 绘制路线与按车速着色的轨迹点；**若只有单个点，说明该行程为稀疏/摘要定位。**",
-				EN: "**Trip Detail**: Pick any trip from the dropdown (or click an ID in `02 · Drives`). Renders route & speed-colored points on key-free **OpenStreetMap**.",
+				ZH: "**行程详情**：可在左上角下拉框切换任意行程（或从 `02 · 行程记录` 点击 ID 进入）。使用免 Key **OpenStreetMap** 绘制路线与轨迹点，下方展示本次行程的**能耗构成（驱动 / 温控 / 设备 / 其他）**与**五维驾驶评分（安全 / 节能 / 舒适 / 智能 / 文明）**。若旧行程暂缺构成数据，请在管理台点击「完整回补」。",
+				EN: "**Trip Detail**: Pick any trip from the dropdown (or click an ID in `02 · Drives`). Renders route on key-free **OpenStreetMap**, alongside **energy breakdown (Drive / HVAC / Device / Other)** and **5-axis driving scores**. Run a full backfill in Admin UI if older trips lack breakdown data.",
 			},
 			Panels: func(l lang, _, _ string) []map[string]interface{} {
 				durCol := tPair(l, "时长", "Duration")
 				spdCol := tPair(l, "车速(km/h)", "Speed (km/h)")
 				socCol := tPair(l, "电量(%)", "SOC (%)")
+				idleCol := tPair(l, "驻车/怠速(kWh)", "Idle (kWh)")
+				drivePctCol := tPair(l, "驱动(%)", "Drive (%)")
+				hvacPctCol := tPair(l, "温控(%)", "HVAC (%)")
 				tc := tripCond("id")
 				tpc := tripCond("trip_id")
 				return []map[string]interface{}{
@@ -1106,24 +1155,27 @@ func allSpecs() []dashSpec {
 						fmt.Sprintf(`SELECT avg_speed_kmh AS "%s", max_speed_kmh AS "%s" FROM analytics.v_drives WHERE %s;`, tPair(l, "均速", "Avg"), tPair(l, "极速", "Max"), tc), "velocitykmh", nil, nil, nil, "value"),
 
 					makeTablePanel(6, tPair(l, "行程摘要", "Trip Summary"),
-						tPair(l, "当前所选行程的关键统计指标", "Key summary metrics for selected trip"),
+						tPair(l, "当前所选行程的关键统计指标与能耗占比", "Key summary metrics and energy share for selected trip"),
 						grid(0, 6, 24, 4),
-						fmt.Sprintf(`SELECT id AS "ID", display_name AS "%s", started_at AS "%s", ended_at AS "%s", %s AS "%s", distance_km AS "%s", energy_used_kwh AS "%s", avg_consumption AS "%s", assisted_drive_km AS "%s", start_soc AS "%s", end_soc AS "%s", %s AS "%s" FROM analytics.v_drives WHERE %s;`,
+						fmt.Sprintf(`SELECT id AS "ID", display_name AS "%s", started_at AS "%s", ended_at AS "%s", %s AS "%s", distance_km AS "%s", energy_used_kwh AS "%s", idle_energy_kwh AS "%s", avg_consumption AS "%s", driving_energy_pct AS "%s", temp_ctrl_energy_pct AS "%s", assisted_drive_km AS "%s", start_soc AS "%s", end_soc AS "%s", %s AS "%s" FROM analytics.v_drives WHERE %s;`,
 							tPair(l, "车辆", "Vehicle"), tPair(l, "开始时间", "Started At"), tPair(l, "结束时间", "Ended At"),
 							formatDurationSQL("duration_sec"), durCol,
-							tPair(l, "里程(km)", "Distance (km)"), tPair(l, "耗电(kWh)", "Energy (kWh)"),
-							tPair(l, "电耗(kWh/100km)", "kWh/100km"), tPair(l, "智驾(km)", "AD (km)"),
+							tPair(l, "里程(km)", "Distance (km)"), tPair(l, "耗电(kWh)", "Energy (kWh)"), idleCol,
+							tPair(l, "电耗(kWh/100km)", "kWh/100km"), drivePctCol, hvacPctCol, tPair(l, "智驾(km)", "AD (km)"),
 							tPair(l, "出发SOC(%)", "Start SOC"), tPair(l, "到达SOC(%)", "End SOC"),
 							qualitySQL("quality", l), tPair(l, "质量", "Quality"), tc),
 						[]map[string]interface{}{
 							overrideWidth("ID", 64),
 							overrideUnit(tPair(l, "里程(km)", "Distance (km)"), " km"),
 							overrideUnit(tPair(l, "耗电(kWh)", "Energy (kWh)"), " kWh"),
+							overrideUnit(idleCol, " kWh"),
+							overrideUnit(drivePctCol, "percent"),
+							overrideUnit(hvacPctCol, "percent"),
 						}),
 
 					makeGeomapPanel(7, tPair(l, "行驶轨迹地图 (OpenStreetMap · WGS-84)", "GPS Trajectory (OpenStreetMap · WGS-84)"),
 						tPair(l, "免 Key OpenStreetMap 底图，蓝色轨迹线 + 车速着色点，自动缩放到全程范围", "Key-free OpenStreetMap with blue route line and speed-colored points"),
-						grid(0, 10, 12, 13),
+						grid(0, 10, 12, 12),
 						fmt.Sprintf(`SELECT observed_at AS "%s", wgs84_lat AS latitude, wgs84_lon AS longitude, speed_kmh AS "%s", soc_percent AS "%s" FROM analytics.v_drive_positions WHERE %s AND wgs84_lat IS NOT NULL AND wgs84_lon IS NOT NULL ORDER BY observed_at;`,
 							tPair(l, "时间", "Time"), spdCol, socCol, tpc),
 						[]map[string]interface{}{
@@ -1133,13 +1185,37 @@ func allSpecs() []dashSpec {
 
 					makeTimeseriesPanel(8, tPair(l, "车速 (左轴) 与 SOC 电量 (右轴) · 仅实时采集", "Speed (Left) & SOC (Right) · Live Polls Only"),
 						tPair(l, "云端回补轨迹仅包含经纬度坐标；MiMate 实时轮询行程才会绘制车速与 SOC 曲线", "Cloud-backfilled tracks contain coordinates only; live-polled drives populate speed & SOC curves"),
-						grid(12, 10, 12, 13),
+						grid(12, 10, 12, 12),
 						fmt.Sprintf(`SELECT observed_at AS time, speed_kmh AS "%s", soc_percent AS "%s" FROM analytics.v_drive_positions WHERE %s AND (speed_kmh IS NOT NULL OR soc_percent IS NOT NULL) ORDER BY observed_at;`,
 							spdCol, socCol, tpc),
 						"velocitykmh",
 						[]map[string]interface{}{
 							overrideAxisRight(socCol, "percent", fptr(0), fptr(100)),
 						}, "line", []string{"min", "mean", "max"}),
+
+					makePieChartPanel(9, tPair(l, "本次行程能耗构成（驱动 / 温控 / 设备 / 其他）", "Trip Energy Breakdown (Drive / HVAC / Device / Other)"),
+						tPair(l, "来自小米云端行程详情 energyPerformance", "From Xiaomi cloud trip detail energyPerformance"),
+						grid(0, 22, 12, 8),
+						fmt.Sprintf(`WITH tr AS (
+  SELECT driving_energy_pct, temp_ctrl_energy_pct, device_energy_pct, other_energy_pct
+  FROM analytics.v_drives WHERE %s
+)
+SELECT '%s' AS metric, driving_energy_pct AS value FROM tr WHERE COALESCE(driving_energy_pct, 0) > 0
+UNION ALL SELECT '%s', temp_ctrl_energy_pct FROM tr WHERE COALESCE(temp_ctrl_energy_pct, 0) > 0
+UNION ALL SELECT '%s', device_energy_pct FROM tr WHERE COALESCE(device_energy_pct, 0) > 0
+UNION ALL SELECT '%s', other_energy_pct FROM tr WHERE COALESCE(other_energy_pct, 0) > 0;`,
+							tc,
+							tPair(l, "驱动", "Drive"),
+							tPair(l, "温控", "HVAC"),
+							tPair(l, "设备", "Device"),
+							tPair(l, "其他", "Other")),
+						"percent"),
+
+					makeBarGaugePanel(10, tPair(l, "本次驾驶评分（安全 / 节能 / 舒适 / 智能 / 文明）", "Trip Driving Scores"),
+						tPair(l, "来自小米云端行程详情 drivingPerformance（0–100 分）", "From Xiaomi cloud trip detail drivingPerformance (0-100)"),
+						grid(12, 22, 12, 8),
+						fmt.Sprintf(`SELECT elem->>'item' AS metric, (elem->>'score')::double precision AS value FROM analytics.v_drives, LATERAL jsonb_array_elements(COALESCE(driving_scores, '[]'::jsonb)) AS elem WHERE %s AND jsonb_typeof(driving_scores) = 'array';`, tc),
+						"", scoreThresholds, fptr(0), fptr(100), "gradient"),
 				}
 			},
 		},
@@ -1323,11 +1399,15 @@ func allSpecs() []dashSpec {
 			Ref:   "10m",
 			Vars:  []string{"vehicle"},
 			Guide: locText{
-				ZH: "**能耗与智驾**：按月对比百公里电耗与辅助驾驶里程，下方通过环形图拆分 HNOA / CNOA / NOA / LCC / ACC 里程构成。",
-				EN: "**Efficiency & AD**: Monthly consumption and assisted driving trends, with a donut breakdown of HNOA / CNOA / NOA / LCC / ACC mileage.",
+				ZH: "**能耗与智驾**：展示**近 30 天每日智驾里程 vs 人驾里程与智驾占比**、月均百公里电耗、**月度能耗构成（驱动 / 温控 / 设备 / 其他）**以及 HNOA / CNOA / LCC / ACC 细分智驾占比。",
+				EN: "**Efficiency & AD**: **30-day daily assisted vs manual driving & AD ratio**, monthly consumption, **monthly energy breakdown (Drive / HVAC / Device / Other)**, and HNOA / CNOA / LCC / ACC tier breakdown.",
 			},
 			Panels: func(l lang, _, _ string) []map[string]interface{} {
 				vc := vehicleCond("vehicle_id")
+				adCol := tPair(l, "智驾里程(km)", "AD (km)")
+				humanCol := tPair(l, "人驾里程(km)", "Manual (km)")
+				pctCol := tPair(l, "智驾占比(%)", "AD Ratio (%)")
+				totDayCol := tPair(l, "总里程(km)", "Total (km)")
 				return []map[string]interface{}{
 					makeGuidePanel(1, dashGuide(l, "06-efficiency")),
 					makeStatPanel(2, l, tPair(l, "累计智驾里程", "Latest Total AD"), "", grid(0, 2, 8, 4),
@@ -1337,22 +1417,46 @@ func allSpecs() []dashSpec {
 					makeStatPanel(4, l, tPair(l, "累计自动泊车", "Auto Parkings"), "", grid(16, 2, 8, 4),
 						fmt.Sprintf(`SELECT parking_count FROM analytics.v_ad_progress WHERE %s ORDER BY snapshot_date DESC LIMIT 1;`, vc), "", nil, nil, nil, "value"),
 
+					makeTimeseriesPanel(9, tPair(l, "近 30 天每日智驾里程 vs 人驾里程 & 智驾占比", "Daily Assisted vs Manual Driving & AD Ratio (30d)"),
+						tPair(l, "左轴为每日堆叠里程（智驾 + 人驾），右轴折线为智驾占比（%）", "Stacked daily AD + manual distance (left) with AD ratio % line (right)"),
+						grid(0, 6, 24, 9),
+						fmt.Sprintf(`SELECT day_ts AS time, ROUND(ad_mileage_km::numeric, 1) AS "%s", ROUND(human_mileage_km::numeric, 1) AS "%s", ROUND(ad_mileage_pct::numeric, 1) AS "%s" FROM analytics.v_daily_ad WHERE %s AND $__timeFilter(day_ts) ORDER BY stat_date;`,
+							adCol, humanCol, pctCol, vc),
+						" km",
+						[]map[string]interface{}{
+							overrideSeriesStack(adCol, "A"),
+							overrideSeriesStack(humanCol, "A"),
+							overrideSeriesLineRight(pctCol, "percent", fptr(0), fptr(100)),
+						}, "bars", []string{"mean", "max", "sum"}),
+
 					makeTimeseriesPanel(5, tPair(l, "月均百公里电耗 (kWh/100km)", "Monthly Avg Consumption (kWh/100km)"),
 						tPair(l, "数值越低表示能耗效率越高（跟随右上角时间范围）", "Lower values indicate higher efficiency"),
-						grid(0, 6, 12, 8),
+						grid(0, 15, 12, 8),
 						fmt.Sprintf(`SELECT month AS time, avg_kwh_per_100km AS "%s" FROM analytics.v_efficiency WHERE %s AND $__timeFilter(month) ORDER BY month;`,
 							tPair(l, "百公里电耗", "kWh/100km"), vc), " kWh/100km", nil, "line", []string{"min", "mean", "max"}),
 
 					makeGroupedBarChartPanel(6, tPair(l, "月度总里程 vs 智驾里程", "Monthly Distance vs AD"),
 						tPair(l, "对比每月官方总行驶距离与辅助驾驶里程（跟随右上角时间范围）", "Official total vs assisted driving distance per month"),
-						grid(12, 6, 12, 8),
+						grid(12, 15, 12, 8),
 						fmt.Sprintf(`SELECT month_label AS "%s", ROUND(total_distance_km::numeric, 1) AS "%s", ROUND(total_assisted_km::numeric, 1) AS "%s" FROM analytics.v_efficiency WHERE %s AND $__timeFilter(month) ORDER BY month_label;`,
 							tPair(l, "月份", "Month"), tPair(l, "总里程(km)", "Total (km)"), tPair(l, "智驾里程(km)", "AD (km)"), vc),
 						" km"),
 
+					makeStackedBarChartPanel(10, tPair(l, "月度能耗构成（驱动 / 温控 / 设备 / 其他）", "Monthly Energy Breakdown (Drive / HVAC / Device / Other)"),
+						tPair(l, "优先使用小米月度统计，缺失时回退为当月行程平均值", "Official monthly stats when available, otherwise trip average"),
+						grid(0, 23, 12, 9),
+						fmt.Sprintf(`SELECT month_label AS "%s", ROUND(COALESCE(driving_energy_pct, 0)::numeric, 1) AS "%s", ROUND(COALESCE(temp_ctrl_energy_pct, 0)::numeric, 1) AS "%s", ROUND(COALESCE(device_energy_pct, 0)::numeric, 1) AS "%s", ROUND(COALESCE(other_energy_pct, 0)::numeric, 1) AS "%s" FROM analytics.v_efficiency WHERE %s AND $__timeFilter(month) AND (COALESCE(driving_energy_pct, 0) + COALESCE(temp_ctrl_energy_pct, 0) + COALESCE(device_energy_pct, 0) + COALESCE(other_energy_pct, 0)) > 0 ORDER BY month_label;`,
+							tPair(l, "月份", "Month"),
+							tPair(l, "驱动(%)", "Drive (%)"),
+							tPair(l, "温控(%)", "HVAC (%)"),
+							tPair(l, "设备(%)", "Device (%)"),
+							tPair(l, "其他(%)", "Other (%)"),
+							vc),
+						"percent", fptr(100)),
+
 					makePieChartPanel(7, tPair(l, "智驾里程构成 (最新快照)", "AD Tier Breakdown (Latest)"),
 						tPair(l, "按互斥的细分智驾等级拆分（HNOA + CNOA = NOA，不重复统计）", "Mutually exclusive leaf tiers (HNOA, CNOA, LCC, ACC; omits aggregate NOA)"),
-						grid(0, 14, 9, 9),
+						grid(12, 23, 12, 9),
 						fmt.Sprintf(`WITH latest AS (SELECT * FROM analytics.v_ad_progress WHERE %s ORDER BY snapshot_date DESC LIMIT 1)
 SELECT 'HNOA' AS metric, COALESCE(hnoa_mileage_km, 0) AS value FROM latest
 UNION ALL SELECT 'CNOA', COALESCE(cnoa_mileage_km, 0) FROM latest
@@ -1360,9 +1464,21 @@ UNION ALL SELECT 'LCC', COALESCE(lcc_mileage_km, 0) FROM latest
 UNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;`, vc),
 						" km"),
 
+					makeTablePanel(11, tPair(l, "近 30 天每日智驾明细", "Daily Assisted Driving Detail (30d)"),
+						tPair(l, "来自小米云端 getVehicleAdPeriodData dayAdData", "From Xiaomi cloud getVehicleAdPeriodData dayAdData"),
+						grid(0, 32, 12, 8),
+						fmt.Sprintf(`SELECT stat_date AS "%s", ROUND(total_mileage_km::numeric, 1) AS "%s", ROUND(ad_mileage_km::numeric, 1) AS "%s", ROUND(human_mileage_km::numeric, 1) AS "%s", ROUND(ad_mileage_pct::numeric, 1) AS "%s" FROM analytics.v_daily_ad WHERE %s ORDER BY stat_date DESC LIMIT 35;`,
+							tPair(l, "日期", "Date"), totDayCol, adCol, humanCol, pctCol, vc),
+						[]map[string]interface{}{
+							overrideUnit(totDayCol, " km"),
+							overrideUnit(adCol, " km"),
+							overrideUnit(humanCol, " km"),
+							overrideUnit(pctCol, "percent"),
+						}),
+
 					makeTablePanel(8, tPair(l, "智驾累计里程快照", "Assisted Driving Cumulative Snapshots"),
 						tPair(l, "来自云端智驾统计快照", "Historical assisted driving snapshots"),
-						grid(9, 14, 15, 9),
+						grid(12, 32, 12, 8),
 						fmt.Sprintf(`SELECT snapshot_date AS "%s", active_days AS "%s", total_mileage_km AS "%s", hnoa_mileage_km AS "HNOA(km)", cnoa_mileage_km AS "CNOA(km)", noa_mileage_km AS "NOA(km)", lcc_mileage_km AS "LCC(km)", acc_mileage_km AS "ACC(km)", parking_count AS "%s" FROM analytics.v_ad_progress WHERE %s ORDER BY snapshot_date DESC LIMIT 60;`,
 							tPair(l, "日期", "Date"), tPair(l, "活跃天数", "Active Days"),
 							tPair(l, "累计智驾(km)", "Total AD (km)"), tPair(l, "自动泊车(次)", "Auto Parkings"), vc), nil),
@@ -1647,7 +1763,7 @@ func buildDashboard(spec dashSpec, l lang) map[string]interface{} {
 		"tags":          tags,
 		"timezone":      "browser",
 		"schemaVersion": 39,
-		"version":       7,
+		"version":       8,
 		"refresh":       spec.Ref,
 		"editable":      false,
 		"graphTooltip":  1,

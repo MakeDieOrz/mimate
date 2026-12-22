@@ -783,8 +783,50 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 	}
 }
 
-// syncMonthlyVehicleStats pulls authoritative monthly mileage and assisted-driving
-// totals from FetchTripMonthStats and FetchADPeriodData into core.monthly_vehicle_stats.
+// parseADDayDate parses Xiaomi AD period daily labels ("12.02", "12-02", "2026.12.02",
+// or "2026-12-02") into a UTC calendar date, handling Dec->Jan year boundaries relative to todayCST.
+func parseADDayDate(raw string, todayCST time.Time) (time.Time, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}, false
+	}
+	s = strings.ReplaceAll(s, "-", ".")
+	parts := strings.Split(s, ".")
+	switch len(parts) {
+	case 3:
+		y, yErr := strconv.Atoi(parts[0])
+		m, mErr := strconv.Atoi(parts[1])
+		d, dErr := strconv.Atoi(parts[2])
+		if yErr != nil || mErr != nil || dErr != nil || y < 2020 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31 {
+			return time.Time{}, false
+		}
+		cand := time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC)
+		if cand.Month() != time.Month(m) || cand.Day() != d {
+			return time.Time{}, false
+		}
+		return cand, true
+	case 2:
+		m, mErr := strconv.Atoi(parts[0])
+		d, dErr := strconv.Atoi(parts[1])
+		if mErr != nil || dErr != nil || m < 1 || m > 12 || d < 1 || d > 31 {
+			return time.Time{}, false
+		}
+		todayDate := time.Date(todayCST.Year(), todayCST.Month(), todayCST.Day(), 0, 0, 0, 0, time.UTC)
+		cand := time.Date(todayCST.Year(), time.Month(m), d, 0, 0, 0, 0, time.UTC)
+		if cand.After(todayDate.AddDate(0, 0, 7)) {
+			cand = time.Date(todayCST.Year()-1, time.Month(m), d, 0, 0, 0, 0, time.UTC)
+		}
+		if cand.Month() != time.Month(m) || cand.Day() != d {
+			return time.Time{}, false
+		}
+		return cand, true
+	default:
+		return time.Time{}, false
+	}
+}
+
+// syncMonthlyVehicleStats pulls authoritative monthly mileage, assisted-driving
+// totals, monthly energy breakdown, and 30-day daily AD mileage into storage.
 func (r *Runner) syncMonthlyVehicleStats(ctx context.Context, sess provider.ServiceSession, vehicleID int64, vid string, todayCST time.Time, fullYear bool) {
 	monthsBack := 2
 	if fullYear {
@@ -798,14 +840,32 @@ func (r *Runner) syncMonthlyVehicleStats(ctx context.Context, sess provider.Serv
 		if err != nil {
 			continue
 		}
-		if ms.TotalMileageKM > 0 || ms.ADMileageKM > 0 || ms.TotalEnergyKWh > 0 {
+		hasBreakdown := ms.DrivingEnergyPct > 0 || ms.TempCtrlEnergyPct > 0 || ms.DeviceEnergyPct > 0 || ms.OtherEnergyPct > 0
+		if ms.TotalMileageKM > 0 || ms.ADMileageKM > 0 || ms.TotalEnergyKWh > 0 || hasBreakdown {
 			mDist := ms.TotalMileageKM
 			mAD := ms.ADMileageKM
 			mHNOA := ms.HNOAMileageKM
 			mCNOA := ms.CNOAMileageKM
 			mEng := ms.TotalEnergyKWh
 			mAvg := ms.AvgEnergyPer100KM
-			_ = r.store.UpsertMonthlyVehicleStats(ctx, vehicleID, target.UTC(), mLabel, &mDist, &mAD, &mHNOA, &mCNOA, &mEng, &mAvg)
+			rec := storage.MonthlyVehicleStatsRecord{
+				MonthStart:        target.UTC(),
+				MonthLabel:        mLabel,
+				OfficialMileageKM: &mDist,
+				OfficialADKM:      &mAD,
+				HNOAKM:            &mHNOA,
+				CNOAKM:            &mCNOA,
+				TotalEnergyKWh:    &mEng,
+				AvgConsumption:    &mAvg,
+			}
+			if hasBreakdown {
+				dp, tp, dvp, op := ms.DrivingEnergyPct, ms.TempCtrlEnergyPct, ms.DeviceEnergyPct, ms.OtherEnergyPct
+				rec.DrivingEnergyPct = &dp
+				rec.TempCtrlEnergyPct = &tp
+				rec.DeviceEnergyPct = &dvp
+				rec.OtherEnergyPct = &op
+			}
+			_ = r.store.UpsertMonthlyVehicleStats(ctx, vehicleID, rec)
 		}
 	}
 
@@ -828,23 +888,50 @@ func (r *Runner) syncMonthlyVehicleStats(ctx context.Context, sess provider.Serv
 		tot := it.TotalMileageKM
 		ad := it.ADMileageKM
 		if tot > 0 || ad > 0 {
-			_ = r.store.UpsertMonthlyVehicleStats(ctx, vehicleID, msStart.UTC(), mLabel, &tot, &ad, nil, nil, nil, nil)
+			_ = r.store.UpsertMonthlyVehicleStats(ctx, vehicleID, storage.MonthlyVehicleStatsRecord{
+				MonthStart:        msStart.UTC(),
+				MonthLabel:        mLabel,
+				OfficialMileageKM: &tot,
+				OfficialADKM:      &ad,
+			})
 		}
 	}
 
-	// Sum DayData matching current CST month to keep in-progress month AD mileage up to date.
-	curMM := fmt.Sprintf("%02d.", int(todayCST.Month()))
+	var daily []storage.DailyADRecord
 	var curTot, curAD float64
 	for _, d := range adp.DayData {
-		if strings.HasPrefix(strings.TrimSpace(d.Date), curMM) {
-			curTot += d.TotalMileageKM
+		statDate, ok := parseADDayDate(d.Date, todayCST)
+		if !ok {
+			continue
+		}
+		total := d.TotalMileageKM
+		if total == 0 && (d.HumanMileageKM > 0 || d.ADMileageKM > 0) {
+			total = d.HumanMileageKM + d.ADMileageKM
+		}
+		daily = append(daily, storage.DailyADRecord{
+			StatDate:       statDate,
+			HumanMileageKM: d.HumanMileageKM,
+			ADMileageKM:    d.ADMileageKM,
+			TotalMileageKM: total,
+			ADMileagePct:   d.ADMileagePct,
+		})
+		if statDate.Year() == todayCST.Year() && statDate.Month() == todayCST.Month() {
+			curTot += total
 			curAD += d.ADMileageKM
 		}
+	}
+	if len(daily) > 0 {
+		_ = r.store.UpsertDailyADStats(ctx, vehicleID, daily)
 	}
 	if curTot > 0 || curAD > 0 {
 		msStart := time.Date(todayCST.Year(), todayCST.Month(), 1, 0, 0, 0, 0, cstZone)
 		mLabel := todayCST.Format("2006-01")
-		_ = r.store.UpsertMonthlyVehicleStats(ctx, vehicleID, msStart.UTC(), mLabel, &curTot, &curAD, nil, nil, nil, nil)
+		_ = r.store.UpsertMonthlyVehicleStats(ctx, vehicleID, storage.MonthlyVehicleStatsRecord{
+			MonthStart:        msStart.UTC(),
+			MonthLabel:        mLabel,
+			OfficialMileageKM: &curTot,
+			OfficialADKM:      &curAD,
+		})
 	}
 }
 

@@ -50,6 +50,8 @@ type memStore struct {
 	pubMatched    map[string]bool
 	maintCount    int
 	adCount       int
+	monthlyStats  map[string]storage.MonthlyVehicleStatsRecord
+	dailyAD       []storage.DailyADRecord
 	events        map[string]storage.VehicleEventRecord
 	photos        map[string]provider.ParkingPhoto
 	cursors       map[string]string
@@ -73,6 +75,7 @@ func newMemStore() *memStore {
 		homeMatched:  make(map[string]bool),
 		pubOrders:    make(map[string]provider.PublicChargeOrder),
 		pubMatched:   make(map[string]bool),
+		monthlyStats: make(map[string]storage.MonthlyVehicleStatsRecord),
 		events:       make(map[string]storage.VehicleEventRecord),
 		photos:       make(map[string]provider.ParkingPhoto),
 		cursors:      make(map[string]string),
@@ -306,7 +309,37 @@ func (m *memStore) UpsertADSummary(_ context.Context, _ int64, ad provider.ADSum
 	_ = ad
 	return nil
 }
-func (m *memStore) UpsertMonthlyVehicleStats(_ context.Context, _ int64, _ time.Time, _ string, _, _, _, _, _, _ *float64) error {
+func (m *memStore) UpsertMonthlyVehicleStats(_ context.Context, _ int64, rec storage.MonthlyVehicleStatsRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur := m.monthlyStats[rec.MonthLabel]
+	if !rec.MonthStart.IsZero() {
+		cur.MonthStart = rec.MonthStart
+	}
+	cur.MonthLabel = rec.MonthLabel
+	mergePos := func(dst **float64, src *float64) {
+		if src != nil && *src != 0 {
+			v := *src
+			*dst = &v
+		}
+	}
+	mergePos(&cur.OfficialMileageKM, rec.OfficialMileageKM)
+	mergePos(&cur.OfficialADKM, rec.OfficialADKM)
+	mergePos(&cur.HNOAKM, rec.HNOAKM)
+	mergePos(&cur.CNOAKM, rec.CNOAKM)
+	mergePos(&cur.TotalEnergyKWh, rec.TotalEnergyKWh)
+	mergePos(&cur.AvgConsumption, rec.AvgConsumption)
+	mergePos(&cur.DrivingEnergyPct, rec.DrivingEnergyPct)
+	mergePos(&cur.TempCtrlEnergyPct, rec.TempCtrlEnergyPct)
+	mergePos(&cur.DeviceEnergyPct, rec.DeviceEnergyPct)
+	mergePos(&cur.OtherEnergyPct, rec.OtherEnergyPct)
+	m.monthlyStats[rec.MonthLabel] = cur
+	return nil
+}
+func (m *memStore) UpsertDailyADStats(_ context.Context, _ int64, records []storage.DailyADRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.dailyAD = append([]storage.DailyADRecord(nil), records...)
 	return nil
 }
 func (m *memStore) UpsertVehicleEvents(_ context.Context, _ *int64, source string, events []storage.VehicleEventRecord) (int, error) {
@@ -379,6 +412,8 @@ type fakeCloud struct {
 	photos          []provider.ParkingPhoto
 	maint           []provider.MaintenanceItem
 	configs         []provider.VehicleConfigItem
+	monthStatsByKey map[string]provider.TripMonthStats
+	adPeriod        *provider.ADPeriodData
 }
 
 func (f *fakeCloud) ExchangePassToken(_ context.Context, _ provider.AccountCredentials) (provider.ServiceSession, error) {
@@ -457,9 +492,17 @@ func (f *fakeCloud) FetchADSummary(_ context.Context, _ provider.ServiceSession,
 	return provider.ADSummary{VID: vid, Date: "2026-12-21", ActiveDays: 10, TotalMileageKM: 100}, nil
 }
 func (f *fakeCloud) FetchTripMonthStats(_ context.Context, _ provider.ServiceSession, _, month string) (provider.TripMonthStats, error) {
+	if f.monthStatsByKey != nil {
+		if ms, ok := f.monthStatsByKey[month]; ok {
+			return ms, nil
+		}
+	}
 	return provider.TripMonthStats{Month: month}, nil
 }
 func (f *fakeCloud) FetchADPeriodData(_ context.Context, _ provider.ServiceSession, vid string) (provider.ADPeriodData, error) {
+	if f.adPeriod != nil {
+		return *f.adPeriod, nil
+	}
 	return provider.ADPeriodData{VID: vid}, nil
 }
 func (f *fakeCloud) FetchOTADetails(_ context.Context, _ provider.ServiceSession, _ string) (provider.OTADetails, error) {
@@ -861,5 +904,93 @@ func TestUnauthorizedClassifiesAuthExpiredWithHTTP401(t *testing.T) {
 	}
 	if code := extractHTTPStatus(errors.New("xiaomi: upstream HTTP 429 too many requests")); code != 429 {
 		t.Fatalf("expected HTTP 429, got %d", code)
+	}
+}
+
+func TestParseADDayDateYearBoundary(t *testing.T) {
+	cases := []struct {
+		raw      string
+		todayCST time.Time
+		want     string
+		wantOK   bool
+	}{
+		{"12.02", time.Date(2026, 12, 22, 10, 0, 0, 0, cstZone), "2026-12-02", true},
+		{"12.28", time.Date(2027, 1, 5, 10, 0, 0, 0, cstZone), "2026-12-28", true},
+		{"01.03", time.Date(2027, 1, 5, 10, 0, 0, 0, cstZone), "2027-01-03", true},
+		{"2026.11.30", time.Date(2026, 12, 22, 10, 0, 0, 0, cstZone), "2026-11-30", true},
+		{"2026-02-30", time.Date(2026, 12, 22, 10, 0, 0, 0, cstZone), "", false},
+	}
+	for _, tc := range cases {
+		got, ok := parseADDayDate(tc.raw, tc.todayCST)
+		if ok != tc.wantOK {
+			t.Fatalf("parseADDayDate(%q) ok=%v, want %v", tc.raw, ok, tc.wantOK)
+		}
+		if ok && got.Format("2006-01-02") != tc.want {
+			t.Fatalf("parseADDayDate(%q) = %s, want %s", tc.raw, got.Format("2006-01-02"), tc.want)
+		}
+	}
+}
+
+func TestSyncMonthlyAndDailyADStats(t *testing.T) {
+	store := newMemStore()
+	_, _ = store.UpsertAccountWithCredentials(context.Background(),
+		storage.AccountRecord{Label: "test", LoginMode: "shared", DeviceID: "dev1"},
+		provider.AccountCredentials{PassToken: "pt", UserID: "u1", DeviceID: "dev1"},
+		&provider.ServiceSession{ServiceToken: "tok", CUserID: "cu"},
+	)
+
+	cloud := &fakeCloud{
+		vehicles: []provider.Vehicle{{VID: "VID1", Name: "Car1"}},
+		monthStatsByKey: map[string]provider.TripMonthStats{
+			"202612": {
+				Month:             "202612",
+				TotalMileageKM:    320,
+				ADMileageKM:       90,
+				DrivingEnergyPct:  78,
+				TempCtrlEnergyPct: 15,
+				DeviceEnergyPct:   5,
+				OtherEnergyPct:    2,
+			},
+		},
+		adPeriod: &provider.ADPeriodData{
+			VID: "VID1",
+			DayData: []provider.ADPeriodPoint{
+				{Date: "12.02", HumanMileageKM: 33, ADMileageKM: 12, TotalMileageKM: 45, ADMileagePct: 27},
+				{Date: "12.20", HumanMileageKM: 10, ADMileageKM: 30, TotalMileageKM: 0, ADMileagePct: 75},
+			},
+			MonthData: []provider.ADPeriodPoint{
+				{Date: "2026.11", HumanMileageKM: 864, ADMileageKM: 255, TotalMileageKM: 1119, ADMileagePct: 23},
+			},
+		},
+	}
+
+	tNow := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	r := NewRunner(store, cloud, engine.NewSleepSafeScheduler(engine.DefaultConfig()), vault.NewAccountLocker(), Config{
+		Now: func() time.Time { return tNow },
+	})
+	if err := r.SyncHistoryOnce(context.Background()); err != nil {
+		t.Fatalf("SyncHistoryOnce failed: %v", err)
+	}
+
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if len(store.dailyAD) != 2 {
+		t.Fatalf("expected 2 daily AD records, got %d (%+v)", len(store.dailyAD), store.dailyAD)
+	}
+	if store.dailyAD[0].StatDate.Format("2006-01-02") != "2026-12-02" || store.dailyAD[0].ADMileageKM != 12 {
+		t.Fatalf("unexpected first daily AD record: %+v", store.dailyAD[0])
+	}
+	if store.dailyAD[1].TotalMileageKM != 40 {
+		t.Fatalf("expected derived total mileage 40 when cloud returns 0, got %+v", store.dailyAD[1])
+	}
+	if _, ok := store.monthlyStats["2026-11"]; !ok {
+		t.Fatalf("expected 2026-11 monthly stats stored, got %+v", store.monthlyStats)
+	}
+	dec := store.monthlyStats["2026-12"]
+	if dec.OfficialADKM == nil || *dec.OfficialADKM != 42 {
+		t.Fatalf("expected 2026-12 current month AD sum=42 from DayData, got %+v", dec)
+	}
+	if dec.DrivingEnergyPct == nil || *dec.DrivingEnergyPct != 78 {
+		t.Fatalf("expected 2026-12 driving_energy_pct=78 preserved after DayData merge, got %+v", dec)
 	}
 }

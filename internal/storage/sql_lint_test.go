@@ -94,3 +94,29 @@ func TestV151MonthlyStatsMigration(t *testing.T) {
 		}
 	}
 }
+
+func TestV16TripEnergyAndDailyADMigration(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0010_v16_trip_energy_and_daily_ad.sql"))
+	if err != nil {
+		t.Fatalf("read 0010 migration: %v", err)
+	}
+	sqlText := string(raw)
+	for _, want := range []string{
+		"driving_energy_pct",
+		"temp_ctrl_energy_pct",
+		"device_energy_pct",
+		"other_energy_pct",
+		"idle_energy_kwh",
+		"driving_scores",
+		"energy_breakdown",
+		"core.daily_ad_stats",
+		"analytics.v_drives",
+		"analytics.v_efficiency",
+		"analytics.v_daily_ad",
+		"GRANT SELECT ON ALL TABLES IN SCHEMA analytics TO mimate_grafana_ro",
+	} {
+		if !strings.Contains(sqlText, want) {
+			t.Fatalf("0010_v16_trip_energy_and_daily_ad.sql missing %q", want)
+		}
+	}
+}

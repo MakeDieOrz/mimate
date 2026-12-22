@@ -94,7 +94,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**Efficiency \u0026 AD**: Monthly consumption and assisted driving trends, with a donut breakdown of HNOA / CNOA / NOA / LCC / ACC mileage.",
+        "content": "**Efficiency \u0026 AD**: **30-day daily assisted vs manual driving \u0026 AD ratio**, monthly consumption, **monthly energy breakdown (Drive / HVAC / Device / Other)**, and HNOA / CNOA / LCC / ACC tier breakdown.",
         "mode": "markdown"
       },
       "transparent": true,
@@ -253,6 +253,134 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
+      "description": "Stacked daily AD + manual distance (left) with AD ratio % line (right)",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 78,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "unit": " km"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "AD (km)"
+            },
+            "properties": [
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "group": "A",
+                  "mode": "normal"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Manual (km)"
+            },
+            "properties": [
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "group": "A",
+                  "mode": "normal"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "AD Ratio (%)"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "always"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 6
+      },
+      "id": 9,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max",
+            "sum"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT day_ts AS time, ROUND(ad_mileage_km::numeric, 1) AS \"AD (km)\", ROUND(human_mileage_km::numeric, 1) AS \"Manual (km)\", ROUND(ad_mileage_pct::numeric, 1) AS \"AD Ratio (%)\" FROM analytics.v_daily_ad WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(day_ts) ORDER BY stat_date;",
+          "refId": "A"
+        }
+      ],
+      "title": "Daily Assisted vs Manual Driving \u0026 AD Ratio (30d)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
       "description": "Lower values indicate higher efficiency",
       "fieldConfig": {
         "defaults": {
@@ -275,7 +403,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 6
+        "y": 15
       },
       "id": 5,
       "options": {
@@ -327,7 +455,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 6
+        "y": 15
       },
       "id": 6,
       "options": {
@@ -360,6 +488,58 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
+      "description": "Official monthly stats when available, otherwise trip average",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 82,
+            "gradientMode": "scheme",
+            "lineWidth": 0
+          },
+          "max": 100,
+          "unit": "percent"
+        }
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 23
+      },
+      "id": 10,
+      "options": {
+        "barWidth": 0.88,
+        "groupWidth": 0.72,
+        "legend": {
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "auto",
+        "stacking": "normal",
+        "tooltip": {
+          "mode": "multi"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT month_label AS \"Month\", ROUND(COALESCE(driving_energy_pct, 0)::numeric, 1) AS \"Drive (%)\", ROUND(COALESCE(temp_ctrl_energy_pct, 0)::numeric, 1) AS \"HVAC (%)\", ROUND(COALESCE(device_energy_pct, 0)::numeric, 1) AS \"Device (%)\", ROUND(COALESCE(other_energy_pct, 0)::numeric, 1) AS \"Other (%)\" FROM analytics.v_efficiency WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(month) AND (COALESCE(driving_energy_pct, 0) + COALESCE(temp_ctrl_energy_pct, 0) + COALESCE(device_energy_pct, 0) + COALESCE(other_energy_pct, 0)) \u003e 0 ORDER BY month_label;",
+          "refId": "A"
+        }
+      ],
+      "title": "Monthly Energy Breakdown (Drive / HVAC / Device / Other)",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
       "description": "Mutually exclusive leaf tiers (HNOA, CNOA, LCC, ACC; omits aggregate NOA)",
       "fieldConfig": {
         "defaults": {
@@ -371,9 +551,9 @@
       },
       "gridPos": {
         "h": 9,
-        "w": 9,
-        "x": 0,
-        "y": 14
+        "w": 12,
+        "x": 12,
+        "y": 23
       },
       "id": 7,
       "options": {
@@ -416,6 +596,91 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
+      "description": "From Xiaomi cloud getVehicleAdPeriodData dayAdData",
+      "fieldConfig": {
+        "defaults": {
+          "filterable": true
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Total (km)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " km"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "AD (km)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " km"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Manual (km)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " km"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "AD Ratio (%)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 32
+      },
+      "id": 11,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT stat_date AS \"Date\", ROUND(total_mileage_km::numeric, 1) AS \"Total (km)\", ROUND(ad_mileage_km::numeric, 1) AS \"AD (km)\", ROUND(human_mileage_km::numeric, 1) AS \"Manual (km)\", ROUND(ad_mileage_pct::numeric, 1) AS \"AD Ratio (%)\" FROM analytics.v_daily_ad WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY stat_date DESC LIMIT 35;",
+          "refId": "A"
+        }
+      ],
+      "title": "Daily Assisted Driving Detail (30d)",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
       "description": "Historical assisted driving snapshots",
       "fieldConfig": {
         "defaults": {
@@ -423,10 +688,10 @@
         }
       },
       "gridPos": {
-        "h": 9,
-        "w": 15,
-        "x": 9,
-        "y": 14
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 32
       },
       "id": 8,
       "options": {
@@ -484,5 +749,5 @@
   "timezone": "browser",
   "title": "06 · Efficiency \u0026 AD",
   "uid": "mimate-en-06-efficiency",
-  "version": 7
+  "version": 8
 }
