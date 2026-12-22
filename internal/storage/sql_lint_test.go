@@ -145,3 +145,23 @@ func TestV17CareAnalyticsAndReportsMigration(t *testing.T) {
 		}
 	}
 }
+
+func TestV18AnnualTieredAndWallboxTariffMigration(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0012_v18_annual_tiered_and_wallbox_tariff.sql"))
+	if err != nil {
+		t.Fatalf("read 0012 migration: %v", err)
+	}
+	sqlText := string(raw)
+	for _, want := range []string{
+		"annual_tier_base_kwh",
+		"core.tariff_annual_tiers",
+		"price_mode IN ('surcharge', 'override')",
+		"tariff_plan_id",
+		"analytics.v_home_chargers",
+		"GRANT SELECT ON ALL TABLES IN SCHEMA analytics TO mimate_grafana_ro",
+	} {
+		if !strings.Contains(sqlText, want) {
+			t.Fatalf("0012_v18_annual_tiered_and_wallbox_tariff.sql missing %q", want)
+		}
+	}
+}

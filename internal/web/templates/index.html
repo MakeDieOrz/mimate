@@ -651,10 +651,54 @@
           </form>
         </section>
 
+        <section class="card" aria-labelledby="wallbox-tariff-heading">
+          <div class="card-header">
+            <h2 id="wallbox-tariff-heading" class="card-title">家充桩电价绑定（Home Wallbox）</h2>
+            <span class="muted">优先级高于地理围栏；自动按家充桩电表实测电量计费，地库无 GPS 也可精准计算</span>
+          </div>
+          <div tabindex="0" role="region" aria-labelledby="wallbox-tariff-heading" class="table-wrapper">
+            <table class="data-table">
+              <caption class="visually-hidden">绑定家充桩的电价方案</caption>
+              <thead>
+                <tr>
+                  <th scope="col">名称 / 型号</th>
+                  <th scope="col">本月 / 本年电量</th>
+                  <th scope="col">绑定电价方案</th>
+                </tr>
+              </thead>
+              <tbody>
+                {{range .HomeChargers}}
+                <tr>
+                  <th scope="row">{{.Name}} <span class="muted">{{.Model}}</span></th>
+                  <td data-label="本月/本年电量" class="num">{{fmtFloat .MonthKWh 1}} / {{fmtFloat .YearKWh 1}} kWh</td>
+                  <td data-label="绑定电价方案">
+                    <form method="POST" action="/admin/home-chargers/{{.ID}}/tariff" class="inline-form">
+                      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                      <select name="tariff_plan_id" aria-label="{{.Name}} 绑定电价方案">
+                        <option value="">自动（回退至地理围栏）</option>
+                        {{$cur := derefInt64 .TariffPlanID}}
+                        {{range $.TariffPlans}}
+                        <option value="{{.ID}}" {{if eq .ID $cur}}selected{{end}}>{{.Name}} ({{.Currency}})</option>
+                        {{end}}
+                      </select>
+                      <button class="btn btn-sm" type="submit">保存</button>
+                    </form>
+                  </td>
+                </tr>
+                {{else}}
+                <tr>
+                  <td colspan="3" class="muted">暂未检测到绑定的小米家充桩（仅主账号模式会同步）。无家充桩时请直接给下方「地理围栏」绑定电价方案。</td>
+                </tr>
+                {{end}}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
         <section class="card" aria-labelledby="tariff-heading">
           <div class="card-header">
-            <h2 id="tariff-heading" class="card-title">分时电价方案（TOU Tariffs）</h2>
-            <span class="muted">支持跨零点分段积分计算充电电费</span>
+            <h2 id="tariff-heading" class="card-title">分时与按年阶梯电价方案（TOU &amp; Annual Tiers）</h2>
+            <span class="muted">支持跨零点峰谷分段积分、纯按年阶梯电价，以及「峰谷 + 按年阶梯加价」叠加计费</span>
           </div>
 
           {{range .TariffPlans}}
@@ -726,6 +770,88 @@
                 </div>
                 <div class="form-actions">
                   <button class="btn btn-sm" type="submit">添加时段</button>
+                </div>
+              </form>
+
+              <hr class="mt-md">
+              <div class="row-between mt-sm">
+                <strong>按年阶梯电价规则（每年 1 月 1 日 CST 自动清零）</strong>
+                <form method="POST" action="/admin/tariffs/{{.ID}}/base-kwh" class="inline-form">
+                  <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                  <label for="tp-base-{{.ID}}" class="muted">年初基础用电偏移(kWh)</label>
+                  <input id="tp-base-{{.ID}}" name="annual_tier_base_kwh" type="number" step="1" min="0" value="{{printf "%.0f" .AnnualTierBaseKWh}}">
+                  <button class="btn btn-sm" type="submit">保存偏移</button>
+                </form>
+              </div>
+              <p class="field-hint">独立新能源电表填 <code>0</code>；若与家庭日常用电合表，可填写预计其他用电偏移量。选择「叠加加价」会在峰谷电价基础上加价；选择「固定单价」会直接按该档单价计费。</p>
+
+              <div class="table-wrapper mt-sm">
+                {{$planID := .ID}}
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">档位</th>
+                      <th scope="col">年累计区间 (kWh)</th>
+                      <th scope="col">模式</th>
+                      <th scope="col">加价 / 单价 (/kWh)</th>
+                      <th scope="col">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {{range .AnnualTiers}}
+                    <tr>
+                      <th scope="row">#{{.TierIndex}} {{.Label}}</th>
+                      <td data-label="年累计区间" class="num">{{printf "%.0f" .MinKWh}} ~ {{if .MaxKWh}}{{fmtFloat .MaxKWh 0}}{{else}}无上限{{end}}</td>
+                      <td data-label="模式">{{if eq .PriceMode "override"}}<span class="badge">固定单价</span>{{else}}<span class="badge badge-ok">叠加加价</span>{{end}}</td>
+                      <td data-label="加价/单价" class="num">{{if eq .PriceMode "surcharge"}}+{{end}}{{printf "%.4f" .Rate}}</td>
+                      <td data-label="操作">
+                        <form method="POST" action="/admin/tariffs/{{$planID}}/tiers/{{.ID}}/delete">
+                          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                          <button class="btn btn-danger btn-sm" type="submit">删除</button>
+                        </form>
+                      </td>
+                    </tr>
+                    {{else}}
+                    <tr>
+                      <td colspan="5" class="muted">未配置按年阶梯规则（仅按上方分时电价计算）。</td>
+                    </tr>
+                    {{end}}
+                  </tbody>
+                </table>
+              </div>
+              <form method="POST" action="/admin/tariffs/{{.ID}}/tiers" class="mt-sm">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <div class="form-grid">
+                  <div class="field">
+                    <label for="tr-idx-{{.ID}}">档位序号</label>
+                    <input id="tr-idx-{{.ID}}" name="tier_index" type="number" min="1" max="10" value="1" required>
+                  </div>
+                  <div class="field">
+                    <label for="tr-label-{{.ID}}">档位名称</label>
+                    <input id="tr-label-{{.ID}}" name="label" type="text" placeholder="第一档 / 第二档 / 第三档" required>
+                  </div>
+                  <div class="field">
+                    <label for="tr-min-{{.ID}}">起始电量 (kWh)</label>
+                    <input id="tr-min-{{.ID}}" name="min_kwh" type="number" step="1" min="0" value="0" required>
+                  </div>
+                  <div class="field">
+                    <label for="tr-max-{{.ID}}">上限电量 (kWh, 留空无限)</label>
+                    <input id="tr-max-{{.ID}}" name="max_kwh" type="number" step="1" min="1" placeholder="如 2160">
+                  </div>
+                  <div class="field">
+                    <label for="tr-mode-{{.ID}}">计费模式</label>
+                    <select id="tr-mode-{{.ID}}" name="price_mode">
+                      <option value="surcharge">叠加加价（在峰谷价上 +X 元）</option>
+                      <option value="override">固定单价（纯阶梯 = X 元）</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="tr-rate-{{.ID}}">加价或单价 (/kWh)</label>
+                    <input id="tr-rate-{{.ID}}" name="rate" type="number" step="0.0001" placeholder="如 0.05 或 0.55" required>
+                  </div>
+                </div>
+                <div class="form-actions">
+                  <button class="btn btn-sm" type="submit">保存阶梯档位</button>
                 </div>
               </form>
             </div>

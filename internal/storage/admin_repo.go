@@ -42,13 +42,38 @@ type TariffPeriodRecord struct {
 	PricePerKWh float64
 }
 
-// TariffPlanRecord groups time-of-use pricing periods under a named tariff plan.
+// TariffAnnualTierRecord represents one annual cumulative kWh bracket for a tariff plan.
+type TariffAnnualTierRecord struct {
+	ID        int64
+	PlanID    int64
+	TierIndex int
+	Label     string
+	MinKWh    float64
+	MaxKWh    *float64
+	PriceMode string // "surcharge" or "override"
+	Rate      float64
+}
+
+// TariffPlanRecord groups time-of-use pricing periods and optional annual tiers under a named tariff plan.
 type TariffPlanRecord struct {
-	ID          int64
-	Name        string
-	Currency    string
-	Description string
-	Periods     []TariffPeriodRecord
+	ID                int64
+	Name              string
+	Currency          string
+	Description       string
+	AnnualTierBaseKWh float64
+	Periods           []TariffPeriodRecord
+	AnnualTiers       []TariffAnnualTierRecord
+}
+
+// HomeChargerAdminRecord represents a bound home wallbox charger and its optional tariff plan binding.
+type HomeChargerAdminRecord struct {
+	ID           int64
+	Name         string
+	Model        string
+	MonthKWh     *float64
+	YearKWh      *float64
+	TariffPlanID *int64
+	TariffName   string
 }
 
 // ListGeofences returns all configured geofences joined with their assigned tariff plan name.
@@ -101,10 +126,10 @@ func (r *PGRepo) DeleteGeofence(ctx context.Context, id int64) error {
 	return err
 }
 
-// ListTariffPlans returns all tariff plans with their ordered pricing periods.
+// ListTariffPlans returns all tariff plans with their ordered TOU periods and annual tiers.
 func (r *PGRepo) ListTariffPlans(ctx context.Context) ([]TariffPlanRecord, error) {
 	rows, err := r.pool.Query(ctx, `
-		SELECT id, name, currency, description
+		SELECT id, name, currency, description, COALESCE(annual_tier_base_kwh, 0)
 		FROM core.tariff_plans
 		ORDER BY id`)
 	if err != nil {
@@ -115,7 +140,7 @@ func (r *PGRepo) ListTariffPlans(ctx context.Context) ([]TariffPlanRecord, error
 	idxByID := make(map[int64]int)
 	for rows.Next() {
 		var p TariffPlanRecord
-		if err := rows.Scan(&p.ID, &p.Name, &p.Currency, &p.Description); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Currency, &p.Description, &p.AnnualTierBaseKWh); err != nil {
 			return nil, err
 		}
 		idxByID[p.ID] = len(plans)
@@ -145,7 +170,28 @@ func (r *PGRepo) ListTariffPlans(ctx context.Context) ([]TariffPlanRecord, error
 			plans[idx].Periods = append(plans[idx].Periods, tp)
 		}
 	}
-	return plans, prows.Err()
+	if err := prows.Err(); err != nil {
+		return nil, err
+	}
+
+	trows, err := r.pool.Query(ctx, `
+		SELECT id, plan_id, tier_index, label, min_kwh, max_kwh, price_mode, price_delta_or_rate::double precision
+		FROM core.tariff_annual_tiers
+		ORDER BY plan_id, min_kwh, tier_index, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer trows.Close()
+	for trows.Next() {
+		var tr TariffAnnualTierRecord
+		if err := trows.Scan(&tr.ID, &tr.PlanID, &tr.TierIndex, &tr.Label, &tr.MinKWh, &tr.MaxKWh, &tr.PriceMode, &tr.Rate); err != nil {
+			return nil, err
+		}
+		if idx, ok := idxByID[tr.PlanID]; ok {
+			plans[idx].AnnualTiers = append(plans[idx].AnnualTiers, tr)
+		}
+	}
+	return plans, trows.Err()
 }
 
 // CreateTariffPlan inserts a new named TOU tariff plan.
@@ -191,12 +237,95 @@ func (r *PGRepo) AddTariffPeriod(ctx context.Context, planID int64, label string
 	return id, err
 }
 
-// DeleteTariffPlan removes a tariff plan and cascades its periods.
+// DeleteTariffPlan removes a tariff plan and cascades its periods and annual tiers.
 func (r *PGRepo) DeleteTariffPlan(ctx context.Context, id int64) error {
 	if id <= 0 {
 		return errors.New("storage: invalid tariff plan id")
 	}
 	_, err := r.pool.Exec(ctx, `DELETE FROM core.tariff_plans WHERE id = $1`, id)
+	return err
+}
+
+// UpdateTariffAnnualBase sets the annual cumulative kWh starting offset for a tariff plan.
+func (r *PGRepo) UpdateTariffAnnualBase(ctx context.Context, planID int64, baseKWh float64) error {
+	if planID <= 0 || baseKWh < 0 {
+		return errors.New("storage: invalid plan id or base kWh")
+	}
+	_, err := r.pool.Exec(ctx, `
+		UPDATE core.tariff_plans
+		SET annual_tier_base_kwh = $2, updated_at = now()
+		WHERE id = $1`, planID, baseKWh)
+	return err
+}
+
+// AddTariffAnnualTier adds or replaces an annual cumulative kWh tier bracket for a tariff plan.
+func (r *PGRepo) AddTariffAnnualTier(ctx context.Context, planID int64, tierIndex int, label string, minKWh float64, maxKWh *float64, priceMode string, rate float64) (int64, error) {
+	label = strings.TrimSpace(label)
+	priceMode = strings.ToLower(strings.TrimSpace(priceMode))
+	if planID <= 0 || tierIndex <= 0 || label == "" {
+		return 0, errors.New("storage: plan id, tier index, and label are required")
+	}
+	if minKWh < 0 || (maxKWh != nil && *maxKWh <= minKWh) {
+		return 0, errors.New("storage: invalid annual tier kWh range")
+	}
+	if priceMode != "surcharge" && priceMode != "override" {
+		return 0, errors.New("storage: price_mode must be surcharge or override")
+	}
+	var id int64
+	err := r.pool.QueryRow(ctx, `
+		INSERT INTO core.tariff_annual_tiers (plan_id, tier_index, label, min_kwh, max_kwh, price_mode, price_delta_or_rate)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (plan_id, tier_index) DO UPDATE SET
+			label = EXCLUDED.label,
+			min_kwh = EXCLUDED.min_kwh,
+			max_kwh = EXCLUDED.max_kwh,
+			price_mode = EXCLUDED.price_mode,
+			price_delta_or_rate = EXCLUDED.price_delta_or_rate
+		RETURNING id`,
+		planID, tierIndex, label, minKWh, maxKWh, priceMode, rate).Scan(&id)
+	return id, err
+}
+
+// DeleteTariffAnnualTier removes a single annual tier rule.
+func (r *PGRepo) DeleteTariffAnnualTier(ctx context.Context, tierID int64) error {
+	if tierID <= 0 {
+		return errors.New("storage: invalid tier id")
+	}
+	_, err := r.pool.Exec(ctx, `DELETE FROM core.tariff_annual_tiers WHERE id = $1`, tierID)
+	return err
+}
+
+// ListHomeChargersAdmin returns bound wallbox chargers with their assigned tariff plan.
+func (r *PGRepo) ListHomeChargersAdmin(ctx context.Context) ([]HomeChargerAdminRecord, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT h.id, h.name, h.model, h.month_kwh, h.year_kwh, h.tariff_plan_id, COALESCE(t.name, '')
+		FROM core.home_chargers h
+		LEFT JOIN core.tariff_plans t ON t.id = h.tariff_plan_id
+		ORDER BY h.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []HomeChargerAdminRecord
+	for rows.Next() {
+		var h HomeChargerAdminRecord
+		if err := rows.Scan(&h.ID, &h.Name, &h.Model, &h.MonthKWh, &h.YearKWh, &h.TariffPlanID, &h.TariffName); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// BindHomeChargerTariff assigns or clears the direct tariff plan for a home wallbox charger.
+func (r *PGRepo) BindHomeChargerTariff(ctx context.Context, chargerID int64, tariffPlanID *int64) error {
+	if chargerID <= 0 {
+		return errors.New("storage: invalid charger id")
+	}
+	_, err := r.pool.Exec(ctx, `
+		UPDATE core.home_chargers
+		SET tariff_plan_id = $2, updated_at = now()
+		WHERE id = $1`, chargerID, tariffPlanID)
 	return err
 }
 

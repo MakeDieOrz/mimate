@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -43,6 +44,11 @@ type AdminStore interface {
 	CreateTariffPlan(ctx context.Context, name, currency, description string) (int64, error)
 	AddTariffPeriod(ctx context.Context, planID int64, label string, dayMask, startMin, endMin int, pricePerKWh float64) (int64, error)
 	DeleteTariffPlan(ctx context.Context, id int64) error
+	UpdateTariffAnnualBase(ctx context.Context, planID int64, baseKWh float64) error
+	AddTariffAnnualTier(ctx context.Context, planID int64, tierIndex int, label string, minKWh float64, maxKWh *float64, priceMode string, rate float64) (int64, error)
+	DeleteTariffAnnualTier(ctx context.Context, tierID int64) error
+	ListHomeChargersAdmin(ctx context.Context) ([]storage.HomeChargerAdminRecord, error)
+	BindHomeChargerTariff(ctx context.Context, chargerID int64, tariffPlanID *int64) error
 	UpdateChargeManualCost(ctx context.Context, chargeID int64, manualCost float64, pointsUsed bool) error
 	RecalculateEnrichment(ctx context.Context) (storage.EnrichmentReport, error)
 }
@@ -99,8 +105,17 @@ type Server struct {
 	templates    *template.Template
 	mux          *http.ServeMux
 
-	mu       sync.Mutex
-	sessions map[string]sessionData
+	mu          sync.Mutex
+	sessions    map[string]sessionData
+	tileBaseURL string
+	tileClient  *http.Client
+	tileCacheMu sync.Mutex
+	tileCache   map[string]cachedTile
+}
+
+type cachedTile struct {
+	data      []byte
+	expiresAt time.Time
 }
 
 // SetAdminStore enables authenticated CSRF-protected admin management routes.
@@ -206,6 +221,12 @@ func NewServer(cfg Config, q query.Querier, sched *engine.SleepSafeScheduler) (*
 			}
 			return *p
 		},
+		"derefInt64": func(p *int64) int64 {
+			if p == nil {
+				return 0
+			}
+			return *p
+		},
 		"derefStr": func(p *string) string {
 			if p == nil || *p == "" {
 				return "-"
@@ -297,13 +318,16 @@ func NewServer(cfg Config, q query.Querier, sched *engine.SleepSafeScheduler) (*
 		return nil, err
 	}
 	s := &Server{
-		cfg:       cfg,
-		querier:   q,
-		scheduler: sched,
-		assetVer:  assetVer,
-		templates: tpl,
-		mux:       http.NewServeMux(),
-		sessions:  make(map[string]sessionData),
+		cfg:         cfg,
+		querier:     q,
+		scheduler:   sched,
+		assetVer:    assetVer,
+		templates:   tpl,
+		mux:         http.NewServeMux(),
+		sessions:    make(map[string]sessionData),
+		tileBaseURL: "https://tile.openstreetmap.org",
+		tileClient:  &http.Client{Timeout: 10 * time.Second},
+		tileCache:   make(map[string]cachedTile),
 	}
 	s.routes()
 	return s, nil
@@ -350,7 +374,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -394,6 +418,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /admin/tariffs", s.handleAdminCreateTariff)
 	s.mux.HandleFunc("POST /admin/tariffs/{id}/periods", s.handleAdminAddTariffPeriod)
 	s.mux.HandleFunc("POST /admin/tariffs/{id}/delete", s.handleAdminDeleteTariff)
+	s.mux.HandleFunc("POST /admin/tariffs/{id}/base-kwh", s.handleAdminUpdateTariffBase)
+	s.mux.HandleFunc("POST /admin/tariffs/{id}/tiers", s.handleAdminAddTariffTier)
+	s.mux.HandleFunc("POST /admin/tariffs/{id}/tiers/{tierId}/delete", s.handleAdminDeleteTariffTier)
+	s.mux.HandleFunc("POST /admin/home-chargers/{id}/tariff", s.handleAdminBindWallboxTariff)
+	s.mux.HandleFunc("GET /admin/map-tiles/{z}/{x}/{y}", s.handleAdminMapTile)
 	s.mux.HandleFunc("POST /admin/charges/{id}/cost", s.handleAdminUpdateChargeCost)
 	s.mux.HandleFunc("POST /admin/vehicles/{id}/wake", s.handleAdminWakeVehicle)
 	s.mux.HandleFunc("POST /admin/vehicles/{id}/settings", s.handleAdminUpdateVehicle)
@@ -538,10 +567,12 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	var accounts []storage.AccountHealthRecord
 	var geofences []storage.GeofenceRecord
 	var tariffs []storage.TariffPlanRecord
+	var homeChargers []storage.HomeChargerAdminRecord
 	if s.admin != nil {
 		accounts, _ = s.admin.ListAccountsSummary(r.Context())
 		geofences, _ = s.admin.ListGeofences(r.Context())
 		tariffs, _ = s.admin.ListTariffPlans(r.Context())
+		homeChargers, _ = s.admin.ListHomeChargersAdmin(r.Context())
 	}
 	var settings storage.RuntimeSettings
 	hasSettings := false
@@ -626,6 +657,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		"Charges":        charges,
 		"Geofences":      geofences,
 		"TariffPlans":    tariffs,
+		"HomeChargers":   homeChargers,
 		"Care":           care,
 		"Configs":        configs,
 		"Reports":        reports,
@@ -791,6 +823,206 @@ func (s *Server) handleAdminDeleteTariff(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	redirectMsgTab(w, r, "已删除电价方案", "tab-energy")
+}
+
+func (s *Server) handleAdminUpdateTariffBase(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.admin == nil {
+		http.Error(w, "admin store not configured", http.StatusServiceUnavailable)
+		return
+	}
+	planID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	baseKWh, berr := strconv.ParseFloat(strings.TrimSpace(r.FormValue("annual_tier_base_kwh")), 64)
+	if err != nil || planID <= 0 || berr != nil || baseKWh < 0 {
+		http.Error(w, "invalid annual tier base kWh", http.StatusBadRequest)
+		return
+	}
+	if err := s.admin.UpdateTariffAnnualBase(r.Context(), planID, baseKWh); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	redirectMsgTab(w, r, "已更新年初基础用电偏移量", "tab-energy")
+}
+
+func (s *Server) handleAdminAddTariffTier(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.admin == nil {
+		http.Error(w, "admin store not configured", http.StatusServiceUnavailable)
+		return
+	}
+	planID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	tierIdx, ierr := strconv.Atoi(strings.TrimSpace(r.FormValue("tier_index")))
+	label := strings.TrimSpace(r.FormValue("label"))
+	minKWh, merr := strconv.ParseFloat(strings.TrimSpace(r.FormValue("min_kwh")), 64)
+	rate, rerr := strconv.ParseFloat(strings.TrimSpace(r.FormValue("rate")), 64)
+	priceMode := strings.ToLower(strings.TrimSpace(r.FormValue("price_mode")))
+	if err != nil || planID <= 0 || ierr != nil || tierIdx <= 0 || label == "" || merr != nil || rerr != nil || minKWh < 0 {
+		http.Error(w, "invalid annual tier input", http.StatusBadRequest)
+		return
+	}
+	if priceMode != "surcharge" && priceMode != "override" {
+		http.Error(w, "invalid price mode", http.StatusBadRequest)
+		return
+	}
+	var maxKWh *float64
+	if rawMax := strings.TrimSpace(r.FormValue("max_kwh")); rawMax != "" {
+		v, perr := strconv.ParseFloat(rawMax, 64)
+		if perr != nil || v <= minKWh {
+			http.Error(w, "invalid max_kwh", http.StatusBadRequest)
+			return
+		}
+		maxKWh = &v
+	}
+	if _, err := s.admin.AddTariffAnnualTier(r.Context(), planID, tierIdx, label, minKWh, maxKWh, priceMode, rate); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	redirectMsgTab(w, r, "已保存按年阶梯电价档位", "tab-energy")
+}
+
+func (s *Server) handleAdminDeleteTariffTier(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.admin == nil {
+		http.Error(w, "admin store not configured", http.StatusServiceUnavailable)
+		return
+	}
+	tierID, err := strconv.ParseInt(r.PathValue("tierId"), 10, 64)
+	if err != nil || tierID <= 0 {
+		http.Error(w, "invalid tier id", http.StatusBadRequest)
+		return
+	}
+	if err := s.admin.DeleteTariffAnnualTier(r.Context(), tierID); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	redirectMsgTab(w, r, "已删除阶梯档位", "tab-energy")
+}
+
+func (s *Server) handleAdminBindWallboxTariff(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.admin == nil {
+		http.Error(w, "admin store not configured", http.StatusServiceUnavailable)
+		return
+	}
+	chargerID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || chargerID <= 0 {
+		http.Error(w, "invalid charger id", http.StatusBadRequest)
+		return
+	}
+	var planID *int64
+	if raw := strings.TrimSpace(r.FormValue("tariff_plan_id")); raw != "" {
+		pid, perr := strconv.ParseInt(raw, 10, 64)
+		if perr != nil || pid <= 0 {
+			http.Error(w, "invalid tariff plan id", http.StatusBadRequest)
+			return
+		}
+		planID = &pid
+	}
+	if err := s.admin.BindHomeChargerTariff(r.Context(), chargerID, planID); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	redirectMsgTab(w, r, "已更新家充桩绑定电价，点击「重算围栏与电费」生效", "tab-energy")
+}
+
+// handleAdminMapTile proxies OpenStreetMap raster tiles server-side with an OSM-compliant
+// User-Agent and bounded in-memory cache so the browser avoids 403 Blocked responses
+// caused by strict Referrer-Policy: no-referrer headers.
+func (s *Server) handleAdminMapTile(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := s.currentSession(r); !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	z, zErr := strconv.Atoi(r.PathValue("z"))
+	x, xErr := strconv.Atoi(r.PathValue("x"))
+	yRaw := strings.TrimSuffix(r.PathValue("y"), ".png")
+	y, yErr := strconv.Atoi(yRaw)
+	if zErr != nil || xErr != nil || yErr != nil || z < 3 || z > 18 {
+		http.Error(w, "invalid tile coords", http.StatusBadRequest)
+		return
+	}
+	maxTile := 1 << z
+	if x < 0 || x >= maxTile || y < 0 || y >= maxTile {
+		http.Error(w, "tile out of range", http.StatusBadRequest)
+		return
+	}
+
+	key := fmt.Sprintf("%d/%d/%d", z, x, y)
+	now := time.Now()
+	s.tileCacheMu.Lock()
+	if entry, ok := s.tileCache[key]; ok && now.Before(entry.expiresAt) {
+		data := entry.data
+		s.tileCacheMu.Unlock()
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		w.Header().Set("X-Tile-Cache", "HIT")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data)
+		return
+	}
+	s.tileCacheMu.Unlock()
+
+	base := strings.TrimRight(s.tileBaseURL, "/")
+	reqURL := fmt.Sprintf("%s/%d/%d/%d.png", base, z, x, y)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, reqURL, nil)
+	if err != nil {
+		http.Error(w, "bad tile request", http.StatusInternalServerError)
+		return
+	}
+	req.Header.Set("User-Agent", "MiMate/0.18.0 (+https://github.com/MakeDieOrz/mimate)")
+	req.Header.Set("Accept", "image/png,*/*")
+
+	client := s.tileClient
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		http.Error(w, "tile upstream unavailable", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		http.Error(w, "tile upstream error", http.StatusBadGateway)
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	if err != nil || len(data) == 0 {
+		http.Error(w, "empty tile response", http.StatusBadGateway)
+		return
+	}
+
+	s.tileCacheMu.Lock()
+	if len(s.tileCache) >= 512 {
+		// Evict expired entries first; if still full, drop an arbitrary key.
+		for k, v := range s.tileCache {
+			if now.After(v.expiresAt) {
+				delete(s.tileCache, k)
+			}
+		}
+		if len(s.tileCache) >= 512 {
+			for k := range s.tileCache {
+				delete(s.tileCache, k)
+				break
+			}
+		}
+	}
+	s.tileCache[key] = cachedTile{data: data, expiresAt: now.Add(7 * 24 * time.Hour)}
+	s.tileCacheMu.Unlock()
+
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("X-Tile-Cache", "MISS")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }
 
 func (s *Server) handleAdminUpdateChargeCost(w http.ResponseWriter, r *http.Request) {

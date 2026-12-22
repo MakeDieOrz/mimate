@@ -3,6 +3,7 @@ package billing
 import (
 	"errors"
 	"math"
+	"sort"
 	"time"
 )
 
@@ -34,12 +35,174 @@ type CostSlice struct {
 	Cost        float64 `json:"cost"`
 }
 
-// CostBreakdown contains the piecewise time-of-use calculation result.
+// AnnualTier defines one calendar-year cumulative kWh bracket.
+// PriceMode is "surcharge" (adds Rate on top of TOU base price) or "override" (replaces unit price with Rate).
+type AnnualTier struct {
+	TierIndex int
+	Label     string
+	MinKWh    float64
+	MaxKWh    *float64 // nil means unlimited upper bound
+	PriceMode string   // "surcharge" or "override"
+	Rate      float64
+}
+
+// TierSlice records how much energy of a charging session fell into one annual tier.
+type TierSlice struct {
+	Label          string  `json:"label"`
+	EnergyKWh      float64 `json:"energy_kwh"`
+	PriceMode      string  `json:"price_mode"`
+	Rate           float64 `json:"rate"`
+	EffectivePrice float64 `json:"effective_price_per_kwh"`
+	Cost           float64 `json:"cost"`
+}
+
+// CostBreakdown contains the piecewise time-of-use and optional annual tiered calculation result.
 type CostBreakdown struct {
-	TotalEnergyKWh float64     `json:"total_energy_kwh"`
-	TotalCost      float64     `json:"total_cost"`
-	ScaledToMeter  bool        `json:"scaled_to_meter"`
-	Slices         []CostSlice `json:"slices"`
+	TotalEnergyKWh          float64     `json:"total_energy_kwh"`
+	TotalCost               float64     `json:"total_cost"`
+	ScaledToMeter           bool        `json:"scaled_to_meter"`
+	Slices                  []CostSlice `json:"slices"`
+	AnnualTierUsedKWhBefore float64     `json:"annual_tier_used_kwh_before,omitempty"`
+	AnnualTierSlices        []TierSlice `json:"annual_tier_slices,omitempty"`
+}
+
+// CalculateCostWithAnnualTiers supports:
+//   - TOU only (len(periods) > 0, len(tiers) == 0)
+//   - Standalone annual tiered pricing (len(periods) == 0, len(tiers) > 0, typically PriceMode="override")
+//   - Combined TOU + annual tiered pricing (both non-empty, typically PriceMode="surcharge" add-on)
+func CalculateCostWithAnnualTiers(
+	samples []PowerSample,
+	periods []TariffPeriod,
+	tiers []AnnualTier,
+	annualCumulativeKWhBefore float64,
+	authoritativeKWh float64,
+	loc *time.Location,
+) (CostBreakdown, error) {
+	if len(periods) == 0 && len(tiers) == 0 {
+		return CostBreakdown{}, ErrInvalidTariff
+	}
+	for _, tr := range tiers {
+		if tr.MinKWh < 0 || (tr.MaxKWh != nil && *tr.MaxKWh <= tr.MinKWh) {
+			return CostBreakdown{}, ErrInvalidTariff
+		}
+		if tr.PriceMode != "surcharge" && tr.PriceMode != "override" {
+			return CostBreakdown{}, ErrInvalidTariff
+		}
+	}
+
+	var base CostBreakdown
+	if len(periods) > 0 {
+		var err error
+		base, err = CalculateCost(samples, periods, authoritativeKWh, loc)
+		if err != nil {
+			return CostBreakdown{}, err
+		}
+	} else {
+		totalE := authoritativeKWh
+		scaled := authoritativeKWh > 0
+		if totalE <= 0 {
+			for i := 0; i < len(samples)-1; i++ {
+				t0 := samples[i].Timestamp
+				t1 := samples[i+1].Timestamp
+				if !t1.After(t0) {
+					continue
+				}
+				avgKW := (math.Max(0, samples[i].PowerKW) + math.Max(0, samples[i+1].PowerKW)) / 2.0
+				totalE += avgKW * t1.Sub(t0).Hours()
+			}
+		}
+		base = CostBreakdown{
+			TotalEnergyKWh: round4(totalE),
+			ScaledToMeter:  scaled,
+		}
+	}
+
+	if len(tiers) == 0 || base.TotalEnergyKWh <= 0 {
+		return base, nil
+	}
+
+	sorted := make([]AnnualTier, len(tiers))
+	copy(sorted, tiers)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].MinKWh != sorted[j].MinKWh {
+			return sorted[i].MinKWh < sorted[j].MinKWh
+		}
+		return sorted[i].TierIndex < sorted[j].TierIndex
+	})
+
+	baseAvgRate := 0.0
+	if len(periods) > 0 && base.TotalEnergyKWh > 0 {
+		baseAvgRate = base.TotalCost / base.TotalEnergyKWh
+	}
+
+	pos := math.Max(0, annualCumulativeKWhBefore)
+	remaining := base.TotalEnergyKWh
+	var tierSlices []TierSlice
+	var totalCost float64
+
+	applyTier := func(tr AnnualTier, chunk float64) {
+		if chunk <= 1e-9 {
+			return
+		}
+		effPrice := tr.Rate
+		if tr.PriceMode == "surcharge" {
+			effPrice = baseAvgRate + tr.Rate
+		}
+		if effPrice < 0 {
+			effPrice = 0
+		}
+		tierSlices = append(tierSlices, TierSlice{
+			Label:          tr.Label,
+			EnergyKWh:      round4(chunk),
+			PriceMode:      tr.PriceMode,
+			Rate:           tr.Rate,
+			EffectivePrice: round4(effPrice),
+			Cost:           round4(chunk * effPrice),
+		})
+		totalCost += chunk * effPrice
+	}
+
+	for _, tr := range sorted {
+		if remaining <= 1e-9 {
+			break
+		}
+		end := math.Inf(1)
+		if tr.MaxKWh != nil {
+			end = *tr.MaxKWh
+		}
+		if pos >= end {
+			continue
+		}
+		if pos < tr.MinKWh {
+			gap := math.Min(remaining, tr.MinKWh-pos)
+			tierSlices = append(tierSlices, TierSlice{
+				Label:          "base",
+				EnergyKWh:      round4(gap),
+				PriceMode:      "surcharge",
+				Rate:           0,
+				EffectivePrice: round4(baseAvgRate),
+				Cost:           round4(gap * baseAvgRate),
+			})
+			totalCost += gap * baseAvgRate
+			pos += gap
+			remaining -= gap
+		}
+		if remaining <= 1e-9 {
+			break
+		}
+		chunk := math.Min(remaining, end-pos)
+		applyTier(tr, chunk)
+		pos += chunk
+		remaining -= chunk
+	}
+	if remaining > 1e-9 {
+		applyTier(sorted[len(sorted)-1], remaining)
+	}
+
+	base.TotalCost = round4(totalCost)
+	base.AnnualTierUsedKWhBefore = round4(math.Max(0, annualCumulativeKWhBefore))
+	base.AnnualTierSlices = tierSlices
+	return base, nil
 }
 
 // CalculateCost integrates power samples across time-of-use tariff periods

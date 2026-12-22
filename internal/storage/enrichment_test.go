@@ -65,3 +65,26 @@ func TestMatchGeofenceIDSpecificity(t *testing.T) {
 		t.Fatalf("expected nil outside fences, got %v", *got)
 	}
 }
+
+func TestComputeChargeCostAnnualTiers(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	max1 := 100.0
+	plan := TariffPlanRecord{
+		ID:       1,
+		Name:     "Home",
+		Currency: "CNY",
+		Periods: []TariffPeriodRecord{
+			{Label: "valley", DayMask: 127, StartMinute: 0, EndMinute: 1440, PricePerKWh: 0.30},
+		},
+		AnnualTiers: []TariffAnnualTierRecord{
+			{TierIndex: 1, Label: "第一档", MinKWh: 0, MaxKWh: &max1, PriceMode: "surcharge", Rate: 0.00},
+			{TierIndex: 2, Label: "第二档", MinKWh: 100, MaxKWh: nil, PriceMode: "surcharge", Rate: 0.10},
+		},
+	}
+	start := time.Date(2026, 5, 1, 1, 0, 0, 0, loc)
+	// Before = 90 kWh, session = 20 kWh -> 10 kWh @ 0.30 + 10 kWh @ 0.40 = 7.00
+	bd, ok := ComputeChargeCost(start, start.Add(3*time.Hour), 10800, 20.0, nil, plan, 90.0, loc)
+	if !ok || math.Abs(bd.TotalCost-7.00) > 1e-3 || len(bd.AnnualTierSlices) != 2 {
+		t.Fatalf("unexpected annual tiered cost: ok=%v bd=%+v", ok, bd)
+	}
+}

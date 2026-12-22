@@ -60,21 +60,46 @@ func ComputeChargeTOUCost(
 	periods []TariffPeriodRecord,
 	loc *time.Location,
 ) (billing.CostBreakdown, bool) {
-	if effectiveEnergyKWh <= 0 || len(periods) == 0 {
+	return ComputeChargeCost(startedAt, endedAt, durationSec, effectiveEnergyKWh, samples, TariffPlanRecord{Periods: periods}, 0, loc)
+}
+
+// ComputeChargeCost computes charging cost supporting TOU only, standalone annual tiers,
+// and combined TOU + annual tier surcharges.
+func ComputeChargeCost(
+	startedAt, endedAt time.Time,
+	durationSec int,
+	effectiveEnergyKWh float64,
+	samples []billing.PowerSample,
+	plan TariffPlanRecord,
+	annualCumulativeKWhBefore float64,
+	loc *time.Location,
+) (billing.CostBreakdown, bool) {
+	if effectiveEnergyKWh <= 0 || (len(plan.Periods) == 0 && len(plan.AnnualTiers) == 0) {
 		return billing.CostBreakdown{}, false
 	}
 	if loc == nil {
 		loc = cstZone
 	}
 
-	bPeriods := make([]billing.TariffPeriod, 0, len(periods))
-	for _, p := range periods {
+	bPeriods := make([]billing.TariffPeriod, 0, len(plan.Periods))
+	for _, p := range plan.Periods {
 		bPeriods = append(bPeriods, billing.TariffPeriod{
 			Label:       p.Label,
 			DayMask:     uint8(p.DayMask),
 			StartMinute: p.StartMinute,
 			EndMinute:   p.EndMinute,
 			PricePerKWh: p.PricePerKWh,
+		})
+	}
+	bTiers := make([]billing.AnnualTier, 0, len(plan.AnnualTiers))
+	for _, tr := range plan.AnnualTiers {
+		bTiers = append(bTiers, billing.AnnualTier{
+			TierIndex: tr.TierIndex,
+			Label:     tr.Label,
+			MinKWh:    tr.MinKWh,
+			MaxKWh:    tr.MaxKWh,
+			PriceMode: tr.PriceMode,
+			Rate:      tr.Rate,
 		})
 	}
 
@@ -93,7 +118,7 @@ func ComputeChargeTOUCost(
 		}
 	}
 
-	bd, err := billing.CalculateCost(calcSamples, bPeriods, effectiveEnergyKWh, loc)
+	bd, err := billing.CalculateCostWithAnnualTiers(calcSamples, bPeriods, bTiers, annualCumulativeKWhBefore, effectiveEnergyKWh, loc)
 	if err != nil {
 		return billing.CostBreakdown{}, false
 	}
@@ -317,24 +342,33 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 	// 3. Enrich charging sessions: backfill coords (telemetry -> prior trip end),
 	//    match geofence, reverse-geocode missing location_name, and calculate TOU cost.
 	type chargeRow struct {
-		id         int64
-		vehicleID  int64
-		startedAt  time.Time
-		endedAt    *time.Time
-		durSec     int
-		energyKWh  float64
-		lat        *float64
-		lon        *float64
-		geofenceID *int64
-		locName    string
-		hasManual  bool
+		id              int64
+		vehicleID       int64
+		startedAt       time.Time
+		endedAt         *time.Time
+		durSec          int
+		energyKWh       float64
+		lat             *float64
+		lon             *float64
+		geofenceID      *int64
+		locName         string
+		hasManual       bool
+		wallboxPlanID   *int64
 	}
 	cRows, err := r.pool.Query(ctx, `
-		SELECT id, vehicle_id, started_at, ended_at, COALESCE(duration_sec, 0),
-		       COALESCE(energy_meter_kwh, energy_added_kwh, 0),
-		       wgs84_lat, wgs84_lon, geofence_id, COALESCE(location_name, ''), (manual_cost IS NOT NULL)
-		FROM core.charging_sessions
-		ORDER BY started_at DESC`)
+		SELECT c.id, c.vehicle_id, c.started_at, c.ended_at, COALESCE(c.duration_sec, 0),
+		       COALESCE(c.energy_meter_kwh, c.energy_added_kwh, 0),
+		       c.wgs84_lat, c.wgs84_lon, c.geofence_id, COALESCE(c.location_name, ''),
+		       (c.manual_cost IS NOT NULL), hc.tariff_plan_id
+		FROM core.charging_sessions c
+		LEFT JOIN LATERAL (
+			SELECT h.tariff_plan_id
+			FROM core.home_charger_sessions hcs
+			JOIN core.home_chargers h ON h.id = hcs.charger_id
+			WHERE hcs.reconciled_charge_id = c.id
+			LIMIT 1
+		) hc ON TRUE
+		ORDER BY c.started_at ASC, c.id ASC`)
 	if err != nil {
 		return rep, err
 	}
@@ -342,13 +376,19 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 	for cRows.Next() {
 		var c chargeRow
 		if err := cRows.Scan(&c.id, &c.vehicleID, &c.startedAt, &c.endedAt, &c.durSec,
-			&c.energyKWh, &c.lat, &c.lon, &c.geofenceID, &c.locName, &c.hasManual); err != nil {
+			&c.energyKWh, &c.lat, &c.lon, &c.geofenceID, &c.locName, &c.hasManual, &c.wallboxPlanID); err != nil {
 			cRows.Close()
 			return rep, err
 		}
 		charges = append(charges, c)
 	}
 	cRows.Close()
+
+	type planYearKey struct {
+		planID int64
+		year   int
+	}
+	cumKWh := make(map[planYearKey]float64)
 
 	for _, c := range charges {
 		gid := c.geofenceID
@@ -425,15 +465,19 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 			}
 		}
 
-		if c.hasManual || gid == nil || c.energyKWh <= 0 {
+		if c.hasManual || c.energyKWh <= 0 {
 			continue
 		}
-		planIDPtr := fencePlan[*gid]
+		// Priority: direct wallbox charger tariff binding > matched geofence tariff binding.
+		planIDPtr := c.wallboxPlanID
+		if planIDPtr == nil && gid != nil {
+			planIDPtr = fencePlan[*gid]
+		}
 		if planIDPtr == nil {
 			continue
 		}
 		plan, ok := planByID[*planIDPtr]
-		if !ok || len(plan.Periods) == 0 {
+		if !ok || (len(plan.Periods) == 0 && len(plan.AnnualTiers) == 0) {
 			continue
 		}
 
@@ -458,11 +502,22 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 		if c.endedAt != nil {
 			end = *c.endedAt
 		}
-		bd, priced := ComputeChargeTOUCost(c.startedAt, end, c.durSec, c.energyKWh, samples, plan.Periods, cstZone)
+		pyKey := planYearKey{planID: plan.ID, year: c.startedAt.In(cstZone).Year()}
+		beforeKWh, seen := cumKWh[pyKey]
+		if !seen {
+			beforeKWh = plan.AnnualTierBaseKWh
+		}
+		bd, priced := ComputeChargeCost(c.startedAt, end, c.durSec, c.energyKWh, samples, plan, beforeKWh, cstZone)
+		cumKWh[pyKey] = beforeKWh + c.energyKWh
 		if !priced {
 			continue
 		}
-		bdJSON, _ := json.Marshal(bd.Slices)
+		var bdJSON []byte
+		if len(bd.AnnualTierSlices) > 0 {
+			bdJSON, _ = json.Marshal(bd)
+		} else {
+			bdJSON, _ = json.Marshal(bd.Slices)
+		}
 		if _, uerr := r.pool.Exec(ctx, `
 			UPDATE core.charging_sessions
 			SET estimated_cost = $2,

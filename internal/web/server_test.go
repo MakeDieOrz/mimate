@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -103,11 +104,12 @@ type fakeAdminStore struct {
 	chargeID    int64
 	chargeFee   float64
 	points      bool
-	recalcCount int
-	vehName     string
-	vehCap      float64
-	vehEnabled  bool
-	accounts    []storage.AccountHealthRecord
+	recalcCount  int
+	vehName      string
+	vehCap       float64
+	vehEnabled   bool
+	accounts     []storage.AccountHealthRecord
+	homeChargers []storage.HomeChargerAdminRecord
 }
 
 func newFakeAdminStore() *fakeAdminStore {
@@ -158,6 +160,44 @@ func (f *fakeAdminStore) AddTariffPeriod(_ context.Context, planID int64, label 
 }
 func (f *fakeAdminStore) DeleteTariffPlan(_ context.Context, id int64) error {
 	delete(f.tariffs, id)
+	return nil
+}
+func (f *fakeAdminStore) UpdateTariffAnnualBase(_ context.Context, planID int64, baseKWh float64) error {
+	p := f.tariffs[planID]
+	p.AnnualTierBaseKWh = baseKWh
+	f.tariffs[planID] = p
+	return nil
+}
+func (f *fakeAdminStore) AddTariffAnnualTier(_ context.Context, planID int64, tierIndex int, label string, minKWh float64, maxKWh *float64, priceMode string, rate float64) (int64, error) {
+	p := f.tariffs[planID]
+	id := f.nextID
+	f.nextID++
+	p.AnnualTiers = append(p.AnnualTiers, storage.TariffAnnualTierRecord{ID: id, PlanID: planID, TierIndex: tierIndex, Label: label, MinKWh: minKWh, MaxKWh: maxKWh, PriceMode: priceMode, Rate: rate})
+	f.tariffs[planID] = p
+	return id, nil
+}
+func (f *fakeAdminStore) DeleteTariffAnnualTier(_ context.Context, tierID int64) error {
+	for pid, p := range f.tariffs {
+		var next []storage.TariffAnnualTierRecord
+		for _, tr := range p.AnnualTiers {
+			if tr.ID != tierID {
+				next = append(next, tr)
+			}
+		}
+		p.AnnualTiers = next
+		f.tariffs[pid] = p
+	}
+	return nil
+}
+func (f *fakeAdminStore) ListHomeChargersAdmin(_ context.Context) ([]storage.HomeChargerAdminRecord, error) {
+	return f.homeChargers, nil
+}
+func (f *fakeAdminStore) BindHomeChargerTariff(_ context.Context, chargerID int64, tariffPlanID *int64) error {
+	for i := range f.homeChargers {
+		if f.homeChargers[i].ID == chargerID {
+			f.homeChargers[i].TariffPlanID = tariffPlanID
+		}
+	}
 	return nil
 }
 func (f *fakeAdminStore) UpdateChargeManualCost(_ context.Context, chargeID int64, manualCost float64, pointsUsed bool) error {
@@ -757,8 +797,8 @@ func TestEmbeddedAssetsAndStrictCSP(t *testing.T) {
 	rwLogin := httptest.NewRecorder()
 	h.ServeHTTP(rwLogin, httptest.NewRequest(http.MethodGet, "/login", nil))
 	csp := rwLogin.Header().Get("Content-Security-Policy")
-	if strings.Contains(csp, "unsafe-inline") || !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "tile.openstreetmap.org") {
-		t.Fatalf("expected strict CSP allowing OSM tiles without unsafe-inline, got %q", csp)
+	if strings.Contains(csp, "unsafe-inline") || !strings.Contains(csp, "script-src 'self'") || !strings.Contains(csp, "img-src 'self' data:;") || strings.Contains(csp, "openstreetmap.org") {
+		t.Fatalf("expected strict same-origin CSP without unsafe-inline or external tile hosts, got %q", csp)
 	}
 	if !strings.Contains(rwLogin.Body.String(), `<meta name="color-scheme" content="light dark">`) {
 		t.Fatal("missing color-scheme meta tag on /login")
@@ -1028,5 +1068,185 @@ func TestV17APIsPhotosReportAndHATabs(t *testing.T) {
 	h.ServeHTTP(rwImg, reqImg)
 	if rwImg.Code != http.StatusOK || rwImg.Header().Get("Content-Type") != "image/jpeg" || !strings.Contains(rwImg.Header().Get("Cache-Control"), "no-store") {
 		t.Fatalf("parking photo image failed: code=%d ct=%q cc=%q", rwImg.Code, rwImg.Header().Get("Content-Type"), rwImg.Header().Get("Cache-Control"))
+	}
+}
+
+func TestAdminMapTileProxyAndCaching(t *testing.T) {
+	hits := 0
+	var gotUA string
+	fakeOSM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		gotUA = r.Header.Get("User-Agent")
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A})
+	}))
+	defer fakeOSM.Close()
+
+	srv, err := NewServer(Config{
+		AdminUser:     "admin",
+		AdminPassword: "strong-password-123",
+	}, query.NewMockQuerier(), nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	srv.tileBaseURL = fakeOSM.URL
+	h := srv.Handler()
+
+	// Unauthenticated request rejected.
+	rw401 := httptest.NewRecorder()
+	h.ServeHTTP(rw401, httptest.NewRequest(http.MethodGet, "/admin/map-tiles/15/26980/12412.png", nil))
+	if rw401.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without session, got %d", rw401.Code)
+	}
+
+	// Login to get session cookie.
+	rwLG := httptest.NewRecorder()
+	h.ServeHTTP(rwLG, httptest.NewRequest(http.MethodGet, "/login", nil))
+	loginCSRF := extractCSRF(t, rwLG.Body.String())
+	var preCookie *http.Cookie
+	for _, c := range rwLG.Result().Cookies() {
+		if c.Name == "mimate_csrf" {
+			preCookie = c
+		}
+	}
+	reqLogin := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{
+		"csrf_token": {loginCSRF}, "username": {"admin"}, "password": {"strong-password-123"},
+	}.Encode()))
+	reqLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqLogin.AddCookie(preCookie)
+	rwLP := httptest.NewRecorder()
+	h.ServeHTTP(rwLP, reqLogin)
+	var sessCookie *http.Cookie
+	for _, c := range rwLP.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			sessCookie = c
+		}
+	}
+
+	// First request -> MISS from upstream with compliant User-Agent.
+	req1 := httptest.NewRequest(http.MethodGet, "/admin/map-tiles/15/26980/12412.png", nil)
+	req1.AddCookie(sessCookie)
+	rw1 := httptest.NewRecorder()
+	h.ServeHTTP(rw1, req1)
+	if rw1.Code != http.StatusOK || rw1.Header().Get("X-Tile-Cache") != "MISS" || !strings.Contains(gotUA, "MiMate/") {
+		t.Fatalf("unexpected first tile response: code=%d cache=%q ua=%q", rw1.Code, rw1.Header().Get("X-Tile-Cache"), gotUA)
+	}
+
+	// Second request -> HIT from memory cache.
+	req2 := httptest.NewRequest(http.MethodGet, "/admin/map-tiles/15/26980/12412.png", nil)
+	req2.AddCookie(sessCookie)
+	rw2 := httptest.NewRecorder()
+	h.ServeHTTP(rw2, req2)
+	if rw2.Code != http.StatusOK || rw2.Header().Get("X-Tile-Cache") != "HIT" || hits != 1 {
+		t.Fatalf("expected cache HIT with 1 upstream fetch, got code=%d cache=%q hits=%d", rw2.Code, rw2.Header().Get("X-Tile-Cache"), hits)
+	}
+
+	// Out-of-range zoom rejected.
+	reqBad := httptest.NewRequest(http.MethodGet, "/admin/map-tiles/99/0/0.png", nil)
+	reqBad.AddCookie(sessCookie)
+	rwBad := httptest.NewRecorder()
+	h.ServeHTTP(rwBad, reqBad)
+	if rwBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid zoom, got %d", rwBad.Code)
+	}
+}
+
+func TestAdminAnnualTiersAndWallboxTariffCSRF(t *testing.T) {
+	srv, err := NewServer(Config{
+		AdminUser:     "admin",
+		AdminPassword: "strong-password-123",
+	}, query.NewMockQuerier(), nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	admin := newFakeAdminStore()
+	pid, _ := admin.CreateTariffPlan(context.Background(), "Home TOU", "CNY", "")
+	admin.homeChargers = []storage.HomeChargerAdminRecord{{ID: 9, Name: "Wallbox", Model: "7kW"}}
+	srv.SetAdminStore(admin, nil)
+	h := srv.Handler()
+
+	// Login.
+	rwLG := httptest.NewRecorder()
+	h.ServeHTTP(rwLG, httptest.NewRequest(http.MethodGet, "/login", nil))
+	loginCSRF := extractCSRF(t, rwLG.Body.String())
+	var preCookie *http.Cookie
+	for _, c := range rwLG.Result().Cookies() {
+		if c.Name == "mimate_csrf" {
+			preCookie = c
+		}
+	}
+	reqLogin := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{
+		"csrf_token": {loginCSRF}, "username": {"admin"}, "password": {"strong-password-123"},
+	}.Encode()))
+	reqLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqLogin.AddCookie(preCookie)
+	rwLP := httptest.NewRecorder()
+	h.ServeHTTP(rwLP, reqLogin)
+	var sessCookie *http.Cookie
+	for _, c := range rwLP.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			sessCookie = c
+		}
+	}
+
+	reqIdx := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqIdx.AddCookie(sessCookie)
+	rwIdx := httptest.NewRecorder()
+	h.ServeHTTP(rwIdx, reqIdx)
+	csrf := extractCSRF(t, rwIdx.Body.String())
+
+	// Bind wallbox tariff.
+	reqBind := httptest.NewRequest(http.MethodPost, "/admin/home-chargers/9/tariff", strings.NewReader(url.Values{
+		"csrf_token": {csrf}, "tariff_plan_id": {strconv.FormatInt(pid, 10)},
+	}.Encode()))
+	reqBind.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqBind.AddCookie(sessCookie)
+	rwBind := httptest.NewRecorder()
+	h.ServeHTTP(rwBind, reqBind)
+	if rwBind.Code != http.StatusSeeOther || admin.homeChargers[0].TariffPlanID == nil || *admin.homeChargers[0].TariffPlanID != pid {
+		t.Fatalf("bind wallbox tariff failed: code=%d got=%v", rwBind.Code, admin.homeChargers[0].TariffPlanID)
+	}
+
+	// Update annual base kWh.
+	reqBase := httptest.NewRequest(http.MethodPost, "/admin/tariffs/"+strconv.FormatInt(pid, 10)+"/base-kwh", strings.NewReader(url.Values{
+		"csrf_token": {csrf}, "annual_tier_base_kwh": {"1200"},
+	}.Encode()))
+	reqBase.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqBase.AddCookie(sessCookie)
+	rwBase := httptest.NewRecorder()
+	h.ServeHTTP(rwBase, reqBase)
+	if rwBase.Code != http.StatusSeeOther || admin.tariffs[pid].AnnualTierBaseKWh != 1200 {
+		t.Fatalf("update annual base failed: code=%d got=%v", rwBase.Code, admin.tariffs[pid].AnnualTierBaseKWh)
+	}
+
+	// Add annual tier.
+	reqTier := httptest.NewRequest(http.MethodPost, "/admin/tariffs/"+strconv.FormatInt(pid, 10)+"/tiers", strings.NewReader(url.Values{
+		"csrf_token": {csrf}, "tier_index": {"2"}, "label": {"第二档"}, "min_kwh": {"2160"}, "max_kwh": {"4200"}, "price_mode": {"surcharge"}, "rate": {"0.05"},
+	}.Encode()))
+	reqTier.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqTier.AddCookie(sessCookie)
+	rwTier := httptest.NewRecorder()
+	h.ServeHTTP(rwTier, reqTier)
+	if rwTier.Code != http.StatusSeeOther || len(admin.tariffs[pid].AnnualTiers) != 1 {
+		t.Fatalf("add annual tier failed: code=%d tiers=%d", rwTier.Code, len(admin.tariffs[pid].AnnualTiers))
+	}
+
+	// Verify rendered HTML has correct plan ID & tier ID in delete action URL, and delete works.
+	tid := admin.tariffs[pid].AnnualTiers[0].ID
+	wantAction := "/admin/tariffs/" + strconv.FormatInt(pid, 10) + "/tiers/" + strconv.FormatInt(tid, 10) + "/delete"
+	reqIdx2 := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqIdx2.AddCookie(sessCookie)
+	rwIdx2 := httptest.NewRecorder()
+	h.ServeHTTP(rwIdx2, reqIdx2)
+	if !strings.Contains(rwIdx2.Body.String(), wantAction) {
+		t.Fatalf("expected delete action %q in GET / HTML", wantAction)
+	}
+	reqDel := httptest.NewRequest(http.MethodPost, wantAction, strings.NewReader(url.Values{"csrf_token": {csrf}}.Encode()))
+	reqDel.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqDel.AddCookie(sessCookie)
+	rwDel := httptest.NewRecorder()
+	h.ServeHTTP(rwDel, reqDel)
+	if rwDel.Code != http.StatusSeeOther || len(admin.tariffs[pid].AnnualTiers) != 0 {
+		t.Fatalf("delete annual tier failed: code=%d tiers=%d", rwDel.Code, len(admin.tariffs[pid].AnnualTiers))
 	}
 }

@@ -607,7 +607,7 @@
               img.alt = "";
               img.draggable = false;
               img.decoding = "async";
-              img.src = `https://tile.openstreetmap.org/${zoom}/${wrappedX}/${ty}.png`;
+              img.src = `/admin/map-tiles/${zoom}/${wrappedX}/${ty}.png`;
               tileCache.set(key, img);
               tilesLayer.append(img);
             }
