@@ -63,6 +63,7 @@
       {{if .HasSettings}}
       <button type="button" class="tab-btn" role="tab" id="t-settings" data-panel="tab-settings" aria-selected="false">系统设置</button>
       {{end}}
+      <button type="button" class="tab-btn" role="tab" id="t-logs" data-panel="tab-logs" aria-selected="false">运行日志</button>
     </div>
 
     <!-- Panel 1: Overview & Vehicles -->
@@ -817,6 +818,53 @@
       </div>
     </div>
     {{end}}
+
+    <!-- Panel 6: Live Sanitized Logs -->
+    <div id="tab-logs" role="tabpanel" aria-labelledby="t-logs" hidden="until-found">
+      <div class="panel-inner">
+        <section class="card" aria-labelledby="logs-heading">
+          <div class="card-header">
+            <h2 id="logs-heading" class="card-title">运行日志（自动脱敏）</h2>
+            <span class="muted">与 <code>docker logs -f mimate</code> 同步输出；Token、密码、验证码、Cookie、VIN、车牌与精确坐标已自动脱敏</span>
+          </div>
+
+          <div class="log-toolbar">
+            <label class="log-filter-label" for="log-level-filter">
+              筛选级别
+              <select id="log-level-filter">
+                <option value="all">全部</option>
+                <option value="warn">仅 WARN / ERROR</option>
+                <option value="info">INFO 及以上</option>
+                <option value="debug">仅 DEBUG</option>
+              </select>
+            </label>
+            <label class="check-label">
+              <input type="checkbox" id="log-auto-refresh" checked>
+              自动刷新（3 秒）
+            </label>
+            <button type="button" id="log-refresh-btn" class="btn btn-sm">立即刷新</button>
+            {{if .HasLogBuffer}}
+            <form method="POST" action="/admin/logs/level" class="inline-form log-level-form">
+              <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+              {{if eq .LogLevel "debug"}}
+              <input type="hidden" name="level" value="info">
+              <span class="badge badge-warn">当前：DEBUG</span>
+              <button type="submit" class="btn btn-sm">切回 INFO</button>
+              {{else}}
+              <input type="hidden" name="level" value="debug">
+              <span class="badge">当前：INFO</span>
+              <button type="submit" class="btn btn-sm">开启 DEBUG</button>
+              {{end}}
+            </form>
+            {{end}}
+          </div>
+
+          <div id="log-list" class="log-list" role="log" aria-live="off">
+            <div class="log-empty">切换到本标签页后将自动加载最近日志…</div>
+          </div>
+        </section>
+      </div>
+    </div>
   </main>
 
   <dialog id="confirm-dialog" class="confirm-dialog" closedby="any" aria-labelledby="confirm-title">

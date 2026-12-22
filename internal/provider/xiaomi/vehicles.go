@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/mimate/mimate/internal/provider"
 )
@@ -66,24 +68,63 @@ func (c *Client) doJSON(ctx context.Context, method, baseURL, path string, query
 		req.Header.Set(k, v)
 	}
 
+	start := time.Now()
 	resp, err := c.httpClient.Do(req)
+	latency := time.Since(start).Milliseconds()
 	if err != nil {
+		slog.Warn("upstream_http_error",
+			"module", "xiaomi",
+			"method", method,
+			"path", path,
+			"profile", prof.Name,
+			"http_status", 0,
+			"latency_ms", latency,
+			"err", err.Error(),
+		)
 		return fmt.Errorf("xiaomi: request %s failed: %w", path, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized {
-		if detail := readSafeErrorDetail(resp.Body); detail != "" {
+		detail := readSafeErrorDetail(resp.Body)
+		slog.Warn("upstream_http_error",
+			"module", "xiaomi",
+			"method", method,
+			"path", path,
+			"profile", prof.Name,
+			"http_status", resp.StatusCode,
+			"latency_ms", latency,
+			"detail", detail,
+		)
+		if detail != "" {
 			return fmt.Errorf("%w: %s", ErrUnauthorized, detail)
 		}
 		return ErrUnauthorized
 	}
 	if resp.StatusCode != http.StatusOK {
-		if detail := readSafeErrorDetail(resp.Body); detail != "" {
+		detail := readSafeErrorDetail(resp.Body)
+		slog.Warn("upstream_http_error",
+			"module", "xiaomi",
+			"method", method,
+			"path", path,
+			"profile", prof.Name,
+			"http_status", resp.StatusCode,
+			"latency_ms", latency,
+			"detail", detail,
+		)
+		if detail != "" {
 			return fmt.Errorf("%w: %s HTTP %d (%s)", ErrInvalidResponse, path, resp.StatusCode, detail)
 		}
 		return fmt.Errorf("%w: %s HTTP %d", ErrInvalidResponse, path, resp.StatusCode)
 	}
+	slog.Debug("upstream_http_ok",
+		"module", "xiaomi",
+		"method", method,
+		"path", path,
+		"profile", prof.Name,
+		"http_status", resp.StatusCode,
+		"latency_ms", latency,
+	)
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
 	if err != nil {
@@ -136,24 +177,64 @@ func (c *Client) postLoginDevice(ctx context.Context, path string, sess provider
 	}
 	req.Header.Set("Cookie", strings.Join(parts, ";"))
 
+	slog.Info("login_device_http_start",
+		"module", "xiaomi",
+		"path", path,
+		"profile", prof.Name,
+	)
+	start := time.Now()
 	resp, err := c.httpClient.Do(req)
+	latency := time.Since(start).Milliseconds()
 	if err != nil {
+		slog.Warn("login_device_http_failed",
+			"module", "xiaomi",
+			"path", path,
+			"profile", prof.Name,
+			"http_status", 0,
+			"latency_ms", latency,
+			"err", err.Error(),
+		)
 		return fmt.Errorf("xiaomi: request %s failed: %w", path, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized {
-		if detail := readSafeErrorDetail(resp.Body); detail != "" {
+		detail := readSafeErrorDetail(resp.Body)
+		slog.Warn("login_device_http_failed",
+			"module", "xiaomi",
+			"path", path,
+			"profile", prof.Name,
+			"http_status", resp.StatusCode,
+			"latency_ms", latency,
+			"detail", detail,
+		)
+		if detail != "" {
 			return fmt.Errorf("%w: %s", ErrUnauthorized, detail)
 		}
 		return ErrUnauthorized
 	}
 	if resp.StatusCode != http.StatusOK {
-		if detail := readSafeErrorDetail(resp.Body); detail != "" {
+		detail := readSafeErrorDetail(resp.Body)
+		slog.Warn("login_device_http_failed",
+			"module", "xiaomi",
+			"path", path,
+			"profile", prof.Name,
+			"http_status", resp.StatusCode,
+			"latency_ms", latency,
+			"detail", detail,
+		)
+		if detail != "" {
 			return fmt.Errorf("%w: %s HTTP %d (%s)", ErrInvalidResponse, path, resp.StatusCode, detail)
 		}
 		return fmt.Errorf("%w: %s HTTP %d", ErrInvalidResponse, path, resp.StatusCode)
 	}
+	slog.Info("login_device_http_ok",
+		"module", "xiaomi",
+		"path", path,
+		"profile", prof.Name,
+		"http_status", resp.StatusCode,
+		"latency_ms", latency,
+	)
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
 	if err != nil {
 		return fmt.Errorf("%w: read %s", ErrInvalidResponse, path)
@@ -196,24 +277,59 @@ func (c *Client) postEVAD(ctx context.Context, path, vid string, sess provider.S
 	req.Header["vid"] = []string{vid}
 	req.Header["servicetoken"] = []string{sess.ServiceToken}
 
+	start := time.Now()
 	resp, err := c.httpClient.Do(req)
+	latency := time.Since(start).Milliseconds()
 	if err != nil {
+		slog.Warn("upstream_http_error",
+			"module", "xiaomi",
+			"method", http.MethodPost,
+			"path", path,
+			"http_status", 0,
+			"latency_ms", latency,
+			"err", err.Error(),
+		)
 		return fmt.Errorf("xiaomi: request %s failed: %w", path, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized {
-		if detail := readSafeErrorDetail(resp.Body); detail != "" {
+		detail := readSafeErrorDetail(resp.Body)
+		slog.Warn("upstream_http_error",
+			"module", "xiaomi",
+			"method", http.MethodPost,
+			"path", path,
+			"http_status", resp.StatusCode,
+			"latency_ms", latency,
+			"detail", detail,
+		)
+		if detail != "" {
 			return fmt.Errorf("%w: %s", ErrUnauthorized, detail)
 		}
 		return ErrUnauthorized
 	}
 	if resp.StatusCode != http.StatusOK {
-		if detail := readSafeErrorDetail(resp.Body); detail != "" {
+		detail := readSafeErrorDetail(resp.Body)
+		slog.Warn("upstream_http_error",
+			"module", "xiaomi",
+			"method", http.MethodPost,
+			"path", path,
+			"http_status", resp.StatusCode,
+			"latency_ms", latency,
+			"detail", detail,
+		)
+		if detail != "" {
 			return fmt.Errorf("%w: %s HTTP %d (%s)", ErrInvalidResponse, path, resp.StatusCode, detail)
 		}
 		return fmt.Errorf("%w: %s HTTP %d", ErrInvalidResponse, path, resp.StatusCode)
 	}
+	slog.Debug("upstream_http_ok",
+		"module", "xiaomi",
+		"method", http.MethodPost,
+		"path", path,
+		"http_status", resp.StatusCode,
+		"latency_ms", latency,
+	)
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
 	if err != nil {

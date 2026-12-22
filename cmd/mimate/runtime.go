@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
@@ -120,9 +120,10 @@ func (m *runtimeManager) Apply(cfg storage.RuntimeSettings) []string {
 		})
 		if werr != nil {
 			warnings = append(warnings, fmt.Sprintf("Webhook 未启用：%v", werr))
+			slog.Warn("webhook_disabled", "module", "runtime", "err", werr.Error())
 		} else {
 			pubs = append(pubs, whPub)
-			fmt.Fprintln(os.Stderr, "webhook event alerts enabled (HMAC-SHA256)")
+			slog.Info("webhook_enabled", "module", "runtime")
 		}
 	}
 	if barkURL := strings.TrimSpace(cfg.BarkURL); barkURL != "" {
@@ -137,9 +138,10 @@ func (m *runtimeManager) Apply(cfg storage.RuntimeSettings) []string {
 		})
 		if berr != nil {
 			warnings = append(warnings, fmt.Sprintf("Bark 未启用：%v", berr))
+			slog.Warn("bark_disabled", "module", "runtime", "err", berr.Error())
 		} else {
 			pubs = append(pubs, barkPub)
-			fmt.Fprintln(os.Stderr, "bark iOS alerts enabled")
+			slog.Info("bark_enabled", "module", "runtime")
 		}
 	}
 	nextMulti := publisher.NewMultiPublisher(pubs...)
@@ -166,10 +168,15 @@ func (m *runtimeManager) Apply(cfg storage.RuntimeSettings) []string {
 		}, opts, cmdHandler)
 		if berr := bridge.Start(m.parentCtx); berr != nil {
 			warnings = append(warnings, fmt.Sprintf("MQTT 连接失败：%v", berr))
+			slog.Warn("mqtt_connect_failed", "module", "runtime", "err", berr.Error())
 		} else {
 			nextBridge = bridge
-			fmt.Fprintf(os.Stderr, "MQTT bridge connected (climate=%v sentry=%v charging=%v)\n",
-				cfg.EnableClimateControl, cfg.EnableSentryControl, cfg.EnableChargingControl)
+			slog.Info("mqtt_connected",
+				"module", "runtime",
+				"climate_ctrl", cfg.EnableClimateControl,
+				"sentry_ctrl", cfg.EnableSentryControl,
+				"charging_ctrl", cfg.EnableChargingControl,
+			)
 		}
 	}
 
@@ -183,6 +190,17 @@ func (m *runtimeManager) Apply(cfg storage.RuntimeSettings) []string {
 	if oldBridge != nil {
 		_ = oldBridge.Close()
 	}
+	slog.Info("runtime_settings_applied",
+		"module", "runtime",
+		"quiet_hours", cfg.QuietHours,
+		"webhook_enabled", strings.TrimSpace(cfg.WebhookURL) != "",
+		"bark_enabled", strings.TrimSpace(cfg.BarkURL) != "",
+		"mqtt_enabled", nextBridge != nil,
+		"climate_ctrl", cfg.EnableClimateControl,
+		"sentry_ctrl", cfg.EnableSentryControl,
+		"charging_ctrl", cfg.EnableChargingControl,
+		"warnings_count", len(warnings),
+	)
 	return warnings
 }
 
@@ -195,7 +213,7 @@ func (m *runtimeManager) makeCommandHandler(guard *xiaomi.ControlGuard) func(con
 			return nil
 		}
 		onVal := strings.EqualFold(cmd.Value, "ON") || strings.EqualFold(cmd.Value, "true") || cmd.Value == "1" || strings.EqualFold(cmd.Value, "auto")
-		return runner.ExecuteVehicleControl(cctx, cmd.VehicleID, "ha_ctrl_"+cmd.Target, func(sess provider.ServiceSession, vid string) error {
+		execErr := runner.ExecuteVehicleControl(cctx, cmd.VehicleID, "ha_ctrl_"+cmd.Target, func(sess provider.ServiceSession, vid string) error {
 			switch cmd.Target {
 			case "mode":
 				return guard.SetACPower(cctx, sess, vid, onVal)
@@ -227,6 +245,12 @@ func (m *runtimeManager) makeCommandHandler(guard *xiaomi.ControlGuard) func(con
 				return xiaomi.ErrControlForbidden
 			}
 		})
+		if execErr != nil {
+			slog.Warn("mqtt_control_exec", "module", "runtime", "vehicle_id", cmd.VehicleID, "target", cmd.Target, "err", execErr.Error())
+		} else {
+			slog.Info("mqtt_control_exec", "module", "runtime", "vehicle_id", cmd.VehicleID, "target", cmd.Target, "status", "ok")
+		}
+		return execErr
 	}
 }
 
@@ -240,7 +264,9 @@ func (m *runtimeManager) OnEvent(evt publisher.Event) {
 	go func() {
 		pctx, cancel := context.WithTimeout(m.parentCtx, 10*time.Second)
 		defer cancel()
-		_ = pub.Publish(pctx, evt)
+		if err := pub.Publish(pctx, evt); err != nil {
+			slog.Warn("event_publish_failed", "module", "runtime", "event", evt.Type, "vehicle_id", evt.VehicleID, "err", err.Error())
+		}
 	}()
 }
 

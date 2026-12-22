@@ -35,6 +35,9 @@
         tab.focus();
       }
       tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (targetID === "tab-logs" && typeof window.__mimateFetchLogs === "function") {
+        window.__mimateFetchLogs();
+      }
     };
 
     const forcePanel = document.body.dataset.defaultTab;
@@ -343,5 +346,100 @@
       if (!stopped) setTimeout(poll, 2000);
     };
     setTimeout(poll, 2000);
+  }
+
+  // 9. Live sanitized log viewer using safe DOM APIs (no innerHTML).
+  const logPanel = document.getElementById("tab-logs");
+  const logList = document.getElementById("log-list");
+  const logFilter = document.getElementById("log-level-filter");
+  const logAuto = document.getElementById("log-auto-refresh");
+  const logRefreshBtn = document.getElementById("log-refresh-btn");
+  if (logPanel && logList) {
+    let inflight = false;
+    const renderEmpty = (text) => {
+      logList.replaceChildren();
+      const empty = document.createElement("div");
+      empty.className = "log-empty";
+      empty.textContent = text;
+      logList.append(empty);
+    };
+    const renderEntries = (entries) => {
+      if (!Array.isArray(entries) || entries.length === 0) {
+        renderEmpty("暂无符合筛选条件的日志记录。");
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      for (const e of entries) {
+        const row = document.createElement("div");
+        row.className = "log-row";
+
+        const timeEl = document.createElement("span");
+        timeEl.className = "log-time num";
+        timeEl.textContent = e.time || "";
+
+        const lvl = String(e.level || "INFO").toUpperCase();
+        const lvlEl = document.createElement("span");
+        lvlEl.className = `log-lvl log-lvl-${lvl.toLowerCase()}`;
+        lvlEl.textContent = lvl;
+
+        const modEl = document.createElement("span");
+        modEl.className = "log-mod";
+        modEl.textContent = `[${e.module || "app"}]`;
+
+        const msgEl = document.createElement("span");
+        msgEl.className = "log-msg";
+        msgEl.textContent = e.msg || "";
+
+        row.append(timeEl, lvlEl, modEl, msgEl);
+
+        if (e.attrs && typeof e.attrs === "object") {
+          const keys = Object.keys(e.attrs).sort();
+          if (keys.length > 0) {
+            const attrsEl = document.createElement("span");
+            attrsEl.className = "log-attrs";
+            attrsEl.textContent = keys.map((k) => `${k}=${e.attrs[k]}`).join(" ");
+            row.append(attrsEl);
+          }
+        }
+        frag.append(row);
+      }
+      logList.replaceChildren(frag);
+    };
+    const fetchLogs = async () => {
+      if (inflight) return;
+      inflight = true;
+      const lvl = logFilter ? logFilter.value : "all";
+      try {
+        const res = await fetch(
+          `/admin/logs?level=${encodeURIComponent(lvl)}&limit=200`,
+          { credentials: "same-origin" }
+        );
+        if (!res.ok) {
+          renderEmpty(`加载日志失败（HTTP ${res.status}）`);
+          return;
+        }
+        const data = await res.json();
+        renderEntries(data.entries);
+      } catch {
+        renderEmpty("网络错误，无法加载运行日志。");
+      } finally {
+        inflight = false;
+      }
+    };
+    window.__mimateFetchLogs = fetchLogs;
+    if (logRefreshBtn) {
+      logRefreshBtn.addEventListener("click", () => fetchLogs());
+    }
+    if (logFilter) {
+      logFilter.addEventListener("change", () => fetchLogs());
+    }
+    if (!logPanel.hidden) {
+      fetchLogs();
+    }
+    setInterval(() => {
+      if (!logPanel.hidden && logAuto && logAuto.checked) {
+        fetchLogs();
+      }
+    }, 3000);
   }
 })();

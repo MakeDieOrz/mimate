@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -100,12 +101,15 @@ func (o *Onboarder) StartSMSLogin(ctx context.Context, username, password, label
 		return "", false, 0, err
 	}
 
+	slog.Info("onboard_sms_start", "module", "onboard", "mode", loginMode, "profile", deviceProfile)
 	ps, ch, err := o.client.LoginStartWithProfile(ctx, username, password, deviceID, deviceProfile)
 	if err != nil {
+		slog.Warn("onboard_sms_failed", "module", "onboard", "mode", loginMode, "profile", deviceProfile, "err", err.Error())
 		return "", false, 0, err
 	}
 	if !ch.NeedCode {
 		if ps.DirectCreds == nil {
+			slog.Warn("onboard_sms_failed", "module", "onboard", "mode", loginMode, "profile", deviceProfile, "reason", "missing_pass_token")
 			return "", false, 0, errors.New("collector: login succeeded without passToken")
 		}
 		creds := *ps.DirectCreds
@@ -115,6 +119,7 @@ func (o *Onboarder) StartSMSLogin(ctx context.Context, username, password, label
 		n, ferr := o.finishOnboarding(ctx, label, loginMode, creds, true)
 		return "", false, n, ferr
 	}
+	slog.Info("onboard_sms_need_code", "module", "onboard", "mode", loginMode, "profile", deviceProfile)
 
 	var raw [16]byte
 	_, _ = rand.Read(raw[:])
@@ -156,8 +161,10 @@ func (o *Onboarder) VerifySMSLogin(ctx context.Context, challengeID, smsCode str
 		return 0, errors.New("collector: SMS verification session expired or not found")
 	}
 
+	slog.Info("onboard_sms_verify_start", "module", "onboard", "mode", p.loginMode, "profile", p.deviceProfile)
 	creds, err := o.client.LoginVerifySMS(ctx, p.ps, smsCode, p.deviceID)
 	if err != nil {
+		slog.Warn("onboard_sms_verify_failed", "module", "onboard", "mode", p.loginMode, "profile", p.deviceProfile, "err", err.Error())
 		return 0, err
 	}
 	creds.MobileID = p.mobileID
@@ -178,6 +185,8 @@ func (o *Onboarder) StartQRLogin(ctx context.Context, label, loginMode, devicePr
 	}
 	deviceProfile = xiaomi.NormalizeDeviceProfile(deviceProfile)
 
+	deviceIDProvided := deviceID != ""
+	mobileIDProvided := mobileID != ""
 	shouldRegister := false
 	if mobileID == "" {
 		gen, err := xiaomi.GenerateVirtualMobileID()
@@ -188,8 +197,18 @@ func (o *Onboarder) StartQRLogin(ctx context.Context, label, loginMode, devicePr
 		shouldRegister = true
 	}
 
+	slog.Info("onboard_qr_start",
+		"module", "onboard",
+		"mode", loginMode,
+		"profile", deviceProfile,
+		"will_register_device", shouldRegister,
+		"mobile_id_provided", mobileIDProvided,
+		"device_id_provided", deviceIDProvided,
+	)
+
 	init, err := o.client.StartQRLogin(ctx, deviceID, deviceProfile)
 	if err != nil {
+		slog.Warn("onboard_qr_failed", "module", "onboard", "step", "init", "mode", loginMode, "profile", deviceProfile, "err", err.Error())
 		return provider.QRLoginStatus{}, err
 	}
 
@@ -222,9 +241,11 @@ func (o *Onboarder) StartQRLogin(ctx context.Context, label, loginMode, devicePr
 				if errors.Is(perr, context.DeadlineExceeded) {
 					st.Status = "expired"
 					st.Message = "二维码已过期，请重新生成"
+					slog.Warn("onboard_qr_expired", "module", "onboard", "mode", loginMode, "profile", deviceProfile)
 				} else {
 					st.Status = "failed"
 					st.Message = "扫码登录失败：" + perr.Error()
+					slog.Warn("onboard_qr_failed", "module", "onboard", "step", "poll", "mode", loginMode, "profile", deviceProfile, "err", perr.Error())
 				}
 				st.QRDataURI = ""
 			}
@@ -240,10 +261,12 @@ func (o *Onboarder) StartQRLogin(ctx context.Context, label, loginMode, devicePr
 			if ferr != nil {
 				st.Status = "failed"
 				st.Message = "扫码成功但绑定失败：" + ferr.Error()
+				slog.Error("onboard_qr_failed", "module", "onboard", "step", "finish", "mode", loginMode, "profile", deviceProfile, "err", ferr.Error())
 			} else {
 				st.Status = "completed"
 				st.VehiclesAdded = count
 				st.Message = "扫码绑定成功"
+				slog.Info("onboard_qr_completed", "module", "onboard", "mode", loginMode, "profile", deviceProfile, "vehicles_added", count)
 			}
 		}
 		o.mu.Unlock()
@@ -286,6 +309,7 @@ func (o *Onboarder) ImportCredentials(ctx context.Context, label, loginMode, dev
 		deviceProfile = "ios"
 	}
 	deviceProfile = xiaomi.NormalizeDeviceProfile(deviceProfile)
+	mobileIDProvided := mobileID != ""
 	shouldRegister := false
 	if deviceID == "" {
 		gen, err := xiaomi.GenerateAppDeviceID()
@@ -302,6 +326,13 @@ func (o *Onboarder) ImportCredentials(ctx context.Context, label, loginMode, dev
 		mobileID = gen
 		shouldRegister = true
 	}
+	slog.Info("onboard_import_start",
+		"module", "onboard",
+		"mode", loginMode,
+		"profile", deviceProfile,
+		"will_register_device", shouldRegister,
+		"mobile_id_provided", mobileIDProvided,
+	)
 	creds := provider.AccountCredentials{
 		PassToken:       passToken,
 		UserID:          userID,
@@ -314,33 +345,43 @@ func (o *Onboarder) ImportCredentials(ctx context.Context, label, loginMode, dev
 }
 
 func (o *Onboarder) finishOnboarding(ctx context.Context, label, loginMode string, creds provider.AccountCredentials, register bool) (int, error) {
+	slog.Info("onboard_step_sts_exchange", "module", "onboard", "mode", loginMode, "profile", creds.DeviceProfile)
 	sess, err := o.client.ExchangePassToken(ctx, creds)
 	if err != nil {
+		slog.Error("onboard_step_sts_exchange", "module", "onboard", "mode", loginMode, "profile", creds.DeviceProfile, "status", "error", "err", err.Error())
 		return 0, err
 	}
+	slog.Info("onboard_step_register_device", "module", "onboard", "skipped", !register, "profile", sess.DeviceProfile)
 	if register {
 		if err := o.client.RegisterDevice(ctx, sess); err != nil {
+			slog.Error("onboard_step_register_device", "module", "onboard", "profile", sess.DeviceProfile, "status", "error", "err", err.Error())
 			return 0, err
 		}
 	}
 	cars, err := o.client.ListVehicles(ctx, sess)
 	if err != nil {
+		slog.Error("onboard_step_list_vehicles", "module", "onboard", "profile", sess.DeviceProfile, "status", "error", "err", err.Error())
 		return 0, err
 	}
+	slog.Info("onboard_step_list_vehicles", "module", "onboard", "vehicles_count", len(cars))
 	acctID, err := o.store.UpsertAccountWithCredentials(ctx, storage.AccountRecord{
 		Label:     label,
 		LoginMode: loginMode,
 		DeviceID:  creds.DeviceID,
 	}, creds, &sess)
 	if err != nil {
+		slog.Error("onboard_step_save_account", "module", "onboard", "status", "error", "err", err.Error())
 		return 0, err
 	}
 	for _, car := range cars {
 		if _, uerr := o.store.UpsertVehicle(ctx, acctID, car); uerr != nil {
+			slog.Error("onboard_step_save_account", "module", "onboard", "account_id", acctID, "status", "error", "err", uerr.Error())
 			return 0, uerr
 		}
 	}
+	slog.Info("onboard_step_save_account", "module", "onboard", "account_id", acctID, "vehicles_count", len(cars), "status", "ok")
 	if o.onReady != nil {
+		slog.Info("onboard_trigger_initial_sync", "module", "onboard", "account_id", acctID)
 		go o.onReady(context.Background())
 	}
 	return len(cars), nil

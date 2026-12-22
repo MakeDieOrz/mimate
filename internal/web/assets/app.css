@@ -995,6 +995,129 @@
     border: 1px solid var(--border-color);
   }
 
+  .log-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem 1rem;
+    margin-block-end: 0.85rem;
+  }
+
+  .log-filter-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+
+  .log-filter-label select {
+    inline-size: auto;
+    min-inline-size: 8.5rem;
+    padding-block: 0.35rem;
+  }
+
+  .log-level-form {
+    margin-inline-start: auto;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .log-list {
+    max-block-size: 36rem;
+    overflow-y: auto;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: 0.5rem 0.65rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.8rem;
+    line-height: 1.5;
+  }
+
+  .log-empty {
+    color: var(--text-muted);
+    padding: 1rem 0.5rem;
+    text-align: center;
+  }
+
+  .log-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.2rem 0.55rem;
+    padding-block: 0.28rem;
+    padding-inline: 0.3rem;
+    border-block-end: 1px solid var(--border-color);
+    word-break: break-word;
+  }
+
+  .log-row:last-child {
+    border-block-end: 0;
+  }
+
+  .log-time {
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  .log-lvl {
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1.25;
+    padding: 0.08rem 0.38rem;
+    border-radius: 0.28rem;
+    white-space: nowrap;
+  }
+
+  .log-lvl-debug {
+    background: var(--bg-surface);
+    color: var(--text-muted);
+    border: 1px solid var(--border-color);
+  }
+
+  .log-lvl-info {
+    background: var(--brand-soft);
+    color: var(--brand-soft-text);
+  }
+
+  .log-lvl-warn {
+    background: #fef3c7;
+    color: #92400e;
+  }
+
+  .log-lvl-error {
+    background: #fee2e2;
+    color: #991b1b;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .log-lvl-warn {
+      background: #451a03;
+      color: #fcd34d;
+    }
+
+    .log-lvl-error {
+      background: #450a0a;
+      color: #fca5a5;
+    }
+  }
+
+  .log-mod {
+    color: var(--text-muted);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .log-msg {
+    font-weight: 600;
+  }
+
+  .log-attrs {
+    color: var(--text-muted);
+  }
+
   .stack-sm {
     display: flex;
     flex-direction: column;

@@ -12,11 +12,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/mimate/mimate/internal/provider"
 )
@@ -104,6 +106,7 @@ func (c *Client) RegisterDevice(ctx context.Context, sess provider.ServiceSessio
 		return ErrInvalidInput
 	}
 	prof := ProfileFor(sess.DeviceProfile)
+	slog.Info("register_device_start", "module", "xiaomi_auth", "profile", prof.Name)
 	var regBytes [16]byte
 	if _, err := rand.Read(regBytes[:]); err != nil {
 		return fmt.Errorf("xiaomi: generate placeholder regId: %w", err)
@@ -125,11 +128,14 @@ func (c *Client) RegisterDevice(ctx context.Context, sess provider.ServiceSessio
 		Message string `json:"message"`
 	}
 	if err := c.postLoginDevice(ctx, EndpointLoginDevice, sess, prof, body, &env); err != nil {
+		slog.Warn("register_device_failed", "module", "xiaomi_auth", "profile", prof.Name, "err", err.Error())
 		return err
 	}
 	if env.Code != 0 && env.Code != 200 {
+		slog.Warn("register_device_failed", "module", "xiaomi_auth", "profile", prof.Name, "code", env.Code)
 		return fmt.Errorf("%w: loginDevice code %d", ErrInvalidResponse, env.Code)
 	}
+	slog.Info("register_device_ok", "module", "xiaomi_auth", "profile", prof.Name, "code", env.Code)
 	return nil
 }
 
@@ -141,7 +147,9 @@ func (c *Client) ExchangePassToken(ctx context.Context, creds provider.AccountCr
 		return provider.ServiceSession{}, ErrInvalidInput
 	}
 
+	start := time.Now()
 	prof := ProfileFor(creds.DeviceProfile)
+	slog.Info("sts_exchange_start", "module", "xiaomi_auth", "profile", prof.Name)
 	loginURL := fmt.Sprintf("%s/pass/serviceLogin?_json=true&appName=com.mi.car.mobile&sid=%s&_locale=zh_CN", c.accountBase, ServiceID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, loginURL, nil)
 	if err != nil {
@@ -154,16 +162,20 @@ func (c *Client) ExchangePassToken(ctx context.Context, creds provider.AccountCr
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		if errors.Is(err, ErrRedirectRejected) {
+			slog.Warn("sts_exchange_failed", "module", "xiaomi_auth", "profile", prof.Name, "step", "service_login", "err", ErrRedirectRejected.Error())
 			return provider.ServiceSession{}, ErrRedirectRejected
 		}
+		slog.Warn("sts_exchange_failed", "module", "xiaomi_auth", "profile", prof.Name, "step", "service_login", "err", err.Error())
 		return provider.ServiceSession{}, fmt.Errorf("xiaomi: account login request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized {
+		slog.Warn("sts_service_login_failed", "module", "xiaomi_auth", "profile", prof.Name, "http_status", resp.StatusCode, "has_notification_url", false)
 		return provider.ServiceSession{}, ErrReauthRequired
 	}
 	if resp.StatusCode != http.StatusOK {
+		slog.Warn("sts_service_login_failed", "module", "xiaomi_auth", "profile", prof.Name, "http_status", resp.StatusCode, "has_notification_url", false)
 		return provider.ServiceSession{}, fmt.Errorf("%w: account HTTP %d", ErrInvalidResponse, resp.StatusCode)
 	}
 
@@ -183,20 +195,25 @@ func (c *Client) ExchangePassToken(ctx context.Context, creds provider.AccountCr
 		NotificationURL string      `json:"notificationUrl"`
 	}
 	if err := json.Unmarshal(rawBody, &payload); err != nil {
+		slog.Warn("sts_service_login_failed", "module", "xiaomi_auth", "profile", prof.Name, "http_status", resp.StatusCode, "reason", "invalid_json")
 		return provider.ServiceSession{}, fmt.Errorf("%w: invalid JSON", ErrInvalidResponse)
 	}
 
 	if payload.NotificationURL != "" {
+		slog.Warn("sts_service_login_failed", "module", "xiaomi_auth", "profile", prof.Name, "http_status", resp.StatusCode, "has_notification_url", true)
 		return provider.ServiceSession{}, ErrReauthRequired
 	}
 	if payload.Code == nil {
+		slog.Warn("sts_service_login_failed", "module", "xiaomi_auth", "profile", prof.Name, "http_status", resp.StatusCode, "reason", "missing_code")
 		return provider.ServiceSession{}, ErrInvalidResponse
 	}
 	switch *payload.Code {
 	case 0:
 	case 1, 401, 70016:
+		slog.Warn("sts_service_login_failed", "module", "xiaomi_auth", "profile", prof.Name, "http_status", resp.StatusCode, "code", *payload.Code, "has_notification_url", false)
 		return provider.ServiceSession{}, ErrReauthRequired
 	default:
+		slog.Warn("sts_service_login_failed", "module", "xiaomi_auth", "profile", prof.Name, "http_status", resp.StatusCode, "code", *payload.Code, "has_notification_url", false)
 		return provider.ServiceSession{}, fmt.Errorf("%w: account code %d", ErrInvalidResponse, *payload.Code)
 	}
 
@@ -245,18 +262,22 @@ func (c *Client) ExchangePassToken(ctx context.Context, creds provider.AccountCr
 	defer stsResp.Body.Close()
 
 	if stsResp.StatusCode != http.StatusOK {
+		slog.Warn("sts_exchange_failed", "module", "xiaomi_auth", "profile", prof.Name, "step", "sts_callback", "http_status", stsResp.StatusCode)
 		return provider.ServiceSession{}, fmt.Errorf("%w: STS HTTP %d", ErrInvalidResponse, stsResp.StatusCode)
 	}
 
 	cookies := parseSetCookies(stsResp.Header.Values("Set-Cookie"))
 	cUserID := cookies["cUserId"]
 	if cUserID == "" || !isValidCookieValue(cUserID) {
+		slog.Warn("sts_exchange_failed", "module", "xiaomi_auth", "profile", prof.Name, "step", "sts_identity", "reason", "missing_cuserid")
 		return provider.ServiceSession{}, ErrIdentityMismatch
 	}
 	if creds.ExpectedCUserID != "" && cUserID != creds.ExpectedCUserID {
+		slog.Warn("sts_exchange_failed", "module", "xiaomi_auth", "profile", prof.Name, "step", "sts_identity", "reason", "cuserid_mismatch")
 		return provider.ServiceSession{}, ErrIdentityMismatch
 	}
 	if accountCUserID != "" && accountCUserID != cUserID {
+		slog.Warn("sts_exchange_failed", "module", "xiaomi_auth", "profile", prof.Name, "step", "sts_identity", "reason", "account_cuserid_mismatch")
 		return provider.ServiceSession{}, ErrIdentityMismatch
 	}
 
@@ -264,12 +285,14 @@ func (c *Client) ExchangePassToken(ctx context.Context, creds provider.AccountCr
 	for _, k := range []string{"serviceToken", ServiceID + "_serviceToken"} {
 		if v := cookies[k]; v != "" {
 			if !isValidCookieValue(v) {
+				slog.Warn("sts_exchange_failed", "module", "xiaomi_auth", "profile", prof.Name, "step", "sts_token", "reason", "invalid_cookie")
 				return provider.ServiceSession{}, ErrInvalidResponse
 			}
 			tokenSet[v] = struct{}{}
 		}
 	}
 	if len(tokenSet) != 1 {
+		slog.Warn("sts_exchange_failed", "module", "xiaomi_auth", "profile", prof.Name, "step", "sts_token", "reason", "unexpected_token_count", "count", len(tokenSet))
 		return provider.ServiceSession{}, ErrInvalidResponse
 	}
 	var serviceToken string
@@ -281,6 +304,11 @@ func (c *Client) ExchangePassToken(ctx context.Context, creds provider.AccountCr
 	if mobileID == "" {
 		mobileID = creds.DeviceID
 	}
+	slog.Info("sts_exchange_ok",
+		"module", "xiaomi_auth",
+		"profile", prof.Name,
+		"latency_ms", time.Since(start).Milliseconds(),
+	)
 	return provider.ServiceSession{
 		ServiceToken:  serviceToken,
 		CUserID:       cUserID,
@@ -324,6 +352,7 @@ func (c *Client) LoginStartWithProfile(ctx context.Context, username, password, 
 		deviceID = gen
 	}
 	prof := ProfileFor(profile)
+	slog.Info("sms_login_start", "module", "xiaomi_auth", "profile", prof.Name)
 
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -406,6 +435,7 @@ func (c *Client) LoginStartWithProfile(ctx context.Context, username, password, 
 		return nil, provider.LoginChallenge{}, ErrInvalidResponse
 	}
 	if step2.Code != 0 {
+		slog.Warn("sms_login_failed", "module", "xiaomi_auth", "profile", prof.Name, "step", "serviceLoginAuth2", "code", step2.Code)
 		return nil, provider.LoginChallenge{}, fmt.Errorf("%w: %s", ErrReauthRequired, step2.Description)
 	}
 	if step2.NotificationURL == "" {
@@ -456,6 +486,7 @@ func (c *Client) LoginStartWithProfile(ctx context.Context, username, password, 
 				ExpectedCUserID: cUserID,
 			}
 		}
+		slog.Info("sms_login_challenge", "module", "xiaomi_auth", "profile", prof.Name, "need_sms", false)
 		return ps, provider.LoginChallenge{NeedCode: false}, nil
 	}
 
@@ -464,8 +495,13 @@ func (c *Client) LoginStartWithProfile(ctx context.Context, username, password, 
 	if strings.HasPrefix(notifURL, "/") && !strings.HasPrefix(notifURL, "//") {
 		notifURL = c.accountBase + notifURL
 	}
+	notifHost := ""
+	if nu, nerr := url.Parse(notifURL); nerr == nil {
+		notifHost = strings.ToLower(nu.Hostname())
+	}
 	parsed, err := c.followAllowlistedGETWithUA(ctx, hc, notifURL, 5, nil, prof.PassportUA)
 	if err != nil {
+		slog.Warn("sms_login_failed", "module", "xiaomi_auth", "profile", prof.Name, "step", "notification_url", "notify_host", notifHost, "err", err.Error())
 		return nil, provider.LoginChallenge{}, err
 	}
 	verifyCtx := parsed.Query().Get("context")
@@ -534,8 +570,10 @@ func (c *Client) LoginStartWithProfile(ctx context.Context, username, password, 
 		if msg == "" {
 			msg = ticketResp.Description
 		}
+		slog.Warn("sms_login_failed", "module", "xiaomi_auth", "profile", prof.Name, "step", "sendPhoneTicket", "code", ticketResp.Code)
 		return nil, provider.LoginChallenge{}, fmt.Errorf("%w: SMS send failed (%d): %s", ErrReauthRequired, ticketResp.Code, msg)
 	}
+	slog.Info("sms_login_challenge", "module", "xiaomi_auth", "profile", prof.Name, "need_sms", true, "notify_host", notifHost)
 
 	return &PassportSession{
 		Context:       verifyCtx,
@@ -566,6 +604,7 @@ func (c *Client) LoginVerifySMS(ctx context.Context, ps *PassportSession, code, 
 		ua = c.userAgent
 	}
 	profName := NormalizeDeviceProfile(ps.DeviceProfile)
+	slog.Info("sms_verify_start", "module", "xiaomi_auth", "profile", profName)
 
 	identityBase := ps.IdentityBase
 	if identityBase == "" {
@@ -588,12 +627,14 @@ func (c *Client) LoginVerifySMS(ctx context.Context, ps *PassportSession, code, 
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := ps.client.Do(req)
 	if err != nil {
+		slog.Warn("sms_verify_failed", "module", "xiaomi_auth", "profile", profName, "step", "verifyPhone", "err", err.Error())
 		return provider.AccountCredentials{}, err
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
 	if err != nil {
+		slog.Warn("sms_verify_failed", "module", "xiaomi_auth", "profile", profName, "step", "read_body", "err", err.Error())
 		return provider.AccountCredentials{}, err
 	}
 	var out struct {
@@ -605,11 +646,13 @@ func (c *Client) LoginVerifySMS(ctx context.Context, ps *PassportSession, code, 
 		loc = resp.Header.Get("Location")
 	}
 	if loc == "" {
+		slog.Warn("sms_verify_failed", "module", "xiaomi_auth", "profile", profName, "step", "verifyPhone", "http_status", resp.StatusCode, "reason", "missing_location")
 		return provider.AccountCredentials{}, ErrReauthRequired
 	}
 
 	collected := parseSetCookies(resp.Header.Values("Set-Cookie"))
 	if _, err := c.followAllowlistedGETWithUA(ctx, ps.client, loc, 6, collected, ua); err != nil {
+		slog.Warn("sms_verify_failed", "module", "xiaomi_auth", "profile", profName, "step", "follow_location", "err", err.Error())
 		return provider.AccountCredentials{}, err
 	}
 
@@ -645,8 +688,10 @@ func (c *Client) LoginVerifySMS(ctx context.Context, ps *PassportSession, code, 
 		}
 	}
 	if passToken == "" {
+		slog.Warn("sms_verify_failed", "module", "xiaomi_auth", "profile", profName, "step", "cookies", "reason", "missing_token")
 		return provider.AccountCredentials{}, ErrReauthRequired
 	}
+	slog.Info("sms_verify_ok", "module", "xiaomi_auth", "profile", profName)
 	return provider.AccountCredentials{
 		PassToken:       passToken,
 		UserID:          userID,

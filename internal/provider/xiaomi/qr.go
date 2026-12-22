@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -69,6 +70,7 @@ func (c *Client) StartQRLogin(ctx context.Context, deviceID, profile string) (QR
 		deviceID = gen
 	}
 	prof := ProfileFor(profile)
+	slog.Info("qr_init_start", "module", "xiaomi_qr", "profile", prof.Name)
 
 	callback := url.QueryEscape(c.mobileBase + "/mobile/sts")
 	initURL := fmt.Sprintf(
@@ -92,15 +94,18 @@ func (c *Client) StartQRLogin(ctx context.Context, deviceID, profile string) (QR
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		slog.Warn("qr_init_failed", "module", "xiaomi_qr", "profile", prof.Name, "step", "loginUrl", "err", err.Error())
 		return QRLoginInit{}, fmt.Errorf("xiaomi: QR loginUrl request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		slog.Warn("qr_init_failed", "module", "xiaomi_qr", "profile", prof.Name, "step", "loginUrl", "http_status", resp.StatusCode)
 		return QRLoginInit{}, fmt.Errorf("%w: QR loginUrl HTTP %d", ErrInvalidResponse, resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodySize))
 	if err != nil {
+		slog.Warn("qr_init_failed", "module", "xiaomi_qr", "profile", prof.Name, "step", "read_body", "err", err.Error())
 		return QRLoginInit{}, fmt.Errorf("%w: read QR loginUrl", ErrInvalidResponse)
 	}
 	var payload struct {
@@ -112,18 +117,22 @@ func (c *Client) StartQRLogin(ctx context.Context, deviceID, profile string) (QR
 		QRTips      string `json:"qrTips"`
 	}
 	if err := json.Unmarshal(bytes.TrimPrefix(raw, []byte("&&&START&&&")), &payload); err != nil {
+		slog.Warn("qr_init_failed", "module", "xiaomi_qr", "profile", prof.Name, "step", "decode_json")
 		return QRLoginInit{}, fmt.Errorf("%w: QR loginUrl invalid JSON", ErrInvalidResponse)
 	}
 	if payload.Code != 0 || payload.QR == "" || payload.LP == "" {
+		slog.Warn("qr_init_failed", "module", "xiaomi_qr", "profile", prof.Name, "step", "loginUrl", "code", payload.Code)
 		return QRLoginInit{}, fmt.Errorf("%w: QR loginUrl code %d: %s", ErrInvalidResponse, payload.Code, payload.Description)
 	}
 
 	qrURL, err := c.validateAllowedURL(payload.QR)
 	if err != nil {
+		slog.Warn("qr_init_failed", "module", "xiaomi_qr", "profile", prof.Name, "step", "validate_qr_url", "err", err.Error())
 		return QRLoginInit{}, err
 	}
 	lpURL, err := c.validateLPURL(payload.LP)
 	if err != nil {
+		slog.Warn("qr_init_failed", "module", "xiaomi_qr", "profile", prof.Name, "step", "validate_lp_url", "err", err.Error())
 		return QRLoginInit{}, err
 	}
 
@@ -134,14 +143,17 @@ func (c *Client) StartQRLogin(ctx context.Context, deviceID, profile string) (QR
 	imgReq.Header.Set("User-Agent", prof.PassportUA)
 	imgResp, err := c.httpClient.Do(imgReq)
 	if err != nil {
+		slog.Warn("qr_init_failed", "module", "xiaomi_qr", "profile", prof.Name, "step", "fetch_image", "err", err.Error())
 		return QRLoginInit{}, fmt.Errorf("xiaomi: QR image fetch failed: %w", err)
 	}
 	defer imgResp.Body.Close()
 	if imgResp.StatusCode != http.StatusOK {
+		slog.Warn("qr_init_failed", "module", "xiaomi_qr", "profile", prof.Name, "step", "fetch_image", "http_status", imgResp.StatusCode)
 		return QRLoginInit{}, fmt.Errorf("%w: QR image HTTP %d", ErrInvalidResponse, imgResp.StatusCode)
 	}
 	pngBytes, err := io.ReadAll(io.LimitReader(imgResp.Body, maxQRImageBytes))
 	if err != nil || len(pngBytes) == 0 {
+		slog.Warn("qr_init_failed", "module", "xiaomi_qr", "profile", prof.Name, "step", "read_image")
 		return QRLoginInit{}, fmt.Errorf("%w: empty QR image", ErrInvalidResponse)
 	}
 
@@ -151,6 +163,14 @@ func (c *Client) StartQRLogin(ctx context.Context, deviceID, profile string) (QR
 	} else if timeout > 300 {
 		timeout = 300
 	}
+
+	slog.Info("qr_init_ok",
+		"module", "xiaomi_qr",
+		"profile", prof.Name,
+		"lp_host", strings.ToLower(lpURL.Hostname()),
+		"timeout_sec", timeout,
+		"png_bytes", len(pngBytes),
+	)
 
 	return QRLoginInit{
 		LPURL:         lpURL.String(),
@@ -170,6 +190,8 @@ func (c *Client) PollQRLogin(ctx context.Context, init QRLoginInit) (provider.Ac
 		return provider.AccountCredentials{}, err
 	}
 	prof := ProfileFor(init.DeviceProfile)
+	lpHost := strings.ToLower(lpURL.Hostname())
+	slog.Info("qr_poll_waiting", "module", "xiaomi_qr", "lp_host", lpHost, "profile", prof.Name)
 
 	pollClient := &http.Client{
 		Transport:     c.httpClient.Transport,
@@ -179,6 +201,7 @@ func (c *Client) PollQRLogin(ctx context.Context, init QRLoginInit) (provider.Ac
 
 	for {
 		if ctx.Err() != nil {
+			slog.Warn("qr_poll_ended", "module", "xiaomi_qr", "lp_host", lpHost, "profile", prof.Name, "err", ctx.Err().Error())
 			return provider.AccountCredentials{}, ctx.Err()
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, lpURL.String(), nil)
@@ -193,11 +216,14 @@ func (c *Client) PollQRLogin(ctx context.Context, init QRLoginInit) (provider.Ac
 		if err != nil {
 			var ne net.Error
 			if errors.As(err, &ne) && ne.Timeout() && ctx.Err() == nil {
+				slog.Debug("qr_poll_tick", "module", "xiaomi_qr", "lp_host", lpHost, "reason", "timeout_retry")
 				continue
 			}
 			if ctx.Err() != nil {
+				slog.Warn("qr_poll_ended", "module", "xiaomi_qr", "lp_host", lpHost, "profile", prof.Name, "err", ctx.Err().Error())
 				return provider.AccountCredentials{}, ctx.Err()
 			}
+			slog.Warn("qr_poll_ended", "module", "xiaomi_qr", "lp_host", lpHost, "profile", prof.Name, "err", err.Error())
 			return provider.AccountCredentials{}, fmt.Errorf("xiaomi: QR poll failed: %w", err)
 		}
 
@@ -205,9 +231,11 @@ func (c *Client) PollQRLogin(ctx context.Context, init QRLoginInit) (provider.Ac
 		cookies := parseSetCookies(resp.Header.Values("Set-Cookie"))
 		_ = resp.Body.Close()
 		if rerr != nil {
+			slog.Warn("qr_poll_ended", "module", "xiaomi_qr", "lp_host", lpHost, "profile", prof.Name, "reason", "read_body")
 			return provider.AccountCredentials{}, fmt.Errorf("%w: read QR poll", ErrInvalidResponse)
 		}
 		if resp.StatusCode != http.StatusOK {
+			slog.Warn("qr_poll_ended", "module", "xiaomi_qr", "lp_host", lpHost, "profile", prof.Name, "http_status", resp.StatusCode)
 			return provider.AccountCredentials{}, fmt.Errorf("%w: QR poll HTTP %d", ErrInvalidResponse, resp.StatusCode)
 		}
 
@@ -220,11 +248,14 @@ func (c *Client) PollQRLogin(ctx context.Context, init QRLoginInit) (provider.Ac
 			CUserID     interface{} `json:"cUserId"`
 		}
 		if err := json.Unmarshal(bytes.TrimPrefix(body, []byte("&&&START&&&")), &payload); err != nil {
+			slog.Warn("qr_poll_ended", "module", "xiaomi_qr", "lp_host", lpHost, "profile", prof.Name, "reason", "invalid_json")
 			return provider.AccountCredentials{}, fmt.Errorf("%w: QR poll invalid JSON", ErrInvalidResponse)
 		}
 		if payload.Code == 70016 || payload.Code == 70022 {
+			slog.Debug("qr_poll_tick", "module", "xiaomi_qr", "lp_host", lpHost, "code", payload.Code)
 			select {
 			case <-ctx.Done():
+				slog.Warn("qr_poll_ended", "module", "xiaomi_qr", "lp_host", lpHost, "profile", prof.Name, "err", ctx.Err().Error())
 				return provider.AccountCredentials{}, ctx.Err()
 			case <-time.After(1 * time.Second):
 				continue
@@ -235,6 +266,7 @@ func (c *Client) PollQRLogin(ctx context.Context, init QRLoginInit) (provider.Ac
 			if msg == "" {
 				msg = payload.Description
 			}
+			slog.Warn("qr_poll_ended", "module", "xiaomi_qr", "lp_host", lpHost, "profile", prof.Name, "code", payload.Code)
 			return provider.AccountCredentials{}, fmt.Errorf("%w: QR login failed (%d): %s", ErrReauthRequired, payload.Code, msg)
 		}
 
@@ -251,8 +283,10 @@ func (c *Client) PollQRLogin(ctx context.Context, init QRLoginInit) (provider.Ac
 			cUserID = cookies["cUserId"]
 		}
 		if passToken == "" || userID == "" {
+			slog.Warn("qr_poll_ended", "module", "xiaomi_qr", "lp_host", lpHost, "profile", prof.Name, "reason", "missing_credentials")
 			return provider.AccountCredentials{}, ErrReauthRequired
 		}
+		slog.Info("qr_poll_confirmed", "module", "xiaomi_qr", "lp_host", lpHost, "profile", prof.Name)
 		return provider.AccountCredentials{
 			PassToken:       passToken,
 			UserID:          userID,

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/mimate/mimate/internal/collector"
 	"github.com/mimate/mimate/internal/engine"
+	"github.com/mimate/mimate/internal/logging"
 	"github.com/mimate/mimate/internal/mcp"
 	"github.com/mimate/mimate/internal/provider"
 	"github.com/mimate/mimate/internal/provider/xiaomi"
@@ -126,6 +128,15 @@ func cmdServe(ctx context.Context, args []string) error {
 		return err
 	}
 
+	logBuf := logging.Init(os.Stdout, os.Getenv("MIMATE_LOG_LEVEL"), logging.DefaultCapacity)
+	slog.Info("mimate_starting",
+		"module", "boot",
+		"version", Version,
+		"addr", *addr,
+		"log_level", logBuf.Level(),
+		"mock", *useMock,
+	)
+
 	var q query.Querier
 	if *useMock {
 		q = query.NewMockQuerier()
@@ -140,9 +151,10 @@ func cmdServe(ctx context.Context, args []string) error {
 			if err := storage.RunMigrations(ctx, rwPool); err != nil {
 				return err
 			}
+			slog.Info("db_migrations_ok", "module", "boot")
 			roDSN := envOr("MIMATE_RO_DATABASE_URL", rwDSN)
 			if rerr := storage.EnsureReadOnlyRoleFromDSN(ctx, rwPool, rwDSN, roDSN); rerr != nil {
-				fmt.Fprintf(os.Stderr, "warning: could not auto-provision RO DB role (%v)\n", rerr)
+				slog.Warn("ro_role_provision_failed", "module", "boot", "err", rerr.Error())
 			}
 		}
 		roDSN := envOr("MIMATE_RO_DATABASE_URL", rwDSN)
@@ -183,13 +195,13 @@ func cmdServe(ctx context.Context, args []string) error {
 
 					effective := baseEnv
 					if loaded, lerr := repo.LoadRuntimeSettings(ctx, baseEnv); lerr != nil {
-						fmt.Fprintf(os.Stderr, "warning: could not load DB settings (%v); using env defaults\n", lerr)
+						slog.Warn("settings_load_failed_using_env", "module", "boot", "err", lerr.Error())
 					} else {
 						effective = loaded
 					}
 					initialGrafanaURL = effective.GrafanaURL
 					for _, w := range rt.Apply(effective) {
-						fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+						slog.Warn("runtime_apply_warning", "module", "boot", "warning", w)
 					}
 
 					collectorCfg := collector.DefaultConfig()
@@ -208,12 +220,18 @@ func cmdServe(ctx context.Context, args []string) error {
 						_ = runner.SyncHistoryOnce(sctx)
 					}
 					go runner.Run(ctx)
-					fmt.Fprintln(os.Stderr, "mimate collector daemon started (sleep-safe)")
+					slog.Info("collector_started",
+						"module", "boot",
+						"quiet_hours", effective.QuietHours,
+						"safe_fallback_min", effective.SafeFallbackMinutes,
+						"idle_to_sleep_min", effective.IdleToSleepMinutes,
+						"sleep_pending_min", effective.SleepPendingMinutes,
+					)
 				} else {
-					fmt.Fprintf(os.Stderr, "warning: collector disabled (db connect failed: %v)\n", perr)
+					slog.Warn("collector_disabled_db_connect_failed", "module", "boot", "err", perr.Error())
 				}
 			} else {
-				fmt.Fprintln(os.Stderr, "note: background collector disabled (set MIMATE_MASTER_KEY_FILE or MIMATE_MASTER_KEY to enable)")
+				slog.Info("collector_disabled_missing_master_key", "module", "boot")
 			}
 		}
 	}
@@ -228,6 +246,7 @@ func cmdServe(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	srv.SetLogBuffer(logBuf)
 	if adminStore != nil {
 		srv.SetAdminStore(adminStore, onSync)
 	}
@@ -253,7 +272,12 @@ func cmdServe(ctx context.Context, args []string) error {
 		_ = httpSrv.Shutdown(shutdownCtx)
 	}()
 
-	fmt.Fprintf(os.Stderr, "mimate %s listening on %s (read-only core)\n", Version, *addr)
+	slog.Info("mimate_listening",
+		"module", "boot",
+		"version", Version,
+		"addr", *addr,
+		"http_mcp", strings.EqualFold(os.Getenv("MIMATE_ENABLE_HTTP_MCP"), "true"),
+	)
 	if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		return err
 	}

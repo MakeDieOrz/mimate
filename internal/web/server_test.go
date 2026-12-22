@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mimate/mimate/internal/engine"
+	"github.com/mimate/mimate/internal/logging"
 	"github.com/mimate/mimate/internal/provider"
 	"github.com/mimate/mimate/internal/query"
 	"github.com/mimate/mimate/internal/storage"
@@ -759,5 +761,101 @@ func TestEmbeddedAssetsAndStrictCSP(t *testing.T) {
 	}
 	if !strings.Contains(rwLogin.Body.String(), `<meta name="color-scheme" content="light dark">`) {
 		t.Fatal("missing color-scheme meta tag on /login")
+	}
+}
+
+func TestAdminLogsEndpointAndLevelCSRF(t *testing.T) {
+	srv, err := NewServer(Config{
+		AdminUser:     "admin",
+		AdminPassword: "strong-password-123",
+	}, query.NewMockQuerier(), nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	rb := logging.NewRingBuffer(50, slog.LevelInfo)
+	rb.Append(logging.Entry{
+		Time:    "2026-12-22 12:30:00",
+		Level:   "INFO",
+		Module:  "onboard",
+		Message: "onboard_qr_start",
+		Attrs:   map[string]string{"profile": "android", "pass_token": "[REDACTED]"},
+	})
+	srv.SetLogBuffer(rb)
+	h := srv.Handler()
+
+	// 1. Unauthenticated GET /admin/logs must return 401.
+	rwUnauth := httptest.NewRecorder()
+	h.ServeHTTP(rwUnauth, httptest.NewRequest(http.MethodGet, "/admin/logs", nil))
+	if rwUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without session, got %d", rwUnauth.Code)
+	}
+
+	// 2. Login to obtain session cookie & CSRF.
+	rwLG := httptest.NewRecorder()
+	h.ServeHTTP(rwLG, httptest.NewRequest(http.MethodGet, "/login", nil))
+	loginCSRF := extractCSRF(t, rwLG.Body.String())
+	var preCookie *http.Cookie
+	for _, c := range rwLG.Result().Cookies() {
+		if c.Name == "mimate_csrf" {
+			preCookie = c
+		}
+	}
+	reqLogin := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{
+		"csrf_token": {loginCSRF}, "username": {"admin"}, "password": {"strong-password-123"},
+	}.Encode()))
+	reqLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqLogin.AddCookie(preCookie)
+	rwLP := httptest.NewRecorder()
+	h.ServeHTTP(rwLP, reqLogin)
+	var sessCookie *http.Cookie
+	for _, c := range rwLP.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			sessCookie = c
+		}
+	}
+	if sessCookie == nil {
+		t.Fatal("missing session cookie")
+	}
+
+	// 3. GET / renders tab-logs and 运行日志.
+	reqIdx := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqIdx.AddCookie(sessCookie)
+	rwIdx := httptest.NewRecorder()
+	h.ServeHTTP(rwIdx, reqIdx)
+	if rwIdx.Code != http.StatusOK || !strings.Contains(rwIdx.Body.String(), "tab-logs") || !strings.Contains(rwIdx.Body.String(), "运行日志") {
+		t.Fatalf("expected tab-logs and 运行日志 in GET /, got %d", rwIdx.Code)
+	}
+	csrf := extractCSRF(t, rwIdx.Body.String())
+
+	// 4. Authenticated GET /admin/logs returns redacted entries.
+	reqLogs := httptest.NewRequest(http.MethodGet, "/admin/logs?level=all&limit=50", nil)
+	reqLogs.AddCookie(sessCookie)
+	rwLogs := httptest.NewRecorder()
+	h.ServeHTTP(rwLogs, reqLogs)
+	if rwLogs.Code != http.StatusOK || !strings.Contains(rwLogs.Body.String(), "onboard_qr_start") || !strings.Contains(rwLogs.Body.String(), "[REDACTED]") {
+		t.Fatalf("unexpected /admin/logs response: %d %s", rwLogs.Code, rwLogs.Body.String())
+	}
+
+	// 5. POST /admin/logs/level rejects missing/bad CSRF and accepts valid CSRF.
+	reqBad := httptest.NewRequest(http.MethodPost, "/admin/logs/level", strings.NewReader(url.Values{
+		"csrf_token": {"bad"}, "level": {"debug"},
+	}.Encode()))
+	reqBad.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqBad.AddCookie(sessCookie)
+	rwBad := httptest.NewRecorder()
+	h.ServeHTTP(rwBad, reqBad)
+	if rwBad.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for bad CSRF on /admin/logs/level, got %d", rwBad.Code)
+	}
+
+	reqOK := httptest.NewRequest(http.MethodPost, "/admin/logs/level", strings.NewReader(url.Values{
+		"csrf_token": {csrf}, "level": {"debug"},
+	}.Encode()))
+	reqOK.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqOK.AddCookie(sessCookie)
+	rwOK := httptest.NewRecorder()
+	h.ServeHTTP(rwOK, reqOK)
+	if rwOK.Code != http.StatusSeeOther || rb.Level() != "debug" {
+		t.Fatalf("expected 303 and level=debug, got code=%d level=%q", rwOK.Code, rb.Level())
 	}
 }

@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -168,8 +169,10 @@ func (r *Runner) ensureSession(ctx context.Context, accountID int64, staleToken 
 			return nil
 		}
 
+		slog.Info("session_renew_start", "module", "collector", "account_id", accountID, "force_renew", forceRenew)
 		renewed, err := r.client.ExchangePassToken(ctx, creds)
 		if err != nil {
+			slog.Warn("session_renew_failed", "module", "collector", "account_id", accountID, "force_renew", forceRenew, "err", truncateErr(err.Error()))
 			if errors.Is(err, xiaomi.ErrReauthRequired) || errors.Is(err, xiaomi.ErrIdentityMismatch) {
 				_ = r.store.MarkAccountStatus(ctx, accountID, "auth_expired", "reauth_required")
 				r.notifyAuthStatus(ctx, accountID, false)
@@ -181,8 +184,10 @@ func (r *Runner) ensureSession(ctx context.Context, accountID int64, staleToken 
 			return err
 		}
 		if err := r.store.SaveAccountSession(ctx, accountID, renewed); err != nil {
+			slog.Error("session_save_failed", "module", "collector", "account_id", accountID, "err", truncateErr(err.Error()))
 			return err
 		}
+		slog.Info("session_renew_ok", "module", "collector", "account_id", accountID, "profile", renewed.DeviceProfile)
 		r.setCachedSession(accountID, renewed)
 		r.notifyAuthStatus(ctx, accountID, true)
 		result = renewed
@@ -200,6 +205,7 @@ func (r *Runner) withSessionRetry(ctx context.Context, accountID int64, fn func(
 	if !errors.Is(err, xiaomi.ErrUnauthorized) {
 		return err
 	}
+	slog.Info("session_401_retrying", "module", "collector", "account_id", accountID)
 	renewed, rerr := r.ensureSession(ctx, accountID, sess.ServiceToken, true)
 	if rerr != nil {
 		return rerr
@@ -243,6 +249,8 @@ func (r *Runner) PollOnce(ctx context.Context) error {
 		for _, v := range vehicles {
 			now := r.now()
 			if !r.scheduler.ShouldAllow(v.ID, engine.JobTelemetryLive, now) {
+				st, act := r.scheduler.Snapshot(v.ID, now)
+				slog.Debug("poll_skipped_sleep_safe", "module", "collector", "vehicle_id", v.ID, "state", st, "activity", act)
 				continue
 			}
 			r.pollVehicle(ctx, acct.ID, v, now)
@@ -254,6 +262,7 @@ func (r *Runner) PollOnce(ctx context.Context) error {
 func (r *Runner) pollVehicle(ctx context.Context, accountID int64, v storage.VehicleRecord, now time.Time) {
 	started := r.now()
 	vidPtr := &v.ID
+	prevState, _ := r.scheduler.Snapshot(v.ID, now)
 
 	var snap provider.TelemetrySnapshot
 	err := r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
@@ -298,6 +307,16 @@ func (r *Runner) pollVehicle(ctx context.Context, accountID int64, v storage.Veh
 			StartedAt:    started,
 			FinishedAt:   finished,
 		})
+		slog.Warn("telemetry_poll_failed",
+			"module", "collector",
+			"account_id", accountID,
+			"vehicle_id", v.ID,
+			"prev_state", prevState,
+			"state", newState,
+			"http_status", extractHTTPStatus(err),
+			"latency_ms", latency,
+			"err", truncateErr(err.Error()),
+		)
 		return
 	}
 
@@ -334,14 +353,43 @@ func (r *Runner) pollVehicle(ctx context.Context, accountID int64, v storage.Veh
 		if snap.SOCPercent != nil {
 			soc = *snap.SOCPercent
 		}
+		slog.Info("charging_state_changed", "module", "collector", "vehicle_id", v.ID, "charging", true, "soc", soc)
 		r.emitEvent("charging_started", v.ID, map[string]interface{}{"soc_percent": soc})
 	} else if prevCharging && !isCharging {
 		var soc interface{}
 		if snap.SOCPercent != nil {
 			soc = *snap.SOCPercent
 		}
+		slog.Info("charging_state_changed", "module", "collector", "vehicle_id", v.ID, "charging", false, "soc", soc)
 		r.emitEvent("charging_completed", v.ID, map[string]interface{}{"soc_percent": soc})
 	}
+	if prevState != newState {
+		slog.Info("vehicle_state_changed",
+			"module", "collector",
+			"vehicle_id", v.ID,
+			"prev_state", prevState,
+			"state", newState,
+			"activity", activity,
+			"gear", snap.Gear,
+			"charging", isCharging,
+		)
+	}
+	pollAttrs := []any{
+		"module", "collector",
+		"vehicle_id", v.ID,
+		"state", newState,
+		"activity", activity,
+		"gear", snap.Gear,
+		"charging", isCharging,
+		"latency_ms", latency,
+	}
+	if snap.SOCPercent != nil {
+		pollAttrs = append(pollAttrs, "soc", *snap.SOCPercent)
+	}
+	if snap.RangeKM != nil {
+		pollAttrs = append(pollAttrs, "range_km", *snap.RangeKM)
+	}
+	slog.Info("telemetry_poll_ok", pollAttrs...)
 	_ = r.store.RecordSyncRun(ctx, storage.SyncRunRecord{
 		VehicleID:   vidPtr,
 		Stream:      "telemetry_live",
@@ -412,6 +460,11 @@ func (r *Runner) ExecuteVehicleControl(ctx context.Context, vehicleID int64, str
 		StartedAt:    started,
 		FinishedAt:   finished,
 	})
+	if err != nil {
+		slog.Warn("vehicle_control_failed", "module", "collector", "vehicle_id", vehicleID, "stream", stream, "latency_ms", int(finished.Sub(started).Milliseconds()), "err", errMsg)
+	} else {
+		slog.Info("vehicle_control_done", "module", "collector", "vehicle_id", vehicleID, "stream", stream, "latency_ms", int(finished.Sub(started).Milliseconds()))
+	}
 	return err
 }
 

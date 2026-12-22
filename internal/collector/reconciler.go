@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -36,10 +37,22 @@ func (r *Runner) SyncHistoryOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	slog.Info("history_sync_start", "module", "reconciler", "accounts", len(accounts))
 	for _, acct := range accounts {
 		r.syncAccountHistory(ctx, acct)
 	}
-	_, _ = r.store.RecalculateEnrichment(ctx)
+	rep, rerr := r.store.RecalculateEnrichment(ctx)
+	if rerr != nil {
+		slog.Warn("enrichment_recalc_failed", "module", "reconciler", "err", truncateErr(rerr.Error()))
+	}
+	slog.Info("history_sync_done",
+		"module", "reconciler",
+		"accounts", len(accounts),
+		"trips_enriched", rep.TripsEnriched,
+		"parking_enriched", rep.ParkingEnriched,
+		"charges_geofenced", rep.ChargesGeofenced,
+		"charges_priced", rep.ChargesPriced,
+	)
 	return nil
 }
 
@@ -55,6 +68,7 @@ func (r *Runner) BackfillHistory(ctx context.Context) (BackfillReport, error) {
 	}
 	now := r.now()
 	todayCST := now.In(cstZone)
+	slog.Info("history_backfill_start", "module", "reconciler", "accounts", len(accounts))
 
 	for _, acct := range accounts {
 		// 1. Discover/refresh vehicles.
@@ -305,9 +319,45 @@ func (r *Runner) BackfillHistory(ctx context.Context) (BackfillReport, error) {
 				StartedAt:    started,
 				FinishedAt:   finished,
 			})
+			if firstErr != nil {
+				slog.Warn("history_backfill_vehicle_done",
+					"module", "reconciler",
+					"vehicle_id", v.ID,
+					"trips", vTrips,
+					"charges", vCharges,
+					"reconciled", vReconciled,
+					"status", status,
+					"latency_ms", int(finished.Sub(started).Milliseconds()),
+					"err", errMsg,
+				)
+			} else {
+				slog.Info("history_backfill_vehicle_done",
+					"module", "reconciler",
+					"vehicle_id", v.ID,
+					"trips", vTrips,
+					"charges", vCharges,
+					"reconciled", vReconciled,
+					"status", status,
+					"latency_ms", int(finished.Sub(started).Milliseconds()),
+				)
+			}
 		}
 	}
-	_, _ = r.store.RecalculateEnrichment(ctx)
+	rep, rerr := r.store.RecalculateEnrichment(ctx)
+	if rerr != nil {
+		slog.Warn("enrichment_recalc_failed", "module", "reconciler", "err", truncateErr(rerr.Error()))
+	}
+	slog.Info("history_backfill_done",
+		"module", "reconciler",
+		"vehicles", report.Vehicles,
+		"trips", report.TripsSynced,
+		"charges", report.ChargesSynced,
+		"wallbox_sessions", report.WallboxSessions,
+		"public_orders", report.PublicOrders,
+		"reconciled", report.Reconciled,
+		"trips_enriched", rep.TripsEnriched,
+		"charges_priced", rep.ChargesPriced,
+	)
 	return report, nil
 }
 
@@ -333,8 +383,10 @@ func (r *Runner) syncAccountHistory(ctx context.Context, acct storage.AccountRec
 			StartedAt:    now,
 			FinishedAt:   r.now(),
 		})
+		slog.Warn("vehicles_discovery_failed", "module", "reconciler", "account_id", acct.ID, "http_status", extractHTTPStatus(err), "err", truncateErr(err.Error()))
 		return
 	}
+	slog.Info("vehicles_discovery_ok", "module", "reconciler", "account_id", acct.ID, "vehicles", len(vehicles))
 	_ = r.store.MarkAccountStatus(ctx, acct.ID, "active", "")
 	for _, v := range vehicles {
 		_, _ = r.store.UpsertVehicle(ctx, acct.ID, v)
@@ -342,7 +394,7 @@ func (r *Runner) syncAccountHistory(ctx context.Context, acct storage.AccountRec
 
 	// 2. Account-level home wallbox chargers & history.
 	wallboxMonthKWh := make(map[string]float64)
-	_ = r.withSessionRetry(ctx, acct.ID, func(sess provider.ServiceSession) error {
+	if werr := r.withSessionRetry(ctx, acct.ID, func(sess provider.ServiceSession) error {
 		piles, err := r.client.ListHomeChargers(ctx, sess)
 		if err != nil {
 			return err
@@ -372,10 +424,12 @@ func (r *Runner) syncAccountHistory(ctx context.Context, acct storage.AccountRec
 			}
 		}
 		return nil
-	})
+	}); werr != nil {
+		slog.Warn("account_history_substep_failed", "module", "reconciler", "account_id", acct.ID, "substep", "wallbox", "err", truncateErr(werr.Error()))
+	}
 
 	// 3. Account-level public supercharging orders.
-	_ = r.withSessionRetry(ctx, acct.ID, func(sess provider.ServiceSession) error {
+	if oerr := r.withSessionRetry(ctx, acct.ID, func(sess provider.ServiceSession) error {
 		orders, err := r.client.ListPublicChargeOrders(ctx, sess, 1, 20)
 		if err != nil {
 			return err
@@ -384,10 +438,12 @@ func (r *Runner) syncAccountHistory(ctx context.Context, acct storage.AccountRec
 			_ = r.store.UpsertPublicChargeOrder(ctx, acct.ID, o)
 		}
 		return nil
-	})
+	}); oerr != nil {
+		slog.Warn("account_history_substep_failed", "module", "reconciler", "account_id", acct.ID, "substep", "public_orders", "err", truncateErr(oerr.Error()))
+	}
 
 	// 4. Read-only car inbox messages (NEVER calls readMessage).
-	_ = r.withSessionRetry(ctx, acct.ID, func(sess provider.ServiceSession) error {
+	if ierr := r.withSessionRetry(ctx, acct.ID, func(sess provider.ServiceSession) error {
 		msgs, err := r.client.ListInboxMessages(ctx, sess, "car", 20)
 		if err != nil {
 			return err
@@ -404,7 +460,9 @@ func (r *Runner) syncAccountHistory(ctx context.Context, acct storage.AccountRec
 		}
 		_, err = r.store.UpsertVehicleEvents(ctx, nil, "inbox", events)
 		return err
-	})
+	}); ierr != nil {
+		slog.Warn("account_history_substep_failed", "module", "reconciler", "account_id", acct.ID, "substep", "inbox", "err", truncateErr(ierr.Error()))
+	}
 
 	// 5. Per-vehicle cloud history & reconciliation.
 	dbVehicles, err := r.store.ListEnabledVehicles(ctx, acct.ID)
@@ -432,9 +490,12 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 	vidPtr := &v.ID
 	synced := 0
 	var firstErr error
-	recordErr := func(err error) {
-		if err != nil && firstErr == nil {
-			firstErr = err
+	recordErr := func(substep string, err error) {
+		if err != nil {
+			slog.Warn("history_substep_failed", "module", "reconciler", "vehicle_id", v.ID, "substep", substep, "err", truncateErr(err.Error()))
+			if firstErr == nil {
+				firstErr = err
+			}
 		}
 	}
 	extras := CloudExtras{
@@ -444,7 +505,7 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 
 	// Hardware configuration dictionary (sync once).
 	if cur, err := r.store.GetSyncCursor(ctx, v.ID, "vehicle_configs_synced"); err == nil && cur == "" {
-		recordErr(r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
+		recordErr("configs", r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
 			cfgs, cerr := r.client.FetchVehicleConfigs(ctx, sess, v.VID)
 			if cerr != nil {
 				return cerr
@@ -458,7 +519,7 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 	}
 
 	// Recent trips + details + tracks (idempotent).
-	recordErr(r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
+	recordErr("trips", r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
 		trips, terr := r.client.ListTrips(ctx, sess, v.VID, "")
 		if terr != nil {
 			return terr
@@ -482,7 +543,7 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 	}))
 
 	// Official vehicle charging sessions + 3-source reconciliation.
-	recordErr(r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
+	recordErr("charges", r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
 		charges, cerr := r.client.ListCharges(ctx, sess, v.VID, "")
 		if cerr != nil {
 			return cerr
@@ -497,11 +558,11 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 	if recCnt, rerr := r.store.ReconcileChargingLedger(ctx, v.ID, accountID); rerr == nil {
 		synced += recCnt
 	} else {
-		recordErr(rerr)
+		recordErr("reconcile_ledger", rerr)
 	}
 
 	// Maintenance plan consumables.
-	recordErr(r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
+	recordErr("maintenance", r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
 		items, merr := r.client.FetchMaintenancePlan(ctx, sess, v.VID)
 		if merr != nil {
 			return merr
@@ -528,7 +589,7 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 	}))
 
 	// Assisted-driving summary snapshot.
-	recordErr(r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
+	recordErr("ad", r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
 		ad, aerr := r.client.FetchADSummary(ctx, sess, v.VID)
 		if aerr != nil {
 			return aerr
@@ -568,7 +629,7 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 	})
 
 	// OTA version & change event logging.
-	recordErr(r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
+	recordErr("ota", r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
 		ota, oerr := r.client.FetchOTADetails(ctx, sess, v.VID)
 		if oerr != nil {
 			return oerr
@@ -601,7 +662,7 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 	// Cloud-cached parking photo metadata only (secretKey & signed URL never saved).
 	// If an OnCloudExtras hook is configured and a new OVERHEAD photo appears,
 	// decrypt it once in-memory and push the JPEG bytes downstream.
-	recordErr(r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
+	recordErr("photos", r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
 		photos, perr := r.client.FetchParkingPhotos(ctx, sess, v.VID)
 		if perr != nil {
 			return perr
@@ -647,6 +708,24 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 		StartedAt:    started,
 		FinishedAt:   finished,
 	})
+	if firstErr != nil {
+		slog.Warn("vehicle_history_sync_done",
+			"module", "reconciler",
+			"vehicle_id", v.ID,
+			"items_synced", synced,
+			"status", status,
+			"latency_ms", int(finished.Sub(started).Milliseconds()),
+			"err", errMsg,
+		)
+	} else {
+		slog.Info("vehicle_history_sync_done",
+			"module", "reconciler",
+			"vehicle_id", v.ID,
+			"items_synced", synced,
+			"status", status,
+			"latency_ms", int(finished.Sub(started).Milliseconds()),
+		)
+	}
 }
 
 // Helper kept for compile-time reference to time.

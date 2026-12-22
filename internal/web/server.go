@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/mimate/mimate/internal/engine"
+	"github.com/mimate/mimate/internal/logging"
 	"github.com/mimate/mimate/internal/mcp"
 	"github.com/mimate/mimate/internal/provider"
 	"github.com/mimate/mimate/internal/query"
@@ -84,6 +86,7 @@ type Server struct {
 	onSync       func(context.Context)
 	onTestNotify func(context.Context) error
 	hasNotifier  func() bool
+	logBuf       *logging.RingBuffer
 	assetVer     string
 	templates    *template.Template
 	mux          *http.ServeMux
@@ -116,6 +119,11 @@ func (s *Server) SetTestNotifier(fn func(context.Context) error) {
 // SetHasNotifier registers a dynamic check for whether any alert channel is active.
 func (s *Server) SetHasNotifier(fn func() bool) {
 	s.hasNotifier = fn
+}
+
+// SetLogBuffer attaches the bounded sanitized log ring buffer backing the Admin UI log viewer.
+func (s *Server) SetLogBuffer(buf *logging.RingBuffer) {
+	s.logBuf = buf
 }
 
 // SetGrafanaURL updates the Grafana dashboard link thread-safely.
@@ -277,9 +285,40 @@ func NewServer(cfg Config, q query.Querier, sched *engine.SleepSafeScheduler) (*
 	return s, nil
 }
 
-// Handler returns the root http.Handler with strict security headers applied.
+// Handler returns the root http.Handler with strict security headers and safe request logging applied.
 func (s *Server) Handler() http.Handler {
-	return securityHeaders(s.mux)
+	return securityHeaders(requestLogger(s.mux))
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	sr.status = code
+	sr.ResponseWriter.WriteHeader(code)
+}
+
+func requestLogger(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if strings.HasPrefix(p, "/assets/") || p == "/healthz" || (r.Method == http.MethodGet && p == "/admin/logs") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		start := time.Now()
+		sr := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(sr, r)
+		if r.Method == http.MethodPost || sr.status >= 400 {
+			latency := time.Since(start).Milliseconds()
+			if sr.status >= 400 {
+				slog.Warn("http_request", "module", "web", "method", r.Method, "path", p, "status", sr.status, "latency_ms", latency)
+			} else {
+				slog.Info("http_request", "module", "web", "method", r.Method, "path", p, "status", sr.status, "latency_ms", latency)
+			}
+		}
+	})
 }
 
 func securityHeaders(next http.Handler) http.Handler {
@@ -344,6 +383,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /admin/accounts/import", s.handleAdminAccountImport)
 	s.mux.HandleFunc("POST /admin/accounts/{id}/delete", s.handleAdminDeleteAccount)
 	s.mux.HandleFunc("POST /admin/settings", s.handleAdminSaveSettings)
+	s.mux.HandleFunc("GET /admin/logs", s.handleAdminLogs)
+	s.mux.HandleFunc("POST /admin/logs/level", s.handleAdminSetLogLevel)
 
 	// Read-only Bearer-authenticated API.
 	s.mux.HandleFunc("GET /api/v1/vehicles", s.requireBearer(s.cfg.APIToken, s.handleListVehicles))
@@ -401,6 +442,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	userOK := subtle.ConstantTimeCompare([]byte(r.FormValue("username")), []byte(s.cfg.AdminUser)) == 1
 	passOK := subtle.ConstantTimeCompare([]byte(r.FormValue("password")), []byte(s.cfg.AdminPassword)) == 1
 	if !userOK || !passOK {
+		slog.Warn("admin_login_failed", "module", "web", "reason", "invalid_credentials")
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = s.templates.ExecuteTemplate(w, "login.html", map[string]string{
 			"CSRFToken": csrfCookie.Value,
@@ -409,6 +451,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	slog.Info("admin_login_ok", "module", "web")
 
 	sid := randomToken(32)
 	csrf := randomToken(24)
@@ -485,6 +528,10 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 			s.setSessionPendingQR(r, "")
 		}
 	}
+	logLevel := "info"
+	if s.logBuf != nil {
+		logLevel = s.logBuf.Level()
+	}
 	_ = s.templates.ExecuteTemplate(w, "index.html", map[string]interface{}{
 		"CSRFToken":      sess.CSRFToken,
 		"AssetVer":       s.assetVer,
@@ -502,6 +549,8 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		"PendingLoginID": sess.PendingLoginID,
 		"PendingQR":      pendingQR,
 		"HasNotifier":    s.notifierActive(),
+		"HasLogBuffer":   s.logBuf != nil,
+		"LogLevel":       logLevel,
 		"Flash":          r.URL.Query().Get("msg"),
 	})
 }
@@ -734,6 +783,7 @@ func (s *Server) handleAdminSync(w http.ResponseWriter, r *http.Request) {
 		redirectMsg(w, r, "后台同步任务未启用")
 		return
 	}
+	slog.Info("admin_manual_sync_triggered", "module", "web")
 	go s.onSync(context.Background())
 	redirectMsg(w, r, "已触发一次云端历史同步（后台执行）")
 }
@@ -748,9 +798,11 @@ func (s *Server) handleAdminRecalculate(w http.ResponseWriter, r *http.Request) 
 	}
 	rep, err := s.admin.RecalculateEnrichment(r.Context())
 	if err != nil {
+		slog.Warn("admin_recalculate_failed", "module", "web", "err", err.Error())
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	slog.Info("admin_recalculate_ok", "module", "web", "trips", rep.TripsEnriched, "parking", rep.ParkingEnriched, "charges_geofenced", rep.ChargesGeofenced, "charges_priced", rep.ChargesPriced)
 	redirectMsg(w, r, fmt.Sprintf("重算完成：行程 %d · 停车 %d · 充电围栏 %d · 电费 %d", rep.TripsEnriched, rep.ParkingEnriched, rep.ChargesGeofenced, rep.ChargesPriced))
 }
 
@@ -814,10 +866,12 @@ func (s *Server) handleAdminAccountQRStart(w http.ResponseWriter, r *http.Reques
 		strings.TrimSpace(r.FormValue("mobile_id")),
 	)
 	if err != nil {
+		slog.Warn("admin_qr_start_failed", "module", "web", "err", err.Error())
 		redirectMsgTab(w, r, "生成二维码失败："+err.Error(), "tab-accounts")
 		return
 	}
 	s.setSessionPendingQR(r, st.ID)
+	slog.Info("admin_qr_start_ok", "module", "web")
 	redirectMsgTab(w, r, "二维码已生成，请使用小米手机或小米汽车 App 扫码确认", "tab-accounts")
 }
 
@@ -862,15 +916,18 @@ func (s *Server) handleAdminAccountLoginStart(w http.ResponseWriter, r *http.Req
 	deviceProfile := strings.TrimSpace(r.FormValue("device_profile"))
 	cid, needSMS, count, err := s.onboarder.StartSMSLogin(r.Context(), username, password, label, loginMode, deviceProfile)
 	if err != nil {
+		slog.Warn("admin_sms_start_failed", "module", "web", "err", err.Error())
 		redirectMsgTab(w, r, "发起登录失败："+err.Error(), "tab-accounts")
 		return
 	}
 	if needSMS {
 		s.setSessionPendingLogin(r, cid)
+		slog.Info("admin_sms_challenge_created", "module", "web")
 		redirectMsgTab(w, r, "已发送短信验证码，请在下方输入验证码完成绑定", "tab-accounts")
 		return
 	}
 	s.setSessionPendingLogin(r, "")
+	slog.Info("admin_sms_login_direct_ok", "module", "web", "vehicles_added", count)
 	redirectMsgTab(w, r, fmt.Sprintf("账号绑定成功，已同步 %d 辆车（后台正在回补历史数据）", count), "tab-accounts")
 }
 
@@ -891,9 +948,11 @@ func (s *Server) handleAdminAccountLoginVerify(w http.ResponseWriter, r *http.Re
 	count, err := s.onboarder.VerifySMSLogin(r.Context(), cid, smsCode)
 	s.setSessionPendingLogin(r, "")
 	if err != nil {
+		slog.Warn("admin_sms_verify_failed", "module", "web", "err", err.Error())
 		redirectMsgTab(w, r, "验证码校验失败："+err.Error(), "tab-accounts")
 		return
 	}
+	slog.Info("admin_sms_verify_ok", "module", "web", "vehicles_added", count)
 	redirectMsgTab(w, r, fmt.Sprintf("虚拟设备注册并绑定成功，发现 %d 辆车（后台正在回补历史数据）", count), "tab-accounts")
 }
 
@@ -917,10 +976,12 @@ func (s *Server) handleAdminAccountImport(w http.ResponseWriter, r *http.Request
 		r.FormValue("c_user_id"),
 	)
 	if err != nil {
+		slog.Warn("admin_account_import_failed", "module", "web", "err", err.Error())
 		redirectMsgTab(w, r, "凭据导入失败："+err.Error(), "tab-accounts")
 		return
 	}
 	s.setSessionPendingLogin(r, "")
+	slog.Info("admin_account_import_ok", "module", "web", "vehicles_added", count)
 	redirectMsgTab(w, r, fmt.Sprintf("凭据已加密入库，发现 %d 辆车（后台正在回补历史数据）", count), "tab-accounts")
 }
 
@@ -938,9 +999,11 @@ func (s *Server) handleAdminDeleteAccount(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err := s.admin.DeleteAccount(r.Context(), id); err != nil {
+		slog.Warn("admin_account_delete_failed", "module", "web", "account_id", id, "err", err.Error())
 		redirectMsgTab(w, r, "删除账号失败："+err.Error(), "tab-accounts")
 		return
 	}
+	slog.Info("admin_account_deleted", "module", "web", "account_id", id)
 	redirectMsgTab(w, r, "已删除账号并清除加密凭据（已采集的车辆历史数据已保留）", "tab-accounts")
 }
 
@@ -1029,14 +1092,67 @@ func (s *Server) handleAdminSaveSettings(w http.ResponseWriter, r *http.Request)
 
 	warnings, err := s.settingsMgr.SaveAndApplySettings(r.Context(), upd)
 	if err != nil {
+		slog.Warn("admin_settings_save_failed", "module", "web", "err", err.Error())
 		redirectMsgTab(w, r, "保存系统设置失败："+err.Error(), "tab-settings")
 		return
 	}
+	slog.Info("admin_settings_saved", "module", "web", "warnings_count", len(warnings))
 	if len(warnings) > 0 {
 		redirectMsgTab(w, r, "系统设置已保存并热生效（提示："+strings.Join(warnings, "；")+"）", "tab-settings")
 		return
 	}
 	redirectMsgTab(w, r, "系统设置已加密保存并即时热生效（无需重启容器）", "tab-settings")
+}
+
+func (s *Server) handleAdminLogs(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := s.currentSession(r); !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if s.logBuf == nil {
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"level":   "info",
+			"entries": []logging.Entry{},
+		})
+		return
+	}
+	limit := 200
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			if n < 1 {
+				n = 1
+			} else if n > 400 {
+				n = 400
+			}
+			limit = n
+		}
+	}
+	level := strings.TrimSpace(r.URL.Query().Get("level"))
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"level":   s.logBuf.Level(),
+		"entries": s.logBuf.List(limit, level),
+	})
+}
+
+func (s *Server) handleAdminSetLogLevel(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.logBuf == nil {
+		redirectMsgTab(w, r, "内存日志缓冲未启用", "tab-logs")
+		return
+	}
+	lvl := strings.ToLower(strings.TrimSpace(r.FormValue("level")))
+	if lvl != "info" && lvl != "debug" {
+		http.Error(w, "invalid log level", http.StatusBadRequest)
+		return
+	}
+	if err := s.logBuf.SetLevel(lvl); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	slog.Info("log_level_changed", "module", "web", "level", lvl)
+	redirectMsgTab(w, r, "日志级别已切换为 "+strings.ToUpper(lvl), "tab-logs")
 }
 
 func parseHHMMMinute(s string) (int, error) {
