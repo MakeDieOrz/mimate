@@ -240,7 +240,7 @@ func cmdServe(ctx context.Context, args []string) error {
 					}
 					if rep, eerr := repo.RecalculateOfflineEnrichment(ctx); eerr != nil {
 						slog.Warn("boot_offline_enrichment_failed", "module", "boot", "err", eerr.Error())
-					} else if rep.TripsEnriched > 0 || rep.ParkingEnriched > 0 || rep.ChargesGeofenced > 0 || rep.ChargesPriced > 0 {
+					} else {
 						slog.Info("boot_offline_enrichment_done",
 							"module", "boot",
 							"trips", rep.TripsEnriched,
@@ -279,6 +279,7 @@ func cmdServe(ctx context.Context, args []string) error {
 		WakeToken:     os.Getenv("MIMATE_WAKE_TOKEN"),
 		EnableHTTPMCP: strings.EqualFold(os.Getenv("MIMATE_ENABLE_HTTP_MCP"), "true"),
 		GrafanaURL:    initialGrafanaURL,
+		Version:       Version,
 	}, q, sched)
 	if err != nil {
 		return err

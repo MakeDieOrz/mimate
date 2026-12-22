@@ -1738,4 +1738,13 @@
     border-bottom: 1px solid var(--border-color);
     text-align: left;
   }
+
+  .version-tag {
+    margin-inline-start: 0.45rem;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--text-muted);
+    letter-spacing: 0;
+  }
 }

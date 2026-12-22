@@ -483,7 +483,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "",
+      "description": "24h continuous curve: energy (left) \u0026 sessions (right)",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -491,13 +491,30 @@
           },
           "custom": {
             "axisLabel": "Energy (kWh)",
-            "fillOpacity": 88,
-            "gradientMode": "none",
-            "lineWidth": 1
+            "drawStyle": "line",
+            "fillOpacity": 18,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "auto",
+            "spanNulls": false
           },
           "unit": " kWh"
         },
         "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Hour"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "h"
+              }
+            ]
+          },
           {
             "matcher": {
               "id": "byName",
@@ -520,6 +537,30 @@
             },
             "properties": [
               {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineInterpolation",
+                "value": "smooth"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "auto"
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 5
+              },
+              {
                 "id": "custom.axisPlacement",
                 "value": "right"
               },
@@ -539,7 +580,7 @@
                 }
               },
               {
-                "id": "min",
+                "id": "custom.axisSoftMin",
                 "value": 0
               }
             ]
@@ -554,29 +595,25 @@
       },
       "id": 9,
       "options": {
-        "barWidth": 0.88,
-        "groupWidth": 0.72,
         "legend": {
           "placement": "bottom",
           "showLegend": true
         },
-        "orientation": "vertical",
-        "showValue": "auto",
-        "stacking": "none",
         "tooltip": {
-          "mode": "multi"
+          "mode": "multi",
+          "sort": "desc"
         },
-        "xTickLabelRotation": 0
+        "xField": "Hour"
       },
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT hour_label AS \"Hour\", ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 1) AS \"Energy (kWh)\", COUNT(*) AS \"Sessions\" FROM analytics.v_charge_time_stats WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY hour_num, hour_label ORDER BY hour_num;",
+          "rawSql": "WITH hrs AS (SELECT generate_series(0, 23) AS hour_num), agg AS (SELECT hour_num, ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 1) AS kwh, COUNT(*) AS cnt FROM analytics.v_charge_time_stats WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY hour_num) SELECT hrs.hour_num AS \"Hour\", COALESCE(agg.kwh, 0) AS \"Energy (kWh)\", COALESCE(agg.cnt, 0) AS \"Sessions\" FROM hrs LEFT JOIN agg ON agg.hour_num = hrs.hour_num ORDER BY hrs.hour_num;",
           "refId": "A"
         }
       ],
       "title": "Charging Start Hour (0-23h)",
-      "type": "barchart"
+      "type": "trend"
     },
     {
       "datasource": {
@@ -864,5 +901,5 @@
   "timezone": "browser",
   "title": "04 · Charging",
   "uid": "mimate-en-04-charging",
-  "version": 13
+  "version": 14
 }

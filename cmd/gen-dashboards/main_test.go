@@ -56,6 +56,11 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 					t.Fatalf("dashboard %s must not contain %s", p, bad)
 				}
 			}
+			if spec.Slug == "02-drives" || spec.Slug == "04-charging" {
+				if !strings.Contains(rawStr, `"type": "trend"`) || !strings.Contains(rawStr, `generate_series(0, 23)`) {
+					t.Fatalf("dashboard %s hourly distribution must use 24h trend panel with generate_series(0, 23)", p)
+				}
+			}
 
 			// Every geomap panel MUST use key-free osm-standard, view.zoom>=12, and layer config.style.
 			for _, panel := range d.Panels {

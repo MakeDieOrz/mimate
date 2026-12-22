@@ -13,7 +13,7 @@
   <main class="login-page">
     <form class="login-card" method="POST" action="/login" aria-labelledby="login-title">
       <div class="brand-row">
-        <h1 id="login-title" class="brand-title"><span class="brand-dot" aria-hidden="true"></span>MiMate</h1>
+        <h1 id="login-title" class="brand-title"><span class="brand-dot" aria-hidden="true"></span>MiMate{{if .Version}}<span class="version-tag">{{.Version}}</span>{{end}}</h1>
       </div>
 
       {{if .Error}}

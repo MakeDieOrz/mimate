@@ -460,7 +460,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "",
+      "description": "24 小时连续曲线：左轴里程（km），右轴行程次数",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -468,13 +468,30 @@
           },
           "custom": {
             "axisLabel": "里程 (km)",
-            "fillOpacity": 88,
-            "gradientMode": "none",
-            "lineWidth": 1
+            "drawStyle": "line",
+            "fillOpacity": 18,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "showPoints": "auto",
+            "spanNulls": false
           },
           "unit": " km"
         },
         "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "时段"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " 时"
+              }
+            ]
+          },
           {
             "matcher": {
               "id": "byName",
@@ -497,6 +514,30 @@
             },
             "properties": [
               {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineInterpolation",
+                "value": "smooth"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "auto"
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 5
+              },
+              {
                 "id": "custom.axisPlacement",
                 "value": "right"
               },
@@ -516,7 +557,7 @@
                 }
               },
               {
-                "id": "min",
+                "id": "custom.axisSoftMin",
                 "value": 0
               }
             ]
@@ -531,29 +572,25 @@
       },
       "id": 8,
       "options": {
-        "barWidth": 0.88,
-        "groupWidth": 0.72,
         "legend": {
           "placement": "bottom",
           "showLegend": true
         },
-        "orientation": "vertical",
-        "showValue": "auto",
-        "stacking": "none",
         "tooltip": {
-          "mode": "multi"
+          "mode": "multi",
+          "sort": "desc"
         },
-        "xTickLabelRotation": 0
+        "xField": "时段"
       },
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT hour_label AS \"小时\", ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS \"里程(km)\", COUNT(*) AS \"行程次数\" FROM analytics.v_drive_time_stats WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY hour_num, hour_label ORDER BY hour_num;",
+          "rawSql": "WITH hrs AS (SELECT generate_series(0, 23) AS hour_num), agg AS (SELECT hour_num, ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS dist_km, COUNT(*) AS trips FROM analytics.v_drive_time_stats WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY hour_num) SELECT hrs.hour_num AS \"时段\", COALESCE(agg.dist_km, 0) AS \"里程(km)\", COALESCE(agg.trips, 0) AS \"行程次数\" FROM hrs LEFT JOIN agg ON agg.hour_num = hrs.hour_num ORDER BY hrs.hour_num;",
           "refId": "A"
         }
       ],
       "title": "出行时段分布 (0–23h)",
-      "type": "barchart"
+      "type": "trend"
     },
     {
       "datasource": {
@@ -993,5 +1030,5 @@
   "timezone": "browser",
   "title": "02 · 行程记录",
   "uid": "mimate-02-drives",
-  "version": 13
+  "version": 14
 }

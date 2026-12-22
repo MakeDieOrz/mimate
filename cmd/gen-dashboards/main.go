@@ -389,6 +389,58 @@ func makeDualAxisBarChartPanelImpl(id int, title, desc string, gp map[string]int
 	}
 }
 
+func makeDualAxisTrendPanel(id int, title, desc string, gp map[string]int, sql, xField, xUnit, leftUnit, leftAxisLabel string, overrides []map[string]interface{}) map[string]interface{} {
+	custom := map[string]interface{}{
+		"drawStyle":         "line",
+		"lineInterpolation": "smooth",
+		"lineWidth":         2,
+		"fillOpacity":       18,
+		"gradientMode":      "opacity",
+		"showPoints":        "auto",
+		"pointSize":         5,
+		"spanNulls":         false,
+	}
+	if leftAxisLabel != "" {
+		custom["axisLabel"] = leftAxisLabel
+	}
+	defaults := map[string]interface{}{
+		"color":  map[string]interface{}{"mode": "palette-classic"},
+		"custom": custom,
+	}
+	if leftUnit != "" {
+		defaults["unit"] = leftUnit
+	}
+	allOverrides := make([]map[string]interface{}, 0, len(overrides)+1)
+	if xField != "" && xUnit != "" {
+		allOverrides = append(allOverrides, overrideUnit(xField, xUnit))
+	}
+	allOverrides = append(allOverrides, overrides...)
+	return map[string]interface{}{
+		"id":          id,
+		"type":        "trend",
+		"title":       title,
+		"description": desc,
+		"gridPos":     gp,
+		"datasource":  ds(),
+		"targets":     targetTable(sql),
+		"fieldConfig": map[string]interface{}{
+			"defaults":  defaults,
+			"overrides": allOverrides,
+		},
+		"options": map[string]interface{}{
+			"xField": xField,
+			"legend": map[string]interface{}{
+				"showLegend": true,
+				"placement":  "bottom",
+			},
+			"tooltip": map[string]interface{}{
+				"mode": "multi",
+				"sort": "desc",
+			},
+		},
+	}
+}
+
 func makeRowPanel(id int, title string, y int) map[string]interface{} {
 	return map[string]interface{}{
 		"id":        id,
@@ -936,6 +988,35 @@ func overrideBarSeriesRight(name, unit, color string) map[string]interface{} {
 	}
 }
 
+func overrideTrendRightLine(name, unit, axisLabel, color string, softMin, softMax *float64) map[string]interface{} {
+	props := []map[string]interface{}{
+		{"id": "custom.drawStyle", "value": "line"},
+		{"id": "custom.lineInterpolation", "value": "smooth"},
+		{"id": "custom.fillOpacity", "value": 0},
+		{"id": "custom.lineWidth", "value": 2},
+		{"id": "custom.showPoints", "value": "auto"},
+		{"id": "custom.pointSize", "value": 5},
+		{"id": "custom.axisPlacement", "value": "right"},
+		{"id": "unit", "value": unit},
+	}
+	if axisLabel != "" {
+		props = append(props, map[string]interface{}{"id": "custom.axisLabel", "value": axisLabel})
+	}
+	if color != "" {
+		props = append(props, map[string]interface{}{"id": "color", "value": map[string]interface{}{"mode": "fixed", "fixedColor": color}})
+	}
+	if softMin != nil {
+		props = append(props, map[string]interface{}{"id": "custom.axisSoftMin", "value": *softMin})
+	}
+	if softMax != nil {
+		props = append(props, map[string]interface{}{"id": "custom.axisSoftMax", "value": *softMax})
+	}
+	return map[string]interface{}{
+		"matcher":    map[string]interface{}{"id": "byName", "options": name},
+		"properties": props,
+	}
+}
+
 func overrideSeriesLineRight(name, unit string, minVal, maxVal *float64) map[string]interface{} {
 	return overrideSeriesLineRightColored(name, unit, "", minVal, maxVal)
 }
@@ -1323,15 +1404,16 @@ ORDER BY 5 ASC NULLS LAST LIMIT 20;`,
 						}, "bars", []string{"sum", "mean", "max"}),
 
 					makeRowPanel(202, tPair(l, "出行规律与排行", "Patterns & Top Drives"), 15),
-					makeDualAxisBarChartPanel(8, tPair(l, "出行时段分布 (0–23h)", "Drives by Hour (0-23h)"),
-						"",
+					makeDualAxisTrendPanel(8, tPair(l, "出行时段分布 (0–23h)", "Drives by Hour (0-23h)"),
+						tPair(l, "24 小时连续曲线：左轴里程（km），右轴行程次数", "24h continuous curve: distance (left) & trip count (right)"),
 						grid(0, 16, 12, 8),
-						fmt.Sprintf(`SELECT hour_label AS "%s", ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS "%s", COUNT(*) AS "%s" FROM analytics.v_drive_time_stats WHERE %s AND $__timeFilter(started_at) GROUP BY hour_num, hour_label ORDER BY hour_num;`,
-							tPair(l, "小时", "Hour"), tPair(l, "里程(km)", "Distance (km)"), tPair(l, "行程次数", "Trips"), vc),
+						fmt.Sprintf(`WITH hrs AS (SELECT generate_series(0, 23) AS hour_num), agg AS (SELECT hour_num, ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS dist_km, COUNT(*) AS trips FROM analytics.v_drive_time_stats WHERE %s AND $__timeFilter(started_at) GROUP BY hour_num) SELECT hrs.hour_num AS "%s", COALESCE(agg.dist_km, 0) AS "%s", COALESCE(agg.trips, 0) AS "%s" FROM hrs LEFT JOIN agg ON agg.hour_num = hrs.hour_num ORDER BY hrs.hour_num;`,
+							vc, tPair(l, "时段", "Hour"), tPair(l, "里程(km)", "Distance (km)"), tPair(l, "行程次数", "Trips")),
+						tPair(l, "时段", "Hour"), tPair(l, " 时", "h"),
 						" km", tPair(l, "里程 (km)", "Distance (km)"),
 						[]map[string]interface{}{
 							overrideSeriesColor(tPair(l, "里程(km)", "Distance (km)"), "blue"),
-							overrideBarAxisRight(tPair(l, "行程次数", "Trips"), "short", tPair(l, "次数", "Trips"), "orange", fptr(0), nil),
+							overrideTrendRightLine(tPair(l, "行程次数", "Trips"), "short", tPair(l, "次数", "Trips"), "orange", fptr(0), nil),
 						}),
 
 					makeDualAxisBarChartPanel(9, tPair(l, "每周里程与电耗", "Drives by Weekday"),
@@ -1530,15 +1612,16 @@ ORDER BY 5 ASC NULLS LAST LIMIT 20;`,
 							chargeOriginSQL(l), vc),
 						" kWh"),
 
-					makeDualAxisBarChartPanel(9, tPair(l, "充电启动时段 (0–23h)", "Charging Start Hour (0-23h)"),
-						"",
+					makeDualAxisTrendPanel(9, tPair(l, "充电启动时段 (0–23h)", "Charging Start Hour (0-23h)"),
+						tPair(l, "24 小时连续曲线：左轴充电量（kWh），右轴充电次数", "24h continuous curve: energy (left) & sessions (right)"),
 						grid(0, 15, 14, 8),
-						fmt.Sprintf(`SELECT hour_label AS "%s", ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 1) AS "%s", COUNT(*) AS "%s" FROM analytics.v_charge_time_stats WHERE %s AND $__timeFilter(started_at) GROUP BY hour_num, hour_label ORDER BY hour_num;`,
-							tPair(l, "小时", "Hour"), tPair(l, "电量(kWh)", "Energy (kWh)"), tPair(l, "次数", "Sessions"), vc),
+						fmt.Sprintf(`WITH hrs AS (SELECT generate_series(0, 23) AS hour_num), agg AS (SELECT hour_num, ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 1) AS kwh, COUNT(*) AS cnt FROM analytics.v_charge_time_stats WHERE %s AND $__timeFilter(started_at) GROUP BY hour_num) SELECT hrs.hour_num AS "%s", COALESCE(agg.kwh, 0) AS "%s", COALESCE(agg.cnt, 0) AS "%s" FROM hrs LEFT JOIN agg ON agg.hour_num = hrs.hour_num ORDER BY hrs.hour_num;`,
+							vc, tPair(l, "时段", "Hour"), tPair(l, "电量(kWh)", "Energy (kWh)"), tPair(l, "次数", "Sessions")),
+						tPair(l, "时段", "Hour"), tPair(l, " 时", "h"),
 						" kWh", tPair(l, "电量 (kWh)", "Energy (kWh)"),
 						[]map[string]interface{}{
 							overrideSeriesColor(tPair(l, "电量(kWh)", "Energy (kWh)"), "green"),
-							overrideBarAxisRight(tPair(l, "次数", "Sessions"), "short", tPair(l, "次数", "Sessions"), "orange", fptr(0), nil),
+							overrideTrendRightLine(tPair(l, "次数", "Sessions"), "short", tPair(l, "次数", "Sessions"), "orange", fptr(0), nil),
 						}),
 
 					makeTablePanel(10, tPair(l, "单次充电量 Top 10", "Top 10 Charges by Energy"),
@@ -2199,7 +2282,7 @@ func buildDashboard(spec dashSpec, l lang) map[string]interface{} {
 		"tags":          tags,
 		"timezone":      "browser",
 		"schemaVersion": 39,
-		"version":       13,
+		"version":       14,
 		"refresh":       spec.Ref,
 		"editable":      false,
 		"graphTooltip":  1,

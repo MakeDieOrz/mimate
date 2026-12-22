@@ -15,7 +15,7 @@
   <header class="app-header">
     <div class="app-header-inner">
       <div class="brand-row">
-        <h1 class="brand-title"><span class="brand-dot" aria-hidden="true"></span>MiMate</h1>
+        <h1 class="brand-title"><span class="brand-dot" aria-hidden="true"></span>MiMate{{if .Version}}<span class="version-tag">{{.Version}}</span>{{end}}</h1>
       </div>
       <div class="header-actions">
         <a class="btn btn-sm" href="{{.GrafanaURL}}" target="_blank" rel="noopener">Grafana ↗</a>

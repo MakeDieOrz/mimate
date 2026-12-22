@@ -94,6 +94,7 @@ type Config struct {
 	WakeToken     string
 	EnableHTTPMCP bool
 	GrafanaURL    string
+	Version       string
 }
 
 // Server serves the minimal admin UI, read-only /api/v1/* endpoints, wake-hint,
@@ -428,7 +429,10 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		writeJSON(w, http.StatusOK, map[string]string{
+			"status":  "ok",
+			"version": s.cfg.Version,
+		})
 	})
 	s.mux.HandleFunc("GET /assets/{file}", s.handleAsset)
 	s.mux.HandleFunc("GET /login", s.handleLoginGet)
@@ -506,6 +510,7 @@ func (s *Server) handleLoginGet(w http.ResponseWriter, r *http.Request) {
 	_ = s.templates.ExecuteTemplate(w, "login.html", map[string]string{
 		"CSRFToken": csrf,
 		"AssetVer":  s.assetVer,
+		"Version":   s.cfg.Version,
 	})
 }
 
@@ -524,6 +529,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		_ = s.templates.ExecuteTemplate(w, "login.html", map[string]string{
 			"CSRFToken": csrfCookie.Value,
 			"AssetVer":  s.assetVer,
+			"Version":   s.cfg.Version,
 			"Error":     "管理员密码未配置，请先设置 MIMATE_ADMIN_PASSWORD 环境变量",
 		})
 		return
@@ -537,6 +543,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		_ = s.templates.ExecuteTemplate(w, "login.html", map[string]string{
 			"CSRFToken": csrfCookie.Value,
 			"AssetVer":  s.assetVer,
+			"Version":   s.cfg.Version,
 			"Error":     "用户名或密码错误",
 		})
 		return
@@ -680,6 +687,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	_ = s.templates.ExecuteTemplate(w, "index.html", map[string]interface{}{
 		"CSRFToken":      sess.CSRFToken,
 		"AssetVer":       s.assetVer,
+		"Version":        s.cfg.Version,
 		"GrafanaURL":     s.grafanaURL(),
 		"Vehicles":       vehicles,
 		"Accounts":       accounts,
