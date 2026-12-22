@@ -1250,3 +1250,149 @@ func TestAdminAnnualTiersAndWallboxTariffCSRF(t *testing.T) {
 		t.Fatalf("delete annual tier failed: code=%d tiers=%d", rwDel.Code, len(admin.tariffs[pid].AnnualTiers))
 	}
 }
+
+type fakeStationProvider struct {
+	summaries []provider.ChargingStationSummary
+	detail    provider.ChargingStationDetail
+}
+
+func (f fakeStationProvider) SearchNearbyStations(_ context.Context, _, _ float64, _ string) ([]provider.ChargingStationSummary, error) {
+	return f.summaries, nil
+}
+func (f fakeStationProvider) GetStationDetail(_ context.Context, _ string) (provider.ChargingStationDetail, error) {
+	return f.detail, nil
+}
+
+func TestAdminStationsNearbyDetailAndFromStationCSRF(t *testing.T) {
+	fakeAdmin := newFakeAdminStore()
+	srv, err := NewServer(Config{
+		AdminUser:     "admin",
+		AdminPassword: "strong-password-123",
+		APIToken:      "tok",
+	}, query.NewMockQuerier(), nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	srv.SetAdminStore(fakeAdmin, nil)
+	srv.SetStationProvider(fakeStationProvider{
+		summaries: []provider.ChargingStationSummary{{
+			StationID:      "ST-SUPER-1",
+			StationName:    "测试超充站",
+			WGS84Lat:       39.8277,
+			WGS84Lon:       116.2976,
+			IsSupercharger: true,
+			SuperMaxPower:  480,
+		}},
+		detail: provider.ChargingStationDetail{
+			StationID:      "ST-SUPER-1",
+			StationName:    "测试超充站",
+			Operator:       "测试运营商",
+			WGS84Lat:       39.8277,
+			WGS84Lon:       116.2976,
+			IsSupercharger: true,
+			PricePeriods: []provider.StationPricePeriod{
+				{Label: "谷", StartMinute: 0, EndMinute: 480, StartTime: "00:00", EndTime: "08:00", ElecFee: 0.4, ServiceFee: 0.2, TotalPrice: 0.6},
+				{Label: "峰", StartMinute: 480, EndMinute: 1440, StartTime: "08:00", EndTime: "24:00", ElecFee: 0.9, ServiceFee: 0.3, TotalPrice: 1.2},
+			},
+		},
+	})
+	h := srv.Handler()
+
+	// Unauthenticated request rejected.
+	rwUnauth := httptest.NewRecorder()
+	h.ServeHTTP(rwUnauth, httptest.NewRequest(http.MethodGet, "/admin/stations/nearby?lat=39.82&lon=116.29", nil))
+	if rwUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 unauth, got %d", rwUnauth.Code)
+	}
+
+	// Authenticate.
+	rwLG := httptest.NewRecorder()
+	h.ServeHTTP(rwLG, httptest.NewRequest(http.MethodGet, "/login", nil))
+	loginCSRF := extractCSRF(t, rwLG.Body.String())
+	var preCookie *http.Cookie
+	for _, c := range rwLG.Result().Cookies() {
+		if c.Name == "mimate_csrf" {
+			preCookie = c
+		}
+	}
+	reqLogin := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{
+		"csrf_token": {loginCSRF}, "username": {"admin"}, "password": {"strong-password-123"},
+	}.Encode()))
+	reqLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqLogin.AddCookie(preCookie)
+	rwLP := httptest.NewRecorder()
+	h.ServeHTTP(rwLP, reqLogin)
+	var sessCookie *http.Cookie
+	for _, c := range rwLP.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			sessCookie = c
+		}
+	}
+	reqHome := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqHome.AddCookie(sessCookie)
+	rwHome := httptest.NewRecorder()
+	h.ServeHTTP(rwHome, reqHome)
+	csrf := extractCSRF(t, rwHome.Body.String())
+
+	// 1. Nearby stations JSON.
+	reqNear := httptest.NewRequest(http.MethodGet, "/admin/stations/nearby?lat=39.8277&lon=116.2976", nil)
+	reqNear.AddCookie(sessCookie)
+	rwNear := httptest.NewRecorder()
+	h.ServeHTTP(rwNear, reqNear)
+	if rwNear.Code != http.StatusOK || !strings.Contains(rwNear.Body.String(), "ST-SUPER-1") {
+		t.Fatalf("nearby failed: code=%d body=%s", rwNear.Code, rwNear.Body.String())
+	}
+
+	// 2. Station detail JSON.
+	reqDet := httptest.NewRequest(http.MethodGet, "/admin/stations/ST-SUPER-1/detail", nil)
+	reqDet.AddCookie(sessCookie)
+	rwDet := httptest.NewRecorder()
+	h.ServeHTTP(rwDet, reqDet)
+	if rwDet.Code != http.StatusOK || !strings.Contains(rwDet.Body.String(), `"total_price":1.2`) {
+		t.Fatalf("detail failed: code=%d body=%s", rwDet.Code, rwDet.Body.String())
+	}
+
+	// 3. Create geofence + auto tariff without CSRF -> 403.
+	reqBad := httptest.NewRequest(http.MethodPost, "/admin/geofences/from-station", strings.NewReader(url.Values{
+		"station_id": {"ST-SUPER-1"},
+	}.Encode()))
+	reqBad.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqBad.AddCookie(sessCookie)
+	rwBad := httptest.NewRecorder()
+	h.ServeHTTP(rwBad, reqBad)
+	if rwBad.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 without CSRF, got %d", rwBad.Code)
+	}
+
+	// 4. Create geofence + auto tariff with CSRF -> 303 + creates plan, 2 periods, and geofence.
+	reqCreate := httptest.NewRequest(http.MethodPost, "/admin/geofences/from-station", strings.NewReader(url.Values{
+		"csrf_token":    {csrf},
+		"station_id":    {"ST-SUPER-1"},
+		"radius_meters": {"180"},
+		"import_tariff": {"true"},
+	}.Encode()))
+	reqCreate.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqCreate.AddCookie(sessCookie)
+	rwCreate := httptest.NewRecorder()
+	h.ServeHTTP(rwCreate, reqCreate)
+	if rwCreate.Code != http.StatusSeeOther {
+		t.Fatalf("from-station expected 303, got %d: %s", rwCreate.Code, rwCreate.Body.String())
+	}
+	if len(fakeAdmin.tariffs) != 1 || len(fakeAdmin.geofences) != 1 {
+		t.Fatalf("expected 1 tariff plan and 1 geofence, got tariffs=%+v fences=%+v", fakeAdmin.tariffs, fakeAdmin.geofences)
+	}
+	var plan storage.TariffPlanRecord
+	for _, p := range fakeAdmin.tariffs {
+		plan = p
+	}
+	if len(plan.Periods) != 2 {
+		t.Fatalf("expected 2 tariff periods, got %+v", plan.Periods)
+	}
+	var fence storage.GeofenceRecord
+	for _, g := range fakeAdmin.geofences {
+		fence = g
+	}
+	if fence.TariffPlanID == nil || *fence.TariffPlanID != plan.ID {
+		t.Fatalf("expected geofence bound to created tariff plan id=%d, got %v", plan.ID, fence.TariffPlanID)
+	}
+}

@@ -485,6 +485,58 @@ func (r *Runner) FetchDecryptedParkingPhoto(ctx context.Context, vehicleID int64
 	return jpegBytes, err
 }
 
+func (r *Runner) findAnyVehicle(ctx context.Context) (int64, string, error) {
+	accounts, err := r.store.ListActiveAccounts(ctx)
+	if err != nil {
+		return 0, "", err
+	}
+	for _, acct := range accounts {
+		vehicles, verr := r.store.ListEnabledVehicles(ctx, acct.ID)
+		if verr != nil || len(vehicles) == 0 {
+			continue
+		}
+		return acct.ID, vehicles[0].VID, nil
+	}
+	return 0, "", errors.New("collector: no active vehicle available")
+}
+
+// SearchNearbyStations queries Xiaomi's public charging station map around WGS-84 coords
+// without waking the vehicle.
+func (r *Runner) SearchNearbyStations(ctx context.Context, wgs84Lat, wgs84Lon float64, keyword string) ([]provider.ChargingStationSummary, error) {
+	acctID, vid, err := r.findAnyVehicle(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var stations []provider.ChargingStationSummary
+	err = r.withSessionRetry(ctx, acctID, func(sess provider.ServiceSession) error {
+		res, serr := r.client.SearchNearbyStations(ctx, sess, vid, wgs84Lat, wgs84Lon, keyword)
+		if serr != nil {
+			return serr
+		}
+		stations = res
+		return nil
+	})
+	return stations, err
+}
+
+// GetStationDetail queries full public charging station metadata and normalized TOU periods.
+func (r *Runner) GetStationDetail(ctx context.Context, stationID string) (provider.ChargingStationDetail, error) {
+	acctID, _, err := r.findAnyVehicle(ctx)
+	if err != nil {
+		return provider.ChargingStationDetail{}, err
+	}
+	var detail provider.ChargingStationDetail
+	err = r.withSessionRetry(ctx, acctID, func(sess provider.ServiceSession) error {
+		res, derr := r.client.GetStationDetail(ctx, sess, stationID)
+		if derr != nil {
+			return derr
+		}
+		detail = res
+		return nil
+	})
+	return detail, err
+}
+
 // ExecuteVehicleControl executes an opt-in Tier 1 control callback with single-flight
 // session renewal, marks a WakeHint on the Sleep-Safe FSM, and writes an audit row.
 func (r *Runner) ExecuteVehicleControl(ctx context.Context, vehicleID int64, stream string, fn func(sess provider.ServiceSession, vid string) error) error {

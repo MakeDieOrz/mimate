@@ -200,12 +200,14 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 	geocoderBudget := 25
 	hasGeocoder := r.getGeocoder() != nil
 
-	// 1. Enrich trips missing geofence, city, or (when geocoder enabled) street/district address.
+	// 1. Enrich trips missing geofence, city, district, or (when geocoder enabled) street/district address.
 	tRows, err := r.pool.Query(ctx, `
 		SELECT id
 		FROM core.trips
 		WHERE ($1::boolean AND (start_geofence_id IS NULL OR end_geofence_id IS NULL))
 		   OR end_city IS NULL OR end_city = ''
+		   OR end_district IS NULL OR end_district = ''
+		   OR start_district IS NULL OR start_district = ''
 		   OR ($2::boolean AND (end_address IS NULL OR end_address = '' OR start_address IS NULL OR start_address = ''))
 		ORDER BY started_at DESC`, len(fences) > 0, hasGeocoder)
 	if err != nil {
@@ -241,6 +243,18 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 			if adm, ok := geo.MatchAdminDivision(sLat, sLon, ""); ok {
 				sProv, sCity, sCode = adm.Province, adm.City, adm.Adcode
 			}
+			if dist, ok := geo.MatchAdminDistrict(sLat, sLon, sCity); ok {
+				if sProv == "" {
+					sProv = dist.Province
+				}
+				if sCity == "" {
+					sCity = dist.City
+				}
+				sDist = dist.District
+				if dist.Adcode != "" {
+					sCode = dist.Adcode
+				}
+			}
 			if addr, ok := r.resolveAddress(ctx, sLat, sLon, &geocoderBudget); ok {
 				if addr.Province != "" {
 					sProv = addr.Province
@@ -248,13 +262,30 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 				if addr.City != "" {
 					sCity = addr.City
 				}
-				sDist, sAddr = addr.District, addr.ShortName
+				if addr.District != "" {
+					sDist = addr.District
+				}
+				if addr.ShortName != "" {
+					sAddr = addr.ShortName
+				}
 			}
 		}
 		if errE == nil {
 			egID = matchGeofenceID(eLat, eLon, fences)
 			if adm, ok := geo.MatchAdminDivision(eLat, eLon, ""); ok {
 				eProv, eCity, eCode = adm.Province, adm.City, adm.Adcode
+			}
+			if dist, ok := geo.MatchAdminDistrict(eLat, eLon, eCity); ok {
+				if eProv == "" {
+					eProv = dist.Province
+				}
+				if eCity == "" {
+					eCity = dist.City
+				}
+				eDist = dist.District
+				if dist.Adcode != "" {
+					eCode = dist.Adcode
+				}
 			}
 			if addr, ok := r.resolveAddress(ctx, eLat, eLon, &geocoderBudget); ok {
 				if addr.Province != "" {
@@ -263,7 +294,12 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 				if addr.City != "" {
 					eCity = addr.City
 				}
-				eDist, eAddr = addr.District, addr.ShortName
+				if addr.District != "" {
+					eDist = addr.District
+				}
+				if addr.ShortName != "" {
+					eAddr = addr.ShortName
+				}
 			}
 		}
 		tag, uerr := r.pool.Exec(ctx, `

@@ -346,7 +346,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Per-minute avg HTTP latency (ms) and error count",
+      "description": "Avg HTTP latency line (left ms) \u0026 error bars (right)",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -367,9 +367,40 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "Avg Latency (ms)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "Errors"
             },
             "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "bars"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 85
+              },
+              {
+                "id": "custom.gradientMode",
+                "value": "none"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
               {
                 "id": "custom.axisPlacement",
                 "value": "right"
@@ -379,8 +410,11 @@
                 "value": "short"
               },
               {
-                "id": "min",
-                "value": 0
+                "id": "color",
+                "value": {
+                  "fixedColor": "red",
+                  "mode": "fixed"
+                }
               }
             ]
           }
@@ -415,7 +449,7 @@
           "refId": "A"
         }
       ],
-      "title": "Latency \u0026 Error Trend",
+      "title": "Latency (Line) \u0026 Errors (Bars)",
       "type": "timeseries"
     },
     {
@@ -426,7 +460,10 @@
       "description": "Recent collector, cloud history sync, and control audit entries",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -557,5 +594,5 @@
   "timezone": "browser",
   "title": "10 · System Health",
   "uid": "mimate-en-10-system-health",
-  "version": 10
+  "version": 11
 }

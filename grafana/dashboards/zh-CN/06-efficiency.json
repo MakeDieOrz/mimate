@@ -190,13 +190,75 @@
             "mode": "palette-classic"
           },
           "custom": {
-            "fillOpacity": 86,
-            "gradientMode": "opacity",
-            "lineWidth": 0
+            "fillOpacity": 88,
+            "gradientMode": "none",
+            "lineWidth": 1
           },
           "max": 100,
           "unit": "percent"
-        }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "驱动(%)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "温控(%)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "设备(%)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "purple",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "其他(%)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 8,
@@ -235,18 +297,72 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "筛选里程 ≥ 2km 的行程，对比不同均速下的平均百公里电耗",
+      "description": "双坐标轴：左轴百公里电耗，右轴驱动能耗占比（%）",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
           "custom": {
-            "fillOpacity": 86,
-            "gradientMode": "opacity",
-            "lineWidth": 0
+            "axisLabel": "电耗 (kWh/100km)",
+            "fillOpacity": 88,
+            "gradientMode": "none",
+            "lineWidth": 1
+          },
+          "unit": " kWh/100km"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "百公里电耗"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "驱动占比(%)"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "占比 (%)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              }
+            ]
           }
-        }
+        ]
       },
       "gridPos": {
         "h": 8,
@@ -285,18 +401,72 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "关联行程起止 ±30 分钟内的车外温度采样，分析冬季/夏季温控开销",
+      "description": "双坐标轴：左轴百公里电耗，右轴温控能耗占比（%）",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
           "custom": {
-            "fillOpacity": 86,
-            "gradientMode": "opacity",
-            "lineWidth": 0
+            "axisLabel": "电耗 (kWh/100km)",
+            "fillOpacity": 88,
+            "gradientMode": "none",
+            "lineWidth": 1
+          },
+          "unit": " kWh/100km"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "百公里电耗"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "温控占比(%)"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "占比 (%)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              }
+            ]
           }
-        }
+        ]
       },
       "gridPos": {
         "h": 8,
@@ -504,8 +674,8 @@
           },
           "custom": {
             "drawStyle": "bars",
-            "fillOpacity": 78,
-            "gradientMode": "opacity",
+            "fillOpacity": 85,
+            "gradientMode": "none",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
             "showPoints": "never",
@@ -631,9 +801,9 @@
             "mode": "palette-classic"
           },
           "custom": {
-            "fillOpacity": 86,
-            "gradientMode": "opacity",
-            "lineWidth": 0
+            "fillOpacity": 88,
+            "gradientMode": "none",
+            "lineWidth": 1
           },
           "unit": " km"
         }
@@ -679,10 +849,72 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "palette-classic-by-name"
           },
           "unit": " km"
-        }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "HNOA"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "CNOA"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "LCC"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ACC"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "purple",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 8,
@@ -710,7 +942,7 @@
             "lastNotNull"
           ],
           "fields": "",
-          "values": true
+          "values": false
         },
         "tooltip": {
           "mode": "single"
@@ -719,7 +951,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "WITH latest AS (SELECT * FROM analytics.v_ad_progress WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY snapshot_date DESC LIMIT 1)\nSELECT 'HNOA' AS metric, COALESCE(hnoa_mileage_km, 0) AS value FROM latest\nUNION ALL SELECT 'CNOA', COALESCE(cnoa_mileage_km, 0) FROM latest\nUNION ALL SELECT 'LCC', COALESCE(lcc_mileage_km, 0) FROM latest\nUNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;",
+          "rawSql": "SELECT NULLIF(COALESCE(hnoa_mileage_km, 0), 0) AS \"HNOA\", NULLIF(COALESCE(cnoa_mileage_km, 0), 0) AS \"CNOA\", NULLIF(COALESCE(lcc_mileage_km, 0), 0) AS \"LCC\", NULLIF(COALESCE(acc_mileage_km, 0), 0) AS \"ACC\" FROM analytics.v_ad_progress WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY snapshot_date DESC LIMIT 1;",
           "refId": "A"
         }
       ],
@@ -734,7 +966,10 @@
       "description": "来自小米云端 getVehicleAdPeriodData dayAdData",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -819,7 +1054,10 @@
       "description": "来自云端智驾统计快照",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         }
       },
       "gridPos": {
@@ -884,5 +1122,5 @@
   "timezone": "browser",
   "title": "06 · 能耗与智驾",
   "uid": "mimate-06-efficiency",
-  "version": 10
+  "version": 11
 }

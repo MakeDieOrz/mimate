@@ -346,7 +346,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "按天汇总行驶距离",
+      "description": "左轴柱状为每日行驶里程（km），右轴折线为日均百公里电耗",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -354,15 +354,75 @@
           },
           "custom": {
             "drawStyle": "bars",
-            "fillOpacity": 78,
-            "gradientMode": "opacity",
+            "fillOpacity": 85,
+            "gradientMode": "none",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
             "showPoints": "never",
             "spanNulls": true
           },
           "unit": " km"
-        }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "日里程(km)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "日均电耗"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "always"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": " kWh/100km"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 8,
@@ -390,11 +450,11 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, COALESCE(SUM(distance_km), 0) AS \"日里程(km)\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;",
+          "rawSql": "SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS \"日里程(km)\", ROUND(AVG(avg_consumption) FILTER (WHERE avg_consumption IS NOT NULL)::numeric, 1) AS \"日均电耗\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;",
           "refId": "A"
         }
       ],
-      "title": "每日行驶里程",
+      "title": "每日行驶里程 (柱) 与平均电耗 (线)",
       "type": "timeseries"
     },
     {
@@ -415,18 +475,68 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "识别早晚高峰与夜间出行习惯",
+      "description": "双坐标轴：左轴里程（km），右轴行程次数，识别早晚高峰与夜间出行习惯",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
           "custom": {
-            "fillOpacity": 86,
-            "gradientMode": "opacity",
-            "lineWidth": 0
+            "axisLabel": "里程 (km)",
+            "fillOpacity": 88,
+            "gradientMode": "none",
+            "lineWidth": 1
+          },
+          "unit": " km"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "里程(km)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "行程次数"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "次数"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              }
+            ]
           }
-        }
+        ]
       },
       "gridPos": {
         "h": 8,
@@ -453,7 +563,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT hour_label AS \"小时\", COUNT(*) AS \"行程次数\", ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS \"里程(km)\" FROM analytics.v_drive_time_stats WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY hour_num, hour_label ORDER BY hour_num;",
+          "rawSql": "SELECT hour_label AS \"小时\", ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS \"里程(km)\", COUNT(*) AS \"行程次数\" FROM analytics.v_drive_time_stats WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY hour_num, hour_label ORDER BY hour_num;",
           "refId": "A"
         }
       ],
@@ -465,18 +575,68 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "对比工作日与周末里程及电耗差异",
+      "description": "双坐标轴：左轴里程（km），右轴平均百公里电耗",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
           "custom": {
-            "fillOpacity": 86,
-            "gradientMode": "opacity",
-            "lineWidth": 0
+            "axisLabel": "里程 (km)",
+            "fillOpacity": 88,
+            "gradientMode": "none",
+            "lineWidth": 1
+          },
+          "unit": " km"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "里程(km)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "电耗"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": " kWh/100km"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "电耗"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              }
+            ]
           }
-        }
+        ]
       },
       "gridPos": {
         "h": 8,
@@ -518,7 +678,10 @@
       "description": "点击 ID 跳转至对应轨迹与能耗详情",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -651,10 +814,13 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "点击最左侧 ID 可跳转至行程详情，表格表头支持搜索过滤",
+      "description": "点击最左侧 ID 可跳转至行程详情",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -842,5 +1008,5 @@
   "timezone": "browser",
   "title": "02 · 行程记录",
   "uid": "mimate-02-drives",
-  "version": 10
+  "version": 11
 }

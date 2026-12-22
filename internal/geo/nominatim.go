@@ -17,7 +17,7 @@ import (
 const (
 	// DefaultNominatimURL is the public OpenStreetMap Nominatim endpoint.
 	DefaultNominatimURL = "https://nominatim.openstreetmap.org"
-	defaultUserAgent    = "MiMate-EV-Logger/0.15 (+https://github.com/MakeDieOrz/mimate)"
+	defaultUserAgent    = "MiMate-EV-Logger/0.20 (+https://github.com/MakeDieOrz/mimate)"
 	defaultMinInterval  = 1100 * time.Millisecond
 	maxNominatimBody    = 256 << 10
 )
@@ -193,8 +193,49 @@ func (c *NominatimClient) Reverse(ctx context.Context, lat, lon float64) (Resolv
 
 	province := firstNonEmpty("state", "province", "region")
 	city := firstNonEmpty("city", "municipality", "town", "prefecture")
-	district := firstNonEmpty("city_district", "district", "county", "suburb", "borough")
+	district := firstNonEmpty("city_district", "district", "county", "borough")
 	road := firstNonEmpty("road", "pedestrian", "residential", "footway")
+
+	if province == "" {
+		switch strings.ToUpper(strings.TrimSpace(addr["ISO3166-2-lvl4"])) {
+		case "CN-BJ":
+			province = "北京市"
+		case "CN-SH":
+			province = "上海市"
+		case "CN-TJ":
+			province = "天津市"
+		case "CN-CQ":
+			province = "重庆市"
+		}
+	}
+	if province == "" && payload.DisplayName != "" {
+		for _, tok := range strings.Split(payload.DisplayName, ",") {
+			t := strings.TrimSpace(tok)
+			if t == "北京市" || t == "上海市" || t == "天津市" || t == "重庆市" {
+				province = t
+				break
+			}
+		}
+	}
+	isMunicipality := province == "北京市" || province == "上海市" || province == "天津市" || province == "重庆市"
+	if district == "" && (strings.HasSuffix(city, "区") || strings.HasSuffix(city, "县") || strings.HasSuffix(city, "旗")) && (isMunicipality || (province != "" && city != province)) {
+		district = city
+		if isMunicipality {
+			city = province
+		} else {
+			city = ""
+			for _, tok := range strings.Split(payload.DisplayName, ",") {
+				t := strings.TrimSpace(tok)
+				if strings.HasSuffix(t, "市") && t != province && t != district {
+					city = t
+					break
+				}
+			}
+		}
+	}
+	if district == "" {
+		district = strings.TrimSpace(addr["suburb"])
+	}
 
 	if province == "" && strings.HasSuffix(city, "市") && (city == "北京市" || city == "上海市" || city == "天津市" || city == "重庆市") {
 		province = city

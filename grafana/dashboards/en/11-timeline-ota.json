@@ -224,7 +224,10 @@
       "description": "Chronological combined log of drives and charging sessions",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -491,18 +494,72 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Compare kWh/100km and AD ratio across firmware versions",
+      "description": "Dual Y-axis: kWh/100km (left) \u0026 AD ratio % (right)",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
           "custom": {
-            "fillOpacity": 86,
-            "gradientMode": "opacity",
-            "lineWidth": 0
+            "axisLabel": "kWh/100km",
+            "fillOpacity": 88,
+            "gradientMode": "none",
+            "lineWidth": 1
+          },
+          "unit": " kWh/100km"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "kWh/100km"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "AD (%)"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "AD (%)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              }
+            ]
           }
-        }
+        ]
       },
       "gridPos": {
         "h": 8,
@@ -544,7 +601,10 @@
       "description": "Tracks each firmware version, odometer, duration, and trip stats",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -741,5 +801,5 @@
   "timezone": "browser",
   "title": "11 · Timeline \u0026 OTA",
   "uid": "mimate-en-11-timeline-ota",
-  "version": 10
+  "version": 11
 }

@@ -411,9 +411,9 @@
             "mode": "palette-classic"
           },
           "custom": {
-            "fillOpacity": 86,
-            "gradientMode": "opacity",
-            "lineWidth": 0
+            "fillOpacity": 88,
+            "gradientMode": "none",
+            "lineWidth": 1
           }
         }
       },
@@ -457,9 +457,9 @@
             "mode": "palette-classic"
           },
           "custom": {
-            "fillOpacity": 86,
-            "gradientMode": "opacity",
-            "lineWidth": 0
+            "fillOpacity": 88,
+            "gradientMode": "none",
+            "lineWidth": 1
           }
         }
       },
@@ -503,9 +503,9 @@
             "mode": "palette-classic"
           },
           "custom": {
-            "fillOpacity": 86,
-            "gradientMode": "opacity",
-            "lineWidth": 0
+            "fillOpacity": 88,
+            "gradientMode": "none",
+            "lineWidth": 1
           }
         }
       },
@@ -635,7 +635,10 @@
       "description": "Includes OTA updates, sentry alerts, and cloud inbox messages (HTML stripped)",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -750,5 +753,5 @@
   "timezone": "browser",
   "title": "09 · Footprint \u0026 Events",
   "uid": "mimate-en-09-footprint",
-  "version": 10
+  "version": 11
 }

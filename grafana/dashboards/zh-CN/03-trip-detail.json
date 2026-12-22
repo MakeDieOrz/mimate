@@ -449,10 +449,72 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "palette-classic-by-name"
           },
           "unit": "percent"
-        }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "驱动"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "温控"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "设备"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "purple",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "其他"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 6,
@@ -470,7 +532,6 @@
           "placement": "right",
           "showLegend": true,
           "values": [
-            "value",
             "percent"
           ]
         },
@@ -480,7 +541,7 @@
             "lastNotNull"
           ],
           "fields": "",
-          "values": true
+          "values": false
         },
         "tooltip": {
           "mode": "single"
@@ -489,7 +550,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "WITH tr AS (\n  SELECT driving_energy_pct, temp_ctrl_energy_pct, device_energy_pct, other_energy_pct\n  FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END)\n)\nSELECT '驱动' AS metric, driving_energy_pct AS value FROM tr WHERE COALESCE(driving_energy_pct, 0) \u003e 0\nUNION ALL SELECT '温控', temp_ctrl_energy_pct FROM tr WHERE COALESCE(temp_ctrl_energy_pct, 0) \u003e 0\nUNION ALL SELECT '设备', device_energy_pct FROM tr WHERE COALESCE(device_energy_pct, 0) \u003e 0\nUNION ALL SELECT '其他', other_energy_pct FROM tr WHERE COALESCE(other_energy_pct, 0) \u003e 0;",
+          "rawSql": "SELECT NULLIF(COALESCE(driving_energy_pct, 0), 0) AS \"驱动\", NULLIF(COALESCE(temp_ctrl_energy_pct, 0), 0) AS \"温控\", NULLIF(COALESCE(device_energy_pct, 0), 0) AS \"设备\", NULLIF(COALESCE(other_energy_pct, 0), 0) AS \"其他\" FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
           "refId": "A"
         }
       ],
@@ -579,7 +640,10 @@
       "description": "当前所选行程的关键统计指标与能耗占比",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -817,5 +881,5 @@
   "timezone": "browser",
   "title": "03 · 行程详情",
   "uid": "mimate-03-trip-detail",
-  "version": 10
+  "version": 11
 }

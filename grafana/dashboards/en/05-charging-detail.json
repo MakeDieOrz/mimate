@@ -316,7 +316,10 @@
       "description": "Effective energy, type, input/meter energy, loss %, cost, and TOU breakdown",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -425,7 +428,10 @@
       "description": "Home wallbox metered records matched to this session",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -474,7 +480,10 @@
       "description": "Completed public supercharging orders matched to this session",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -749,5 +758,5 @@
   "timezone": "browser",
   "title": "05 · Charging Detail",
   "uid": "mimate-en-05-charging-detail",
-  "version": 10
+  "version": 11
 }

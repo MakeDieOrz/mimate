@@ -74,6 +74,13 @@ type ParkingPhotoProvider interface {
 	FetchDecryptedParkingPhoto(ctx context.Context, vehicleID int64, pictureType string) ([]byte, error)
 }
 
+// StationProvider queries public charging stations and normalized TOU rates on demand
+// without waking the vehicle.
+type StationProvider interface {
+	SearchNearbyStations(ctx context.Context, wgs84Lat, wgs84Lon float64, keyword string) ([]provider.ChargingStationSummary, error)
+	GetStationDetail(ctx context.Context, stationID string) (provider.ChargingStationDetail, error)
+}
+
 var _ AdminStore = (*storage.PGRepo)(nil)
 
 // Config configures the minimal HTMX admin UI and read-only REST API server.
@@ -96,6 +103,7 @@ type Server struct {
 	onboarder    AccountOnboarder
 	settingsMgr  SettingsManager
 	photoProv    ParkingPhotoProvider
+	stationProv  StationProvider
 	onSync       func(context.Context)
 	onBackfill   func(context.Context)
 	onTestNotify func(context.Context) error
@@ -142,6 +150,11 @@ func (s *Server) SetSettingsManager(sm SettingsManager) {
 // SetParkingPhotoProvider attaches an on-demand memory-only parking photo preview provider.
 func (s *Server) SetParkingPhotoProvider(p ParkingPhotoProvider) {
 	s.photoProv = p
+}
+
+// SetStationProvider attaches an on-demand public charging station search & tariff provider.
+func (s *Server) SetStationProvider(p StationProvider) {
+	s.stationProv = p
 }
 
 // SetTestNotifier registers an optional callback for the CSRF-protected test alert button.
@@ -414,7 +427,10 @@ func (s *Server) routes() {
 
 	// Authenticated CSRF-protected admin actions.
 	s.mux.HandleFunc("POST /admin/geofences", s.handleAdminCreateGeofence)
+	s.mux.HandleFunc("POST /admin/geofences/from-station", s.handleAdminCreateGeofenceFromStation)
 	s.mux.HandleFunc("POST /admin/geofences/{id}/delete", s.handleAdminDeleteGeofence)
+	s.mux.HandleFunc("GET /admin/stations/nearby", s.handleAdminNearbyStations)
+	s.mux.HandleFunc("GET /admin/stations/{id}/detail", s.handleAdminStationDetail)
 	s.mux.HandleFunc("POST /admin/tariffs", s.handleAdminCreateTariff)
 	s.mux.HandleFunc("POST /admin/tariffs/{id}/periods", s.handleAdminAddTariffPeriod)
 	s.mux.HandleFunc("POST /admin/tariffs/{id}/delete", s.handleAdminDeleteTariff)
@@ -733,6 +749,123 @@ func (s *Server) handleAdminCreateGeofence(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	redirectMsgTab(w, r, "已添加地理围栏："+name, "tab-energy")
+}
+
+func (s *Server) handleAdminNearbyStations(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := s.currentSession(r); !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	if s.stationProv == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "超充/充电站查询暂不可用（需先绑定有效车辆账号）"})
+		return
+	}
+	lat, err1 := strconv.ParseFloat(strings.TrimSpace(r.URL.Query().Get("lat")), 64)
+	lon, err2 := strconv.ParseFloat(strings.TrimSpace(r.URL.Query().Get("lon")), 64)
+	if err1 != nil || err2 != nil || lat < -90 || lat > 90 || lon < -180 || lon > 180 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid coordinates"})
+		return
+	}
+	keyword := strings.TrimSpace(r.URL.Query().Get("keyword"))
+	stations, err := s.stationProv.SearchNearbyStations(r.Context(), lat, lon, keyword)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"stations": stations})
+}
+
+func (s *Server) handleAdminStationDetail(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := s.currentSession(r); !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	if s.stationProv == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "充电站详情查询暂不可用"})
+		return
+	}
+	sid := strings.TrimSpace(r.PathValue("id"))
+	if sid == "" || len(sid) > 64 || strings.ContainsAny(sid, "/\\ ") {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid station id"})
+		return
+	}
+	detail, err := s.stationProv.GetStationDetail(r.Context(), sid)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (s *Server) handleAdminCreateGeofenceFromStation(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.admin == nil || s.stationProv == nil {
+		http.Error(w, "station provider or admin store not configured", http.StatusServiceUnavailable)
+		return
+	}
+	sid := strings.TrimSpace(r.FormValue("station_id"))
+	if sid == "" || len(sid) > 64 || strings.ContainsAny(sid, "/\\ ") {
+		http.Error(w, "invalid station id", http.StatusBadRequest)
+		return
+	}
+	rad := 150.0
+	if rawRad := strings.TrimSpace(r.FormValue("radius_meters")); rawRad != "" {
+		if v, err := strconv.ParseFloat(rawRad, 64); err == nil && v > 0 && v <= 5000 {
+			rad = v
+		}
+	}
+	importTariff := true
+	if rawImp := strings.ToLower(strings.TrimSpace(r.FormValue("import_tariff"))); rawImp == "false" || rawImp == "0" || rawImp == "off" {
+		importTariff = false
+	}
+	detail, err := s.stationProv.GetStationDetail(r.Context(), sid)
+	if err != nil {
+		redirectMsgTab(w, r, "获取充电站详情失败："+err.Error(), "tab-energy")
+		return
+	}
+	fenceName := strings.TrimSpace(r.FormValue("name"))
+	if fenceName == "" {
+		fenceName = detail.StationName
+	}
+	if fenceName == "" {
+		fenceName = "充电站 " + sid
+	}
+	var planID *int64
+	periodsAdded := 0
+	if importTariff && len(detail.PricePeriods) > 0 {
+		planName := fenceName + " (分时)"
+		desc := "自动导入自小米充电站：" + detail.StationID
+		if detail.Operator != "" {
+			desc += " · " + detail.Operator
+		}
+		if detail.ParkFee != "" {
+			desc += " · " + detail.ParkFee
+		}
+		if pid, perr := s.admin.CreateTariffPlan(r.Context(), planName, "CNY", desc); perr == nil {
+			planID = &pid
+			for _, p := range detail.PricePeriods {
+				if _, aerr := s.admin.AddTariffPeriod(r.Context(), pid, p.Label, 127, p.StartMinute, p.EndMinute, p.TotalPrice); aerr == nil {
+					periodsAdded++
+				}
+			}
+		} else {
+			slog.Warn("station_tariff_create_failed", "module", "web", "station_id", sid, "err", perr.Error())
+		}
+	}
+	if _, err := s.admin.CreateCircleGeofence(r.Context(), fenceName, detail.WGS84Lat, detail.WGS84Lon, rad, planID); err != nil {
+		redirectMsgTab(w, r, "创建地理围栏失败："+err.Error(), "tab-energy")
+		return
+	}
+	if _, err := s.admin.RecalculateEnrichment(r.Context()); err != nil {
+		slog.Warn("station_recalculate_failed", "module", "web", "err", err.Error())
+	}
+	if periodsAdded > 0 {
+		redirectMsgTab(w, r, fmt.Sprintf("已创建超充/充电站围栏「%s」并预设 %d 个峰谷时段", fenceName, periodsAdded), "tab-energy")
+		return
+	}
+	redirectMsgTab(w, r, "已创建充电站围栏："+fenceName, "tab-energy")
 }
 
 func (s *Server) handleAdminDeleteGeofence(w http.ResponseWriter, r *http.Request) {

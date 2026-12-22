@@ -316,7 +316,10 @@
       "description": "有效电量、类型、输入/电表电量、损耗、费用与跨零点峰谷明细",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -425,7 +428,10 @@
       "description": "若本场充电已与小米家充桩对账，显示电表实测明细",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -474,7 +480,10 @@
       "description": "若本场充电已与公共超充订单对账，显示站点与实付明细",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -749,5 +758,5 @@
   "timezone": "browser",
   "title": "05 · 充电详情",
   "uid": "mimate-05-charging-detail",
-  "version": 10
+  "version": 11
 }

@@ -557,6 +557,12 @@ func (f *fakeCloud) DownloadAndDecryptParkingPhoto(_ context.Context, _ provider
 	f.photoDLCount.Add(1)
 	return []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10}, nil
 }
+func (f *fakeCloud) SearchNearbyStations(_ context.Context, _ provider.ServiceSession, _ string, _, _ float64, _ string) ([]provider.ChargingStationSummary, error) {
+	return nil, nil
+}
+func (f *fakeCloud) GetStationDetail(_ context.Context, _ provider.ServiceSession, _ string) (provider.ChargingStationDetail, error) {
+	return provider.ChargingStationDetail{}, nil
+}
 
 func TestCollectorSingleFlightTokenRenewal(t *testing.T) {
 	store := newMemStore()

@@ -51,7 +51,7 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 			}
 
 			rawStr := string(raw)
-			for _, bad := range []string{`"currencyCNY"`, `"lengthkm"`, `"kwatth"`, `"background_solid"`, `"gradientMode": "scheme"`} {
+			for _, bad := range []string{`"currencyCNY"`, `"lengthkm"`, `"kwatth"`, `"background_solid"`, `"gradientMode": "scheme"`, `"filterable": true`} {
 				if strings.Contains(rawStr, bad) {
 					t.Fatalf("dashboard %s must not contain %s", p, bad)
 				}
@@ -105,6 +105,21 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 				if spec.Slug == "02-drives" && !strings.Contains(rawStr, "v_drive_time_stats") {
 					t.Fatalf("02-drives in %s must query analytics.v_drive_time_stats", p)
 				}
+				if (spec.Slug == "02-drives" || spec.Slug == "04-charging" || spec.Slug == "06-efficiency" || spec.Slug == "11-timeline-ota") && !strings.Contains(rawStr, "custom.axisPlacement") {
+					t.Fatalf("%s in %s must configure dual Y-axis (custom.axisPlacement)", spec.Slug, p)
+				}
+				if spec.Slug == "03-trip-detail" && panel["type"] == "piechart" {
+					fc, _ := panel["fieldConfig"].(map[string]interface{})
+					ovs, _ := fc["overrides"].([]interface{})
+					if len(ovs) < 4 {
+						t.Fatalf("03-trip-detail piechart in %s must define 4 distinct color overrides", p)
+					}
+				}
+				if spec.Slug == "04-charging" && panel["type"] == "piechart" {
+					if !strings.Contains(rawStr, "palette-classic-by-name") {
+						t.Fatalf("04-charging piechart in %s must use palette-classic-by-name", p)
+					}
+				}
 				if spec.Slug == "04-charging" && !strings.Contains(rawStr, "v_charge_time_stats") {
 					t.Fatalf("04-charging in %s must query analytics.v_charge_time_stats", p)
 				}
@@ -149,6 +164,11 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 					}
 				}
 				if spec.Slug == "06-efficiency" && panel["type"] == "piechart" {
+					fc, _ := panel["fieldConfig"].(map[string]interface{})
+					ovs, _ := fc["overrides"].([]interface{})
+					if len(ovs) < 4 {
+						t.Fatalf("06-efficiency piechart in %s must define 4 distinct color overrides", p)
+					}
 					if tgts, ok := panel["targets"].([]interface{}); ok {
 						for _, rawT := range tgts {
 							tm, _ := rawT.(map[string]interface{})

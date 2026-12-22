@@ -326,7 +326,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Charging energy grouped by day",
+      "description": "Daily energy bars (left kWh) with daily cost line (right CNY)",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -334,15 +334,75 @@
           },
           "custom": {
             "drawStyle": "bars",
-            "fillOpacity": 78,
-            "gradientMode": "opacity",
+            "fillOpacity": 85,
+            "gradientMode": "none",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
             "showPoints": "never",
             "spanNulls": true
           },
           "unit": " kWh"
-        }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Energy (kWh)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cost (CNY)"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "always"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "currencyRMB"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 8,
@@ -370,11 +430,11 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, COALESCE(SUM(effective_energy_kwh), 0) AS \"Energy (kWh)\" FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;",
+          "rawSql": "SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 2) AS \"Energy (kWh)\", ROUND(SUM(effective_cost) FILTER (WHERE effective_cost IS NOT NULL)::numeric, 2) AS \"Cost (CNY)\" FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;",
           "refId": "A"
         }
       ],
-      "title": "Daily Charging Energy",
+      "title": "Daily Charging Energy (Bars) \u0026 Cost (Line)",
       "type": "timeseries"
     },
     {
@@ -386,7 +446,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "palette-classic-by-name"
           },
           "unit": " kWh"
         }
@@ -438,18 +498,68 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Shows whether sessions start during off-peak hours",
+      "description": "Dual Y-axis: energy (left kWh) \u0026 session count (right)",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
           "custom": {
-            "fillOpacity": 86,
-            "gradientMode": "opacity",
-            "lineWidth": 0
+            "axisLabel": "Energy (kWh)",
+            "fillOpacity": 88,
+            "gradientMode": "none",
+            "lineWidth": 1
+          },
+          "unit": " kWh"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Energy (kWh)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Sessions"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "Sessions"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              }
+            ]
           }
-        }
+        ]
       },
       "gridPos": {
         "h": 8,
@@ -476,7 +586,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT hour_label AS \"Hour\", COUNT(*) AS \"Sessions\", ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 1) AS \"Energy (kWh)\" FROM analytics.v_charge_time_stats WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY hour_num, hour_label ORDER BY hour_num;",
+          "rawSql": "SELECT hour_label AS \"Hour\", ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 1) AS \"Energy (kWh)\", COUNT(*) AS \"Sessions\" FROM analytics.v_charge_time_stats WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY hour_num, hour_label ORDER BY hour_num;",
           "refId": "A"
         }
       ],
@@ -491,7 +601,10 @@
       "description": "Largest sessions by effective energy",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -595,7 +708,10 @@
       "description": "Click ID to open detail view",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -763,5 +879,5 @@
   "timezone": "browser",
   "title": "04 · Charging",
   "uid": "mimate-en-04-charging",
-  "version": 10
+  "version": 11
 }

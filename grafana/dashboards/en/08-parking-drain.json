@@ -292,7 +292,10 @@
       "description": "Average hourly SOC drop by mode",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -346,8 +349,8 @@
           },
           "custom": {
             "drawStyle": "bars",
-            "fillOpacity": 78,
-            "gradientMode": "opacity",
+            "fillOpacity": 85,
+            "gradientMode": "none",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
             "showPoints": "never",
@@ -402,8 +405,8 @@
           },
           "custom": {
             "drawStyle": "bars",
-            "fillOpacity": 78,
-            "gradientMode": "opacity",
+            "fillOpacity": 85,
+            "gradientMode": "none",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
             "showPoints": "never",
@@ -465,7 +468,10 @@
       "description": "Per-session parking duration, sentry time, SOC drop, and location",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -569,5 +575,5 @@
   "timezone": "browser",
   "title": "08 · Parking \u0026 Drain",
   "uid": "mimate-en-08-parking-drain",
-  "version": 10
+  "version": 11
 }

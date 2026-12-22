@@ -346,7 +346,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "按分钟聚合平均响应耗时（ms）与异常次数",
+      "description": "左轴折线为平均响应耗时（ms），右轴柱状为异常次数",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -367,9 +367,40 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "平均延迟(ms)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "异常次数"
             },
             "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "bars"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 85
+              },
+              {
+                "id": "custom.gradientMode",
+                "value": "none"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
               {
                 "id": "custom.axisPlacement",
                 "value": "right"
@@ -379,8 +410,11 @@
                 "value": "short"
               },
               {
-                "id": "min",
-                "value": 0
+                "id": "color",
+                "value": {
+                  "fixedColor": "red",
+                  "mode": "fixed"
+                }
               }
             ]
           }
@@ -415,7 +449,7 @@
           "refId": "A"
         }
       ],
-      "title": "接口延迟与错误趋势",
+      "title": "接口延迟 (线) 与异常次数 (柱)",
       "type": "timeseries"
     },
     {
@@ -426,7 +460,10 @@
       "description": "排查限流、网络超时、Token 失效或控制审计记录",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -557,5 +594,5 @@
   "timezone": "browser",
   "title": "10 · 系统健康",
   "uid": "mimate-10-system-health",
-  "version": 10
+  "version": 11
 }

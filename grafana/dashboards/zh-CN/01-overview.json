@@ -519,7 +519,10 @@
       "description": "展示 MiMate 休眠保护采集状态（休眠挂起 = 暂停主动查询以省电）",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -635,7 +638,10 @@
       "description": "包含车速、挡位、车锁、空调、哨兵与采样时间",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         }
       },
       "gridPos": {
@@ -683,7 +689,10 @@
       "description": "账号下绑定的家用充电桩在线状态与本月/本年电量",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -768,7 +777,10 @@
       "description": "汇总保险、保养提醒与质保权益到期倒计时",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -829,7 +841,10 @@
       "description": "每日记录的车载网络剩余天数与哨兵事件计数",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         }
       },
       "gridPos": {
@@ -893,5 +908,5 @@
   "timezone": "browser",
   "title": "01 · 车辆总览",
   "uid": "mimate-01-overview",
-  "version": 10
+  "version": 11
 }

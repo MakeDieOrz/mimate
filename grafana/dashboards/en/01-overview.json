@@ -519,7 +519,10 @@
       "description": "Sleep-safe collector FSM state",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -635,7 +638,10 @@
       "description": "Speed, gear, lock, AC, sentry, and observed timestamp",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         }
       },
       "gridPos": {
@@ -683,7 +689,10 @@
       "description": "Bound residential wallbox online status and energy totals",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -768,7 +777,10 @@
       "description": "Upcoming service reminders and warranty/equity expiration",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -829,7 +841,10 @@
       "description": "Daily network quota balance and sentry event counts",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         }
       },
       "gridPos": {
@@ -893,5 +908,5 @@
   "timezone": "browser",
   "title": "01 · Overview",
   "uid": "mimate-en-01-overview",
-  "version": 10
+  "version": 11
 }

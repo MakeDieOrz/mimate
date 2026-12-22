@@ -332,19 +332,35 @@ func makeStackedBarChartPanel(id int, title, desc string, gp map[string]int, sql
 }
 
 func makeVerticalBarChartPanel(id int, title, desc string, gp map[string]int, sql, unit, stacking string, maxVal *float64) map[string]interface{} {
+	return makeDualAxisBarChartPanelImpl(id, title, desc, gp, sql, unit, "", stacking, maxVal, nil)
+}
+
+func makeDualAxisBarChartPanel(id int, title, desc string, gp map[string]int, sql, leftUnit, leftAxisLabel string, overrides []map[string]interface{}) map[string]interface{} {
+	return makeDualAxisBarChartPanelImpl(id, title, desc, gp, sql, leftUnit, leftAxisLabel, "none", nil, overrides)
+}
+
+func makeDualAxisBarChartPanelImpl(id int, title, desc string, gp map[string]int, sql, unit, axisLabel, stacking string, maxVal *float64, overrides []map[string]interface{}) map[string]interface{} {
+	custom := map[string]interface{}{
+		"fillOpacity":  88,
+		"gradientMode": "none",
+		"lineWidth":    1,
+	}
+	if axisLabel != "" {
+		custom["axisLabel"] = axisLabel
+	}
 	defaults := map[string]interface{}{
-		"color": map[string]interface{}{"mode": "palette-classic"},
-		"custom": map[string]interface{}{
-			"fillOpacity":  86,
-			"gradientMode": "opacity",
-			"lineWidth":    0,
-		},
+		"color":  map[string]interface{}{"mode": "palette-classic"},
+		"custom": custom,
 	}
 	if unit != "" {
 		defaults["unit"] = unit
 	}
 	if maxVal != nil {
 		defaults["max"] = *maxVal
+	}
+	fc := map[string]interface{}{"defaults": defaults}
+	if len(overrides) > 0 {
+		fc["overrides"] = overrides
 	}
 	return map[string]interface{}{
 		"id":          id,
@@ -354,7 +370,7 @@ func makeVerticalBarChartPanel(id int, title, desc string, gp map[string]int, sq
 		"gridPos":     gp,
 		"datasource":  ds(),
 		"targets":     targetTable(sql),
-		"fieldConfig": map[string]interface{}{"defaults": defaults},
+		"fieldConfig": fc,
 		"options": map[string]interface{}{
 			"orientation":        "vertical",
 			"showValue":          "auto",
@@ -441,9 +457,9 @@ func makeHorizBarChartPanel(id int, title, desc string, gp map[string]int, sql s
 			"defaults": map[string]interface{}{
 				"color": map[string]interface{}{"mode": "palette-classic"},
 				"custom": map[string]interface{}{
-					"fillOpacity":  86,
-					"gradientMode": "opacity",
-					"lineWidth":    0,
+					"fillOpacity":  88,
+					"gradientMode": "none",
+					"lineWidth":    1,
 				},
 			},
 		},
@@ -544,7 +560,7 @@ func makeBarGaugePanel(id int, title, desc string, gp map[string]int, sql, unit 
 
 func makePieChartPanel(id int, title, desc string, gp map[string]int, sql, unit string) map[string]interface{} {
 	defaults := map[string]interface{}{
-		"color": map[string]interface{}{"mode": "palette-classic"},
+		"color": map[string]interface{}{"mode": "palette-classic-by-name"},
 	}
 	if unit != "" {
 		defaults["unit"] = unit
@@ -559,7 +575,7 @@ func makePieChartPanel(id int, title, desc string, gp map[string]int, sql, unit 
 		"targets":     targetTable(sql),
 		"fieldConfig": map[string]interface{}{"defaults": defaults},
 		"options": map[string]interface{}{
-			"pieType":     "donut",
+			"pieType":       "donut",
 			"displayLabels": []string{"percent"},
 			"legend": map[string]interface{}{
 				"displayMode": "table",
@@ -577,10 +593,55 @@ func makePieChartPanel(id int, title, desc string, gp map[string]int, sql, unit 
 	}
 }
 
+func makeWidePieChartPanel(id int, title, desc string, gp map[string]int, sql, unit string, legendValues []string, overrides []map[string]interface{}) map[string]interface{} {
+	if len(legendValues) == 0 {
+		legendValues = []string{"value", "percent"}
+	}
+	defaults := map[string]interface{}{
+		"color": map[string]interface{}{"mode": "palette-classic-by-name"},
+	}
+	if unit != "" {
+		defaults["unit"] = unit
+	}
+	fc := map[string]interface{}{"defaults": defaults}
+	if len(overrides) > 0 {
+		fc["overrides"] = overrides
+	}
+	return map[string]interface{}{
+		"id":          id,
+		"type":        "piechart",
+		"title":       title,
+		"description": desc,
+		"gridPos":     gp,
+		"datasource":  ds(),
+		"targets":     targetTable(sql),
+		"fieldConfig": fc,
+		"options": map[string]interface{}{
+			"pieType":       "donut",
+			"displayLabels": []string{"percent"},
+			"legend": map[string]interface{}{
+				"displayMode": "table",
+				"placement":   "right",
+				"showLegend":  true,
+				"values":      legendValues,
+			},
+			"tooltip": map[string]interface{}{"mode": "single"},
+			"reduceOptions": map[string]interface{}{
+				"calcs":  []string{"lastNotNull"},
+				"fields": "",
+				"values": false,
+			},
+		},
+	}
+}
+
 func makeTablePanel(id int, title, desc string, gp map[string]int, sql string, overrides []map[string]interface{}) map[string]interface{} {
 	fc := map[string]interface{}{
 		"defaults": map[string]interface{}{
-			"filterable": true,
+			"custom": map[string]interface{}{
+				"filterable": false,
+				"inspect":    false,
+			},
 		},
 	}
 	if len(overrides) > 0 {
@@ -613,8 +674,10 @@ func makeTimeseriesPanel(id int, title, desc string, gp map[string]int, sql, def
 		calcs = []string{"mean", "max", "lastNotNull"}
 	}
 	fillOpacity := 15
+	gradMode := "opacity"
 	if drawStyle == "bars" {
-		fillOpacity = 78
+		fillOpacity = 85
+		gradMode = "none"
 	}
 	defaults := map[string]interface{}{
 		"color": map[string]interface{}{"mode": "palette-classic"},
@@ -623,7 +686,7 @@ func makeTimeseriesPanel(id int, title, desc string, gp map[string]int, sql, def
 			"lineInterpolation": "smooth",
 			"lineWidth":         2,
 			"fillOpacity":       fillOpacity,
-			"gradientMode":      "opacity",
+			"gradientMode":      gradMode,
 			"showPoints":        "never",
 			"spanNulls":         true,
 		},
@@ -823,7 +886,61 @@ func overrideSeriesStack(name, group string) map[string]interface{} {
 	}
 }
 
+func overrideSeriesColor(name, color string) map[string]interface{} {
+	return map[string]interface{}{
+		"matcher": map[string]interface{}{"id": "byName", "options": name},
+		"properties": []map[string]interface{}{
+			{"id": "color", "value": map[string]interface{}{"mode": "fixed", "fixedColor": color}},
+		},
+	}
+}
+
+func overrideBarAxisRight(name, unit, axisLabel, color string, minVal, maxVal *float64) map[string]interface{} {
+	props := []map[string]interface{}{
+		{"id": "custom.axisPlacement", "value": "right"},
+		{"id": "unit", "value": unit},
+	}
+	if axisLabel != "" {
+		props = append(props, map[string]interface{}{"id": "custom.axisLabel", "value": axisLabel})
+	}
+	if color != "" {
+		props = append(props, map[string]interface{}{"id": "color", "value": map[string]interface{}{"mode": "fixed", "fixedColor": color}})
+	}
+	if minVal != nil {
+		props = append(props, map[string]interface{}{"id": "min", "value": *minVal})
+	}
+	if maxVal != nil {
+		props = append(props, map[string]interface{}{"id": "max", "value": *maxVal})
+	}
+	return map[string]interface{}{
+		"matcher":    map[string]interface{}{"id": "byName", "options": name},
+		"properties": props,
+	}
+}
+
+func overrideBarSeriesRight(name, unit, color string) map[string]interface{} {
+	props := []map[string]interface{}{
+		{"id": "custom.drawStyle", "value": "bars"},
+		{"id": "custom.fillOpacity", "value": 85},
+		{"id": "custom.gradientMode", "value": "none"},
+		{"id": "custom.lineWidth", "value": 0},
+		{"id": "custom.axisPlacement", "value": "right"},
+		{"id": "unit", "value": unit},
+	}
+	if color != "" {
+		props = append(props, map[string]interface{}{"id": "color", "value": map[string]interface{}{"mode": "fixed", "fixedColor": color}})
+	}
+	return map[string]interface{}{
+		"matcher":    map[string]interface{}{"id": "byName", "options": name},
+		"properties": props,
+	}
+}
+
 func overrideSeriesLineRight(name, unit string, minVal, maxVal *float64) map[string]interface{} {
+	return overrideSeriesLineRightColored(name, unit, "", minVal, maxVal)
+}
+
+func overrideSeriesLineRightColored(name, unit, color string, minVal, maxVal *float64) map[string]interface{} {
 	props := []map[string]interface{}{
 		{"id": "custom.drawStyle", "value": "line"},
 		{"id": "custom.fillOpacity", "value": 0},
@@ -831,6 +948,9 @@ func overrideSeriesLineRight(name, unit string, minVal, maxVal *float64) map[str
 		{"id": "custom.showPoints", "value": "always"},
 		{"id": "custom.axisPlacement", "value": "right"},
 		{"id": "unit", "value": unit},
+	}
+	if color != "" {
+		props = append(props, map[string]interface{}{"id": "color", "value": map[string]interface{}{"mode": "fixed", "fixedColor": color}})
 	}
 	if minVal != nil {
 		props = append(props, map[string]interface{}{"id": "min", "value": *minVal})
@@ -1193,29 +1313,41 @@ ORDER BY 5 ASC NULLS LAST LIMIT 20;`,
 					makeStatPanel(5, l, tPair(l, "智驾累计里程", "Assisted Driving"), tPair(l, "所选时间范围内的辅助驾驶里程", "Total AD distance"), grid(18, 3, 6, 4),
 						fmt.Sprintf(`SELECT ROUND(COALESCE(SUM(assisted_drive_km), 0)::numeric, 1) AS "AD" FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at);`, vc), " km", nil, nil, nil, "value"),
 
-					makeTimeseriesPanel(6, tPair(l, "每日行驶里程", "Daily Distance"),
-						tPair(l, "按天汇总行驶距离", "Distance driven grouped by day"),
+					makeTimeseriesPanel(6, tPair(l, "每日行驶里程 (柱) 与平均电耗 (线)", "Daily Distance (Bars) & Avg Consumption (Line)"),
+						tPair(l, "左轴柱状为每日行驶里程（km），右轴折线为日均百公里电耗", "Daily distance bars (left km) with avg consumption line (right kWh/100km)"),
 						grid(0, 7, 24, 8),
-						fmt.Sprintf(`SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, COALESCE(SUM(distance_km), 0) AS "%s" FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;`,
-							tPair(l, "日里程(km)", "Distance (km)"), vc),
-						" km", nil, "bars", []string{"sum", "mean", "max"}),
+						fmt.Sprintf(`SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS "%s", ROUND(AVG(avg_consumption) FILTER (WHERE avg_consumption IS NOT NULL)::numeric, 1) AS "%s" FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;`,
+							tPair(l, "日里程(km)", "Distance (km)"), tPair(l, "日均电耗", "Avg kWh/100km"), vc),
+						" km",
+						[]map[string]interface{}{
+							overrideSeriesColor(tPair(l, "日里程(km)", "Distance (km)"), "blue"),
+							overrideSeriesLineRightColored(tPair(l, "日均电耗", "Avg kWh/100km"), " kWh/100km", "orange", fptr(0), nil),
+						}, "bars", []string{"sum", "mean", "max"}),
 
 					makeRowPanel(202, tPair(l, "🕒 用车时间规律与极值榜", "🕒 Time Patterns & Records"), 15),
-					makeGroupedBarChartPanel(8, tPair(l, "按小时出行分布 (0–23h · CST)", "Trips by Hour of Day (0-23h CST)"),
-						tPair(l, "识别早晚高峰与夜间出行习惯", "Shows peak commute and late-night driving habits"),
+					makeDualAxisBarChartPanel(8, tPair(l, "按小时出行分布 (0–23h · CST)", "Trips by Hour of Day (0-23h CST)"),
+						tPair(l, "双坐标轴：左轴里程（km），右轴行程次数，识别早晚高峰与夜间出行习惯", "Dual Y-axis: distance (left km) & trip count (right)"),
 						grid(0, 16, 12, 8),
-						fmt.Sprintf(`SELECT hour_label AS "%s", COUNT(*) AS "%s", ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS "%s" FROM analytics.v_drive_time_stats WHERE %s AND $__timeFilter(started_at) GROUP BY hour_num, hour_label ORDER BY hour_num;`,
-							tPair(l, "小时", "Hour"), tPair(l, "行程次数", "Trips"), tPair(l, "里程(km)", "Distance (km)"), vc),
-						""),
+						fmt.Sprintf(`SELECT hour_label AS "%s", ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS "%s", COUNT(*) AS "%s" FROM analytics.v_drive_time_stats WHERE %s AND $__timeFilter(started_at) GROUP BY hour_num, hour_label ORDER BY hour_num;`,
+							tPair(l, "小时", "Hour"), tPair(l, "里程(km)", "Distance (km)"), tPair(l, "行程次数", "Trips"), vc),
+						" km", tPair(l, "里程 (km)", "Distance (km)"),
+						[]map[string]interface{}{
+							overrideSeriesColor(tPair(l, "里程(km)", "Distance (km)"), "blue"),
+							overrideBarAxisRight(tPair(l, "行程次数", "Trips"), "short", tPair(l, "次数", "Trips"), "orange", fptr(0), nil),
+						}),
 
-					makeGroupedBarChartPanel(9, tPair(l, "按星期出行里程与平均电耗", "Distance & Consumption by Weekday"),
-						tPair(l, "对比工作日与周末里程及电耗差异", "Compare weekday vs weekend distance and consumption"),
+					makeDualAxisBarChartPanel(9, tPair(l, "按星期出行里程与平均电耗", "Distance & Consumption by Weekday"),
+						tPair(l, "双坐标轴：左轴里程（km），右轴平均百公里电耗", "Dual Y-axis: distance (left km) & avg consumption (right kWh/100km)"),
 						grid(12, 16, 12, 8),
 						fmt.Sprintf(`SELECT CASE dow_num WHEN 1 THEN '%s' WHEN 2 THEN '%s' WHEN 3 THEN '%s' WHEN 4 THEN '%s' WHEN 5 THEN '%s' WHEN 6 THEN '%s' ELSE '%s' END AS "%s", ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS "%s", ROUND(COALESCE(AVG(avg_consumption), 0)::numeric, 1) AS "%s" FROM analytics.v_drive_time_stats WHERE %s AND $__timeFilter(started_at) GROUP BY dow_num ORDER BY dow_num;`,
 							tPair(l, "周一", "Mon"), tPair(l, "周二", "Tue"), tPair(l, "周三", "Wed"),
 							tPair(l, "周四", "Thu"), tPair(l, "周五", "Fri"), tPair(l, "周六", "Sat"), tPair(l, "周日", "Sun"),
 							tPair(l, "星期", "Day"), tPair(l, "里程(km)", "Distance (km)"), tPair(l, "电耗", "kWh/100km"), vc),
-						""),
+						" km", tPair(l, "里程 (km)", "Distance (km)"),
+						[]map[string]interface{}{
+							overrideSeriesColor(tPair(l, "里程(km)", "Distance (km)"), "blue"),
+							overrideBarAxisRight(tPair(l, "电耗", "kWh/100km"), " kWh/100km", tPair(l, "电耗", "kWh/100km"), "orange", fptr(0), nil),
+						}),
 
 					makeTablePanel(10, tPair(l, "单程里程 Top 10 排行榜", "Top 10 Longest Drives"),
 						tPair(l, "点击 ID 跳转至对应轨迹与能耗详情", "Click ID to open route & energy breakdown"),
@@ -1233,7 +1365,7 @@ ORDER BY 5 ASC NULLS LAST LIMIT 20;`,
 
 					makeRowPanel(203, tPair(l, "📋 最近行程明细", "📋 Recent Drives Log"), 31),
 					makeTablePanel(7, tPair(l, "最近行程（点击 ID 查看轨迹详情）", "Recent Drives (Click ID for Route Detail)"),
-						tPair(l, "点击最左侧 ID 可跳转至行程详情，表格表头支持搜索过滤", "Click ID for detail; headers support column filtering"),
+						tPair(l, "点击最左侧 ID 可跳转至行程详情", "Click ID to open route detail"),
 						grid(0, 32, 24, 11),
 						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", ended_at AS "%s", %s AS "%s", distance_km AS "%s", energy_used_kwh AS "%s", avg_consumption AS "%s", avg_speed_kmh AS "%s", max_speed_kmh AS "%s", assisted_drive_km AS "%s", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_district, ''), NULLIF(start_city, ''), '-') AS "%s", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_district, ''), NULLIF(end_city, ''), '-') AS "%s", %s AS "%s" FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;`,
 							tPair(l, "开始时间", "Started At"), tPair(l, "结束时间", "Ended At"),
@@ -1299,23 +1431,23 @@ ORDER BY 5 ASC NULLS LAST LIMIT 20;`,
 							speedColoredMarkerLayer(tPair(l, "轨迹点(车速)", "Track Points"), spdCol, 6),
 						}),
 
-					makePieChartPanel(9, tPair(l, "本次行程能耗构成（驱动 / 温控 / 设备 / 其他）", "Trip Energy Breakdown (Drive / HVAC / Device / Other)"),
+					makeWidePieChartPanel(9, tPair(l, "本次行程能耗构成（驱动 / 温控 / 设备 / 其他）", "Trip Energy Breakdown (Drive / HVAC / Device / Other)"),
 						tPair(l, "来自小米云端行程详情 energyPerformance", "From Xiaomi cloud trip detail energyPerformance"),
 						grid(12, 7, 12, 6),
-						fmt.Sprintf(`WITH tr AS (
-  SELECT driving_energy_pct, temp_ctrl_energy_pct, device_energy_pct, other_energy_pct
-  FROM analytics.v_drives WHERE %s
-)
-SELECT '%s' AS metric, driving_energy_pct AS value FROM tr WHERE COALESCE(driving_energy_pct, 0) > 0
-UNION ALL SELECT '%s', temp_ctrl_energy_pct FROM tr WHERE COALESCE(temp_ctrl_energy_pct, 0) > 0
-UNION ALL SELECT '%s', device_energy_pct FROM tr WHERE COALESCE(device_energy_pct, 0) > 0
-UNION ALL SELECT '%s', other_energy_pct FROM tr WHERE COALESCE(other_energy_pct, 0) > 0;`,
-							tc,
+						fmt.Sprintf(`SELECT NULLIF(COALESCE(driving_energy_pct, 0), 0) AS "%s", NULLIF(COALESCE(temp_ctrl_energy_pct, 0), 0) AS "%s", NULLIF(COALESCE(device_energy_pct, 0), 0) AS "%s", NULLIF(COALESCE(other_energy_pct, 0), 0) AS "%s" FROM analytics.v_drives WHERE %s;`,
 							tPair(l, "驱动", "Drive"),
 							tPair(l, "温控", "HVAC"),
 							tPair(l, "设备", "Device"),
-							tPair(l, "其他", "Other")),
-						"percent"),
+							tPair(l, "其他", "Other"),
+							tc),
+						"percent",
+						[]string{"percent"},
+						[]map[string]interface{}{
+							overrideSeriesColor(tPair(l, "驱动", "Drive"), "blue"),
+							overrideSeriesColor(tPair(l, "温控", "HVAC"), "orange"),
+							overrideSeriesColor(tPair(l, "设备", "Device"), "purple"),
+							overrideSeriesColor(tPair(l, "其他", "Other"), "green"),
+						}),
 
 					makeBarGaugePanel(10, tPair(l, "本次驾驶评分（安全 / 节能 / 舒适 / 智能 / 文明）", "Trip Driving Scores"),
 						tPair(l, "来自小米云端行程详情 drivingPerformance（0–100 分）", "From Xiaomi cloud trip detail drivingPerformance (0-100)"),
@@ -1384,12 +1516,16 @@ UNION ALL SELECT '%s', other_energy_pct FROM tr WHERE COALESCE(other_energy_pct,
 						fmt.Sprintf(`SELECT CASE WHEN SUM(effective_energy_kwh) > 0 THEN ROUND((SUM(effective_cost) / SUM(effective_energy_kwh))::numeric, 3) ELSE NULL END AS "Avg" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) AND effective_cost IS NOT NULL;`, vc), " ¥/kWh", nil, nil, nil, "value"),
 
 					makeRowPanel(401, tPair(l, "⚡ 充电趋势、来源与时段分布", "⚡ Charging Trend, Origin & Time Distribution"), 6),
-					makeTimeseriesPanel(6, tPair(l, "每日充电电量", "Daily Charging Energy"),
-						tPair(l, "按日汇总有效充电电量（跟随右上角时间范围）", "Charging energy grouped by day"),
+					makeTimeseriesPanel(6, tPair(l, "每日充电电量 (柱) 与费用 (线)", "Daily Charging Energy (Bars) & Cost (Line)"),
+						tPair(l, "左轴柱状为每日有效充电电量（kWh），右轴折线为当日充电费用（¥）", "Daily energy bars (left kWh) with daily cost line (right CNY)"),
 						grid(0, 7, 14, 8),
-						fmt.Sprintf(`SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, COALESCE(SUM(effective_energy_kwh), 0) AS "%s" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;`,
-							tPair(l, "日充电量(kWh)", "Energy (kWh)"), vc),
-						" kWh", nil, "bars", []string{"sum", "mean", "max"}),
+						fmt.Sprintf(`SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 2) AS "%s", ROUND(SUM(effective_cost) FILTER (WHERE effective_cost IS NOT NULL)::numeric, 2) AS "%s" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;`,
+							tPair(l, "日充电量(kWh)", "Energy (kWh)"), tPair(l, "日费用(¥)", "Cost (CNY)"), vc),
+						" kWh",
+						[]map[string]interface{}{
+							overrideSeriesColor(tPair(l, "日充电量(kWh)", "Energy (kWh)"), "green"),
+							overrideSeriesLineRightColored(tPair(l, "日费用(¥)", "Cost (CNY)"), "currencyRMB", "orange", fptr(0), nil),
+						}, "bars", []string{"sum", "mean", "max"}),
 
 					makePieChartPanel(7, tPair(l, "充电来源分布 (按桩/地点 · kWh)", "Charging Origin Share (kWh)"),
 						tPair(l, "优先按地理围栏与充电桩/超充站名归类，未关联时显示充电类型", "Grouped by geofence, wallbox name, supercharger station, or charge type"),
@@ -1398,12 +1534,16 @@ UNION ALL SELECT '%s', other_energy_pct FROM tr WHERE COALESCE(other_energy_pct,
 							chargeOriginSQL(l), vc),
 						" kWh"),
 
-					makeGroupedBarChartPanel(9, tPair(l, "按小时充电启动分布 (0–23h · CST)", "Charging Start Hour (0-23h CST)"),
-						tPair(l, "检验是否集中在夜间低谷电价时段启动充电", "Shows whether sessions start during off-peak hours"),
+					makeDualAxisBarChartPanel(9, tPair(l, "按小时充电启动分布 (0–23h · CST)", "Charging Start Hour (0-23h CST)"),
+						tPair(l, "双坐标轴：左轴充电量（kWh），右轴充电次数，检验是否集中在夜间谷电时段", "Dual Y-axis: energy (left kWh) & session count (right)"),
 						grid(0, 15, 14, 8),
-						fmt.Sprintf(`SELECT hour_label AS "%s", COUNT(*) AS "%s", ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 1) AS "%s" FROM analytics.v_charge_time_stats WHERE %s AND $__timeFilter(started_at) GROUP BY hour_num, hour_label ORDER BY hour_num;`,
-							tPair(l, "小时", "Hour"), tPair(l, "次数", "Sessions"), tPair(l, "电量(kWh)", "Energy (kWh)"), vc),
-						""),
+						fmt.Sprintf(`SELECT hour_label AS "%s", ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 1) AS "%s", COUNT(*) AS "%s" FROM analytics.v_charge_time_stats WHERE %s AND $__timeFilter(started_at) GROUP BY hour_num, hour_label ORDER BY hour_num;`,
+							tPair(l, "小时", "Hour"), tPair(l, "电量(kWh)", "Energy (kWh)"), tPair(l, "次数", "Sessions"), vc),
+						" kWh", tPair(l, "电量 (kWh)", "Energy (kWh)"),
+						[]map[string]interface{}{
+							overrideSeriesColor(tPair(l, "电量(kWh)", "Energy (kWh)"), "green"),
+							overrideBarAxisRight(tPair(l, "次数", "Sessions"), "short", tPair(l, "次数", "Sessions"), "orange", fptr(0), nil),
+						}),
 
 					makeTablePanel(10, tPair(l, "单次充电量 Top 10", "Top 10 Charges by Energy"),
 						tPair(l, "按有效充入电量降序排行，点击 ID 查看详情", "Largest sessions by effective energy"),
@@ -1575,31 +1715,49 @@ UNION ALL SELECT '%s', other_energy_pct FROM tr WHERE COALESCE(other_energy_pct,
 						fmt.Sprintf(`SELECT month AS time, avg_kwh_per_100km AS "%s" FROM analytics.v_efficiency WHERE %s AND $__timeFilter(month) ORDER BY month;`,
 							tPair(l, "百公里电耗", "kWh/100km"), vc), " kWh/100km", nil, "line", []string{"min", "mean", "max"}),
 
-					makeStackedBarChartPanel(10, tPair(l, "月度能耗构成（驱动 / 温控 / 设备 / 其他）", "Monthly Energy Breakdown (Drive / HVAC / Device / Other)"),
-						tPair(l, "优先使用小米月度统计，缺失时回退为当月行程平均值", "Official monthly stats when available, otherwise trip average"),
-						grid(12, 3, 12, 8),
-						fmt.Sprintf(`SELECT month_label AS "%s", ROUND(COALESCE(driving_energy_pct, 0)::numeric, 1) AS "%s", ROUND(COALESCE(temp_ctrl_energy_pct, 0)::numeric, 1) AS "%s", ROUND(COALESCE(device_energy_pct, 0)::numeric, 1) AS "%s", ROUND(COALESCE(other_energy_pct, 0)::numeric, 1) AS "%s" FROM analytics.v_efficiency WHERE %s AND $__timeFilter(month) AND (COALESCE(driving_energy_pct, 0) + COALESCE(temp_ctrl_energy_pct, 0) + COALESCE(device_energy_pct, 0) + COALESCE(other_energy_pct, 0)) > 0 ORDER BY month_label;`,
-							tPair(l, "月份", "Month"),
-							tPair(l, "驱动(%)", "Drive (%)"),
-							tPair(l, "温控(%)", "HVAC (%)"),
-							tPair(l, "设备(%)", "Device (%)"),
-							tPair(l, "其他(%)", "Other (%)"),
-							vc),
-						"percent", fptr(100)),
+					func() map[string]interface{} {
+						p := makeStackedBarChartPanel(10, tPair(l, "月度能耗构成（驱动 / 温控 / 设备 / 其他）", "Monthly Energy Breakdown (Drive / HVAC / Device / Other)"),
+							tPair(l, "优先使用小米月度统计，缺失时回退为当月行程平均值", "Official monthly stats when available, otherwise trip average"),
+							grid(12, 3, 12, 8),
+							fmt.Sprintf(`SELECT month_label AS "%s", ROUND(COALESCE(driving_energy_pct, 0)::numeric, 1) AS "%s", ROUND(COALESCE(temp_ctrl_energy_pct, 0)::numeric, 1) AS "%s", ROUND(COALESCE(device_energy_pct, 0)::numeric, 1) AS "%s", ROUND(COALESCE(other_energy_pct, 0)::numeric, 1) AS "%s" FROM analytics.v_efficiency WHERE %s AND $__timeFilter(month) AND (COALESCE(driving_energy_pct, 0) + COALESCE(temp_ctrl_energy_pct, 0) + COALESCE(device_energy_pct, 0) + COALESCE(other_energy_pct, 0)) > 0 ORDER BY month_label;`,
+								tPair(l, "月份", "Month"),
+								tPair(l, "驱动(%)", "Drive (%)"),
+								tPair(l, "温控(%)", "HVAC (%)"),
+								tPair(l, "设备(%)", "Device (%)"),
+								tPair(l, "其他(%)", "Other (%)"),
+								vc),
+							"percent", fptr(100))
+						fc := p["fieldConfig"].(map[string]interface{})
+						fc["overrides"] = []map[string]interface{}{
+							overrideSeriesColor(tPair(l, "驱动(%)", "Drive (%)"), "blue"),
+							overrideSeriesColor(tPair(l, "温控(%)", "HVAC (%)"), "orange"),
+							overrideSeriesColor(tPair(l, "设备(%)", "Device (%)"), "purple"),
+							overrideSeriesColor(tPair(l, "其他(%)", "Other (%)"), "green"),
+						}
+						return p
+					}(),
 
-					makeGroupedBarChartPanel(12, tPair(l, "均速区间 vs 百公里电耗", "Consumption by Speed Band"),
-						tPair(l, "筛选里程 ≥ 2km 的行程，对比不同均速下的平均百公里电耗", "Trips >= 2km grouped by average speed band"),
+					makeDualAxisBarChartPanel(12, tPair(l, "均速区间 vs 百公里电耗", "Consumption by Speed Band"),
+						tPair(l, "双坐标轴：左轴百公里电耗，右轴驱动能耗占比（%）", "Dual Y-axis: kWh/100km (left) & drive share % (right)"),
 						grid(0, 11, 12, 8),
 						fmt.Sprintf(`SELECT speed_band AS "%s", ROUND(AVG(avg_consumption)::numeric, 1) AS "%s", ROUND(AVG(driving_energy_pct)::numeric, 1) AS "%s" FROM analytics.v_efficiency_correlation WHERE %s AND speed_band IS NOT NULL GROUP BY speed_band_order, speed_band ORDER BY speed_band_order;`,
 							tPair(l, "均速区间", "Speed Band"), tPair(l, "百公里电耗", "kWh/100km"), tPair(l, "驱动占比(%)", "Drive (%)"), vc),
-						""),
+						" kWh/100km", tPair(l, "电耗 (kWh/100km)", "kWh/100km"),
+						[]map[string]interface{}{
+							overrideSeriesColor(tPair(l, "百公里电耗", "kWh/100km"), "blue"),
+							overrideBarAxisRight(tPair(l, "驱动占比(%)", "Drive (%)"), "percent", tPair(l, "占比 (%)", "Share (%)"), "orange", fptr(0), fptr(100)),
+						}),
 
-					makeGroupedBarChartPanel(13, tPair(l, "室外温度 vs 百公里电耗（实时采集行程）", "Consumption by Outside Temp (Live Polls)"),
-						tPair(l, "关联行程起止 ±30 分钟内的车外温度采样，分析冬季/夏季温控开销", "Matches outside temp samples within +/-30 min of live trips"),
+					makeDualAxisBarChartPanel(13, tPair(l, "室外温度 vs 百公里电耗（实时采集行程）", "Consumption by Outside Temp (Live Polls)"),
+						tPair(l, "双坐标轴：左轴百公里电耗，右轴温控能耗占比（%）", "Dual Y-axis: kWh/100km (left) & HVAC share % (right)"),
 						grid(12, 11, 12, 8),
 						fmt.Sprintf(`SELECT temp_band AS "%s", ROUND(AVG(avg_consumption)::numeric, 1) AS "%s", ROUND(AVG(temp_ctrl_energy_pct)::numeric, 1) AS "%s" FROM analytics.v_efficiency_correlation WHERE %s AND temp_band IS NOT NULL GROUP BY temp_band_order, temp_band ORDER BY temp_band_order;`,
 							tPair(l, "室外温度", "Outside Temp"), tPair(l, "百公里电耗", "kWh/100km"), tPair(l, "温控占比(%)", "HVAC (%)"), vc),
-						""),
+						" kWh/100km", tPair(l, "电耗 (kWh/100km)", "kWh/100km"),
+						[]map[string]interface{}{
+							overrideSeriesColor(tPair(l, "百公里电耗", "kWh/100km"), "blue"),
+							overrideBarAxisRight(tPair(l, "温控占比(%)", "HVAC (%)"), "percent", tPair(l, "占比 (%)", "Share (%)"), "orange", fptr(0), fptr(100)),
+						}),
 
 					makeRowPanel(602, tPair(l, "🧭 智驾里程与等级统计", "🧭 Assisted Driving Statistics"), 19),
 					makeStatPanel(2, l, tPair(l, "累计智驾里程", "Latest Total AD"), "", grid(0, 20, 8, 4),
@@ -1628,15 +1786,18 @@ UNION ALL SELECT '%s', other_energy_pct FROM tr WHERE COALESCE(other_energy_pct,
 							tPair(l, "月份", "Month"), tPair(l, "总里程(km)", "Total (km)"), tPair(l, "智驾里程(km)", "AD (km)"), vc),
 						" km"),
 
-					makePieChartPanel(7, tPair(l, "智驾里程构成 (最新快照)", "AD Tier Breakdown (Latest)"),
+					makeWidePieChartPanel(7, tPair(l, "智驾里程构成 (最新快照)", "AD Tier Breakdown (Latest)"),
 						tPair(l, "按互斥的细分智驾等级拆分（HNOA + CNOA = NOA，不重复统计）", "Mutually exclusive leaf tiers (HNOA, CNOA, LCC, ACC; omits aggregate NOA)"),
 						grid(12, 33, 12, 8),
-						fmt.Sprintf(`WITH latest AS (SELECT * FROM analytics.v_ad_progress WHERE %s ORDER BY snapshot_date DESC LIMIT 1)
-SELECT 'HNOA' AS metric, COALESCE(hnoa_mileage_km, 0) AS value FROM latest
-UNION ALL SELECT 'CNOA', COALESCE(cnoa_mileage_km, 0) FROM latest
-UNION ALL SELECT 'LCC', COALESCE(lcc_mileage_km, 0) FROM latest
-UNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;`, vc),
-						" km"),
+						fmt.Sprintf(`SELECT NULLIF(COALESCE(hnoa_mileage_km, 0), 0) AS "HNOA", NULLIF(COALESCE(cnoa_mileage_km, 0), 0) AS "CNOA", NULLIF(COALESCE(lcc_mileage_km, 0), 0) AS "LCC", NULLIF(COALESCE(acc_mileage_km, 0), 0) AS "ACC" FROM analytics.v_ad_progress WHERE %s ORDER BY snapshot_date DESC LIMIT 1;`, vc),
+						" km",
+						[]string{"value", "percent"},
+						[]map[string]interface{}{
+							overrideSeriesColor("HNOA", "blue"),
+							overrideSeriesColor("CNOA", "green"),
+							overrideSeriesColor("LCC", "orange"),
+							overrideSeriesColor("ACC", "purple"),
+						}),
 
 					makeTablePanel(11, tPair(l, "近 30 天每日智驾明细", "Daily Assisted Driving Detail (30d)"),
 						tPair(l, "来自小米云端 getVehicleAdPeriodData dayAdData", "From Xiaomi cloud getVehicleAdPeriodData dayAdData"),
@@ -1926,12 +2087,16 @@ UNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;`, vc),
 					makeStatPanel(6, l, tPair(l, "当前版本停留天数", "Days on Current"), "", grid(16, 20, 8, 4),
 						fmt.Sprintf(`SELECT days_on_version AS "Days" FROM analytics.v_software_updates WHERE %s ORDER BY detected_at DESC LIMIT 1;`, vc), " d", nil, nil, nil, "value"),
 
-					makeGroupedBarChartPanel(7, tPair(l, "跨版本百公里电耗与智驾占比对比", "Avg Consumption & AD Ratio by Version"),
-						tPair(l, "对比不同软件版本期间的实际百公里电耗与智驾占比", "Compare kWh/100km and AD ratio across firmware versions"),
+					makeDualAxisBarChartPanel(7, tPair(l, "跨版本百公里电耗与智驾占比对比", "Avg Consumption & AD Ratio by Version"),
+						tPair(l, "双坐标轴：左轴百公里电耗，右轴智驾占比（%）", "Dual Y-axis: kWh/100km (left) & AD ratio % (right)"),
 						grid(0, 24, 12, 8),
 						fmt.Sprintf(`SELECT version AS "%s", ROUND(COALESCE(avg_kwh_per_100km, 0)::numeric, 1) AS "%s", ROUND(COALESCE(ad_ratio_pct, 0)::numeric, 1) AS "%s" FROM analytics.v_software_updates WHERE %s ORDER BY detected_at ASC;`,
 							tPair(l, "版本", "Version"), tPair(l, "百公里电耗", "kWh/100km"), tPair(l, "智驾占比(%)", "AD (%)"), vc),
-						""),
+						" kWh/100km", tPair(l, "电耗 (kWh/100km)", "kWh/100km"),
+						[]map[string]interface{}{
+							overrideSeriesColor(tPair(l, "百公里电耗", "kWh/100km"), "blue"),
+							overrideBarAxisRight(tPair(l, "智驾占比(%)", "AD (%)"), "percent", tPair(l, "智驾占比 (%)", "AD (%)"), "green", fptr(0), fptr(100)),
+						}),
 
 					makeTablePanel(8, tPair(l, "OTA 软件更新历史", "Software Update History"),
 						tPair(l, "记录每次观测到的新版本、里程节点、停留天数与版本期间行驶统计", "Tracks each firmware version, odometer, duration, and trip stats"),
@@ -1985,14 +2150,15 @@ UNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;`, vc),
 					makeStatPanel(5, l, tPair(l, "平均响应耗时", "Avg Latency (24h)"), "", grid(18, 2, 6, 4),
 						`SELECT ROUND(COALESCE(AVG(latency_ms), 0)::numeric, 1) AS avg_ms FROM analytics.v_system_health WHERE started_at >= now() - interval '24 hours' AND status = 'ok';`, "ms", nil, nil, nil, "value"),
 
-					makeTimeseriesPanel(6, tPair(l, "接口延迟与错误趋势", "Latency & Error Trend"),
-						tPair(l, "按分钟聚合平均响应耗时（ms）与异常次数", "Per-minute avg HTTP latency (ms) and error count"),
+					makeTimeseriesPanel(6, tPair(l, "接口延迟 (线) 与异常次数 (柱)", "Latency (Line) & Errors (Bars)"),
+						tPair(l, "左轴折线为平均响应耗时（ms），右轴柱状为异常次数", "Avg HTTP latency line (left ms) & error bars (right)"),
 						grid(0, 6, 24, 7),
 						fmt.Sprintf(`SELECT date_trunc('minute', started_at) AS time, ROUND(AVG(latency_ms)::numeric, 1) AS "%s", SUM(CASE WHEN status IN ('error','rate_limited','auth_expired') THEN 1 ELSE 0 END) AS "%s" FROM analytics.v_system_health WHERE $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;`,
 							tPair(l, "平均延迟(ms)", "Avg Latency (ms)"), tPair(l, "异常次数", "Errors")),
 						"ms",
 						[]map[string]interface{}{
-							overrideAxisRight(tPair(l, "异常次数", "Errors"), "short", fptr(0), nil),
+							overrideSeriesColor(tPair(l, "平均延迟(ms)", "Avg Latency (ms)"), "blue"),
+							overrideBarSeriesRight(tPair(l, "异常次数", "Errors"), "short", "red"),
 						}, "line", []string{"mean", "max"}),
 
 					makeTablePanel(7, tPair(l, "最近同步日志", "Recent Sync Runs"),
@@ -2045,7 +2211,7 @@ func buildDashboard(spec dashSpec, l lang) map[string]interface{} {
 		"tags":          tags,
 		"timezone":      "browser",
 		"schemaVersion": 39,
-		"version":       10,
+		"version":       11,
 		"refresh":       spec.Ref,
 		"editable":      false,
 		"graphTooltip":  1,

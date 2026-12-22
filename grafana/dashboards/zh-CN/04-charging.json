@@ -326,7 +326,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "按日汇总有效充电电量（跟随右上角时间范围）",
+      "description": "左轴柱状为每日有效充电电量（kWh），右轴折线为当日充电费用（¥）",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -334,15 +334,75 @@
           },
           "custom": {
             "drawStyle": "bars",
-            "fillOpacity": 78,
-            "gradientMode": "opacity",
+            "fillOpacity": 85,
+            "gradientMode": "none",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
             "showPoints": "never",
             "spanNulls": true
           },
           "unit": " kWh"
-        }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "日充电量(kWh)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "日费用(¥)"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "always"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "currencyRMB"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 8,
@@ -370,11 +430,11 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, COALESCE(SUM(effective_energy_kwh), 0) AS \"日充电量(kWh)\" FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;",
+          "rawSql": "SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 2) AS \"日充电量(kWh)\", ROUND(SUM(effective_cost) FILTER (WHERE effective_cost IS NOT NULL)::numeric, 2) AS \"日费用(¥)\" FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;",
           "refId": "A"
         }
       ],
-      "title": "每日充电电量",
+      "title": "每日充电电量 (柱) 与费用 (线)",
       "type": "timeseries"
     },
     {
@@ -386,7 +446,7 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "palette-classic-by-name"
           },
           "unit": " kWh"
         }
@@ -438,18 +498,68 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "检验是否集中在夜间低谷电价时段启动充电",
+      "description": "双坐标轴：左轴充电量（kWh），右轴充电次数，检验是否集中在夜间谷电时段",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
           "custom": {
-            "fillOpacity": 86,
-            "gradientMode": "opacity",
-            "lineWidth": 0
+            "axisLabel": "电量 (kWh)",
+            "fillOpacity": 88,
+            "gradientMode": "none",
+            "lineWidth": 1
+          },
+          "unit": " kWh"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "电量(kWh)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "次数"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "次数"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              }
+            ]
           }
-        }
+        ]
       },
       "gridPos": {
         "h": 8,
@@ -476,7 +586,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT hour_label AS \"小时\", COUNT(*) AS \"次数\", ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 1) AS \"电量(kWh)\" FROM analytics.v_charge_time_stats WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY hour_num, hour_label ORDER BY hour_num;",
+          "rawSql": "SELECT hour_label AS \"小时\", ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 1) AS \"电量(kWh)\", COUNT(*) AS \"次数\" FROM analytics.v_charge_time_stats WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY hour_num, hour_label ORDER BY hour_num;",
           "refId": "A"
         }
       ],
@@ -491,7 +601,10 @@
       "description": "按有效充入电量降序排行，点击 ID 查看详情",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -595,7 +708,10 @@
       "description": "点击最左侧 ID 跳转至详情页查看关联桩记录、超充账单与曲线",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -763,5 +879,5 @@
   "timezone": "browser",
   "title": "04 · 充电与费用",
   "uid": "mimate-04-charging",
-  "version": 10
+  "version": 11
 }

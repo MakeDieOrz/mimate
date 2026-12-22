@@ -191,6 +191,7 @@ func cmdServe(ctx context.Context, args []string) error {
 	var adminStore web.AdminStore
 	var onboarder web.AccountOnboarder
 	var photoProv web.ParkingPhotoProvider
+	var stationProv web.StationProvider
 	var onSync func(context.Context)
 	var onBackfill func(context.Context)
 	var rt *runtimeManager
@@ -227,6 +228,7 @@ func cmdServe(ctx context.Context, args []string) error {
 					runner := collector.NewRunner(repo, xClient, sched, vault.NewAccountLocker(), collectorCfg)
 					rt.SetRunner(runner)
 					photoProv = runner
+					stationProv = runner
 					onboarder = collector.NewOnboarder(xClient, repo, func(bctx context.Context) {
 						_, _ = runner.BackfillHistory(bctx)
 						_ = runner.PollOnce(bctx)
@@ -282,6 +284,9 @@ func cmdServe(ctx context.Context, args []string) error {
 	}
 	if photoProv != nil {
 		srv.SetParkingPhotoProvider(photoProv)
+	}
+	if stationProv != nil {
+		srv.SetStationProvider(stationProv)
 	}
 	if rt != nil {
 		rt.SetServer(srv)

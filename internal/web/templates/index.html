@@ -605,12 +605,21 @@
                   <button type="button" class="btn btn-sm" id="map-zoom-in" aria-label="放大地图">＋ 放大</button>
                   <button type="button" class="btn btn-sm" id="map-zoom-out" aria-label="缩小地图">－ 缩小</button>
                   <button type="button" class="btn btn-sm" id="map-locate-car">定位到车辆</button>
+                  <input id="map-station-keyword" type="text" class="map-search-input" placeholder="搜站名/超充（留空查周边）" aria-label="搜索充电站或超充站">
+                  <button type="button" class="btn btn-sm btn-primary" id="map-find-stations">⚡ 识别附近超充/充电站</button>
                   <span class="muted" id="map-zoom-label">点击地图选中心点 · 拖动平移 · 滑块调整半径</span>
                 </div>
-                <div id="geofence-map" class="map-picker" data-map-init="{{.MapInitJSON}}" role="application" aria-label="OpenStreetMap 地理围栏选点地图">
+                <div id="geofence-map" class="map-picker" data-map-init="{{.MapInitJSON}}" data-csrf="{{.CSRFToken}}" role="application" aria-label="OpenStreetMap 地理围栏选点地图">
                   <div class="map-tiles"></div>
                   <canvas class="map-overlay"></canvas>
                   <div class="map-attrib">© OpenStreetMap contributors</div>
+                </div>
+                <div id="nearby-stations-panel" class="stations-panel mt-sm" hidden>
+                  <div class="row-between">
+                    <strong id="nearby-stations-title">附近充电站</strong>
+                    <button type="button" class="btn btn-sm" id="nearby-stations-close">收起</button>
+                  </div>
+                  <div id="nearby-stations-list" class="station-list mt-sm"></div>
                 </div>
               </div>
 

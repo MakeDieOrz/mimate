@@ -93,3 +93,35 @@ func TestNominatimReverseAndRateLimit(t *testing.T) {
 		t.Fatalf("expected POI short name, got %q", a2.ShortName)
 	}
 }
+
+func TestNominatimBeijingMunicipalityQuirk(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"name":         "台基厂头条14号院",
+			"display_name": "台基厂头条14号院, 台基厂头条, 东华门街道, 东城区, 北京市, 100010, 中国",
+			"address": map[string]string{
+				"road":           "台基厂头条",
+				"suburb":         "东华门街道",
+				"city":           "东城区",
+				"ISO3166-2-lvl4": "CN-BJ",
+			},
+		})
+	}))
+	defer srv.Close()
+
+	client, err := NewNominatimClient(srv.URL, WithMinInterval(0))
+	if err != nil {
+		t.Fatalf("NewNominatimClient: %v", err)
+	}
+	got, err := client.Reverse(context.Background(), 39.9042, 116.4074)
+	if err != nil {
+		t.Fatalf("Reverse failed: %v", err)
+	}
+	if got.Province != "北京市" || got.City != "北京市" || got.District != "东城区" {
+		t.Fatalf("unexpected Beijing municipality mapping: %+v", got)
+	}
+	if got.ShortName != "东城区 · 台基厂头条14号院" {
+		t.Fatalf("unexpected ShortName: %q", got.ShortName)
+	}
+}

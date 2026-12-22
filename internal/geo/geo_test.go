@@ -150,3 +150,44 @@ func TestAdminDivisionsDatasetIntegrityAndRemotePrefectures(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchAdminDistrictDatasetAndLookup(t *testing.T) {
+	if got := AdminDistrictCount(); got < 150 {
+		t.Fatalf("expected >= 150 offline districts, got %d", got)
+	}
+	seen := make(map[string]bool, AdminDistrictCount())
+	for _, d := range cnAdminDistricts {
+		if len(d.Adcode) != 6 || seen[d.Adcode] {
+			t.Fatalf("invalid or duplicate district adcode %q (%s/%s/%s)", d.Adcode, d.Province, d.City, d.District)
+		}
+		seen[d.Adcode] = true
+		if OutOfChina(d.Lat, d.Lon) {
+			t.Fatalf("district %s/%s/%s out of China bounds", d.Province, d.City, d.District)
+		}
+	}
+	cases := []struct {
+		name     string
+		lat, lon float64
+		cityHint string
+		wantDist string
+		wantOK   bool
+	}{
+		{"bj_fengtai", 39.8277, 116.2976, "北京市", "丰台区", true},
+		{"bj_haidian", 39.9593, 116.2981, "北京市", "海淀区", true},
+		{"bj_chaoyang", 39.9215, 116.4864, "", "朝阳区", true},
+		{"bj_dongcheng", 39.9284, 116.4164, "北京市", "东城区", true},
+		{"sh_pudong", 31.2215, 121.5444, "上海市", "浦东新区", true},
+		{"sz_nanshan", 22.5333, 113.9304, "深圳市", "南山区", true},
+		{"hz_xihu", 30.2596, 120.1302, "杭州市", "西湖区", true},
+		{"overseas", 37.7749, -122.4194, "", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := MatchAdminDistrict(tc.lat, tc.lon, tc.cityHint)
+		if ok != tc.wantOK {
+			t.Fatalf("%s: got ok=%v want %v (%+v)", tc.name, ok, tc.wantOK, got)
+		}
+		if ok && got.District != tc.wantDist {
+			t.Fatalf("%s: got district=%q want %q (%+v)", tc.name, got.District, tc.wantDist, got)
+		}
+	}
+}

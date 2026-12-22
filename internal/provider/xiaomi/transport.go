@@ -41,6 +41,8 @@ const (
 	EndpointHomePileHistory   = "/mobile/charging/pri/info/charging-history"
 	EndpointHomePileCarList   = "/mobile/charging/pri/info/car-list"
 	EndpointPublicOrderList   = "/mobile/charging/v2/pub/app/orderList"
+	EndpointStationSearch     = "/mobile/charging/v2/pub/station/search"
+	EndpointStationDetail     = "/mobile/pile-info/pub/station"
 	EndpointCarConfigs        = "/mobile/carconfigs/configs/get"
 	EndpointOTAVersion        = "/mobile/ota-proxy/ota/version"
 	EndpointOTAUpgradeDesc    = "/mobile/ota-proxy/ota/upgrade-desc"

@@ -467,6 +467,60 @@ type ControlProvider interface {
 	SetChargingCurrentA(ctx context.Context, sess ServiceSession, vid string, amps int) (int, error)
 }
 
+// ChargingStationSummary holds a public charging station returned by Xiaomi cloud map search.
+type ChargingStationSummary struct {
+	StationID      string  `json:"station_id"`
+	StationName    string  `json:"station_name"`
+	Address        string  `json:"address,omitempty"`
+	Operator       string  `json:"operator,omitempty"`
+	WGS84Lat       float64 `json:"wgs84_lat"`
+	WGS84Lon       float64 `json:"wgs84_lon"`
+	DistanceM      int     `json:"distance_m"`
+	BusinessHours  string  `json:"business_hours,omitempty"`
+	SuperTotal     int     `json:"super_total"`
+	SuperFree      int     `json:"super_free"`
+	SuperMaxPower  float64 `json:"super_max_power"`
+	FastTotal      int     `json:"fast_total"`
+	FastFree       int     `json:"fast_free"`
+	FastMaxPower   float64 `json:"fast_max_power"`
+	SlowTotal      int     `json:"slow_total"`
+	SlowFree       int     `json:"slow_free"`
+	SlowMaxPower   float64 `json:"slow_max_power"`
+	TotalFee       float64 `json:"total_fee"`
+	IsSupercharger bool    `json:"is_supercharger"`
+}
+
+// StationPricePeriod is a normalized non-overlapping time-of-use electricity + service rate window.
+type StationPricePeriod struct {
+	Label       string  `json:"label"`
+	StartMinute int     `json:"start_minute"`
+	EndMinute   int     `json:"end_minute"`
+	StartTime   string  `json:"start_time"`
+	EndTime     string  `json:"end_time"`
+	ElecFee     float64 `json:"electricity_fee"`
+	ServiceFee  float64 `json:"service_fee"`
+	TotalPrice  float64 `json:"total_price"`
+}
+
+// ChargingStationDetail holds full public charging station metadata and normalized TOU periods.
+type ChargingStationDetail struct {
+	StationID      string               `json:"station_id"`
+	StationName    string               `json:"station_name"`
+	Operator       string               `json:"operator,omitempty"`
+	Address        string               `json:"address,omitempty"`
+	WGS84Lat       float64              `json:"wgs84_lat"`
+	WGS84Lon       float64              `json:"wgs84_lon"`
+	BusinessHours  string               `json:"business_hours,omitempty"`
+	ParkFee        string               `json:"park_fee,omitempty"`
+	SiteGuide      string               `json:"site_guide,omitempty"`
+	PlugAndCharge  string               `json:"plug_and_charge,omitempty"`
+	SuperCount     int                  `json:"super_count"`
+	FastCount      int                  `json:"fast_count"`
+	SlowCount      int                  `json:"slow_count"`
+	IsSupercharger bool                 `json:"is_supercharger"`
+	PricePeriods   []StationPricePeriod `json:"price_periods"`
+}
+
 // HistoryProvider defines the read-only contract for official cloud trip, charging,
 // home wallbox, public order, assisted-driving, maintenance, OTA, and inbox data.
 type HistoryProvider interface {
@@ -499,4 +553,6 @@ type HistoryProvider interface {
 	FetchParkingPhotos(ctx context.Context, sess ServiceSession, vid string) ([]ParkingPhoto, error)
 	DownloadAndDecryptParkingPhoto(ctx context.Context, photo ParkingPhoto) ([]byte, error)
 	ListInboxMessages(ctx context.Context, sess ServiceSession, tabType string, limit int) ([]InboxMessage, error)
+	SearchNearbyStations(ctx context.Context, sess ServiceSession, vid string, wgs84Lat, wgs84Lon float64, keyword string) ([]ChargingStationSummary, error)
+	GetStationDetail(ctx context.Context, sess ServiceSession, stationID string) (ChargingStationDetail, error)
 }

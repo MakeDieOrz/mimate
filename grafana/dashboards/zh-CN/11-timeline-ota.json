@@ -224,7 +224,10 @@
       "description": "按时间倒序合并展示所有行驶与充电记录",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -491,18 +494,72 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "对比不同软件版本期间的实际百公里电耗与智驾占比",
+      "description": "双坐标轴：左轴百公里电耗，右轴智驾占比（%）",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
           "custom": {
-            "fillOpacity": 86,
-            "gradientMode": "opacity",
-            "lineWidth": 0
+            "axisLabel": "电耗 (kWh/100km)",
+            "fillOpacity": 88,
+            "gradientMode": "none",
+            "lineWidth": 1
+          },
+          "unit": " kWh/100km"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "百公里电耗"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "智驾占比(%)"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "智驾占比 (%)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              }
+            ]
           }
-        }
+        ]
       },
       "gridPos": {
         "h": 8,
@@ -544,7 +601,10 @@
       "description": "记录每次观测到的新版本、里程节点、停留天数与版本期间行驶统计",
       "fieldConfig": {
         "defaults": {
-          "filterable": true
+          "custom": {
+            "filterable": false,
+            "inspect": false
+          }
         },
         "overrides": [
           {
@@ -741,5 +801,5 @@
   "timezone": "browser",
   "title": "11 · 时间轴与 OTA 历程",
   "uid": "mimate-11-timeline-ota",
-  "version": 10
+  "version": 11
 }

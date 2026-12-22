@@ -485,6 +485,7 @@
     let zoom = cfg.hasVehicle ? 15 : 13;
     let selectedLat = Number.isFinite(parseFloat(latInput?.value)) ? parseFloat(latInput.value) : null;
     let selectedLon = Number.isFinite(parseFloat(lonInput?.value)) ? parseFloat(lonInput.value) : null;
+    let discoveredStations = [];
 
     const tileCache = new Map();
 
@@ -549,6 +550,20 @@
         ctx.beginPath();
         ctx.arc(vx, vy, 7, 0, Math.PI * 2);
         ctx.fillStyle = "#16a34a";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+      }
+
+      // Discovered public charging stations (purple = supercharger, teal = regular)
+      for (const st of discoveredStations) {
+        const spt = latLonToWorld(st.wgs84_lat, st.wgs84_lon, zoom);
+        const sx = spt.x - cWorld.x + w / 2;
+        const sy = spt.y - cWorld.y + h / 2;
+        ctx.beginPath();
+        ctx.arc(sx, sy, st.is_supercharger ? 7 : 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = st.is_supercharger ? "#9333ea" : "#0d9488";
         ctx.fill();
         ctx.lineWidth = 2;
         ctx.strokeStyle = "#ffffff";
@@ -764,6 +779,227 @@
 
     if (!document.getElementById("tab-energy")?.hidden) {
       renderMap();
+    }
+
+    // Nearby Xiaomi supercharger / public charging station discovery & auto TOU preset.
+    const findStationsBtn = document.getElementById("map-find-stations");
+    const keywordInput = document.getElementById("map-station-keyword");
+    const stationsPanel = document.getElementById("nearby-stations-panel");
+    const stationsTitle = document.getElementById("nearby-stations-title");
+    const stationsList = document.getElementById("nearby-stations-list");
+    const stationsCloseBtn = document.getElementById("nearby-stations-close");
+    const csrfToken = mapEl.dataset.csrf || "";
+
+    if (stationsCloseBtn && stationsPanel) {
+      stationsCloseBtn.addEventListener("click", () => {
+        stationsPanel.hidden = true;
+      });
+    }
+
+    const renderStationPriceDetail = (box, detail) => {
+      box.replaceChildren();
+      if (detail.park_fee) {
+        const pf = document.createElement("p");
+        pf.className = "muted";
+        pf.textContent = `停车说明：${detail.park_fee}`;
+        box.append(pf);
+      }
+      if (detail.plug_and_charge) {
+        const pnc = document.createElement("p");
+        pnc.className = "muted";
+        pnc.textContent = `即插即充：${detail.plug_and_charge}`;
+        box.append(pnc);
+      }
+      const periods = detail.price_periods || [];
+      if (!periods.length) {
+        const empty = document.createElement("p");
+        empty.className = "muted";
+        empty.textContent = "该站暂未返回分时段电价。";
+        box.append(empty);
+        return;
+      }
+      const tbl = document.createElement("table");
+      tbl.className = "station-price-table";
+      const thead = document.createElement("thead");
+      const htr = document.createElement("tr");
+      for (const h of ["时段", "峰谷", "电费", "服务费", "合计(¥/kWh)"]) {
+        const th = document.createElement("th");
+        th.textContent = h;
+        htr.append(th);
+      }
+      thead.append(htr);
+      tbl.append(thead);
+      const tbody = document.createElement("tbody");
+      for (const p of periods) {
+        const tr = document.createElement("tr");
+        const cells = [
+          `${p.start_time}-${p.end_time}`,
+          p.label,
+          Number(p.electricity_fee || 0).toFixed(4),
+          Number(p.service_fee || 0).toFixed(4),
+          Number(p.total_price || 0).toFixed(4),
+        ];
+        for (const c of cells) {
+          const td = document.createElement("td");
+          td.textContent = c;
+          tr.append(td);
+        }
+        tbody.append(tr);
+      }
+      tbl.append(tbody);
+      box.append(tbl);
+    };
+
+    if (findStationsBtn && stationsPanel && stationsList) {
+      findStationsBtn.addEventListener("click", async () => {
+        const qLat = selectedLat !== null ? selectedLat : centerLat;
+        const qLon = selectedLon !== null ? selectedLon : centerLon;
+        const kw = (keywordInput?.value || "").trim();
+        const origText = findStationsBtn.textContent;
+        findStationsBtn.disabled = true;
+        findStationsBtn.textContent = "搜索中…";
+        stationsPanel.hidden = false;
+        stationsList.replaceChildren();
+        try {
+          const params = new URLSearchParams({ lat: qLat.toFixed(6), lon: qLon.toFixed(6) });
+          if (kw) params.set("keyword", kw);
+          const resp = await fetch(`/admin/stations/nearby?${params.toString()}`, { credentials: "same-origin" });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) {
+            throw new Error(data.error || `HTTP ${resp.status}`);
+          }
+          const list = data.stations || [];
+          discoveredStations = list;
+          renderMap();
+          if (stationsTitle) {
+            const superCnt = list.filter((s) => s.is_supercharger).length;
+            stationsTitle.textContent = `附近充电站（共 ${list.length} 座，其中超充 ${superCnt} 座）`;
+          }
+          if (!list.length) {
+            const empty = document.createElement("p");
+            empty.className = "muted";
+            empty.textContent = "当前范围未找到匹配充电站，可尝试拖动地图或更换关键词。";
+            stationsList.append(empty);
+            return;
+          }
+          for (const st of list) {
+            const card = document.createElement("div");
+            card.className = st.is_supercharger ? "station-card is-supercharger" : "station-card";
+
+            const titleRow = document.createElement("div");
+            titleRow.className = "station-title-row";
+            if (st.is_supercharger) {
+              const badge = document.createElement("span");
+              badge.className = "badge badge-super";
+              badge.textContent = "超充";
+              titleRow.append(badge);
+            }
+            const nameSpan = document.createElement("span");
+            nameSpan.textContent = st.station_name || st.station_id;
+            titleRow.append(nameSpan);
+            card.append(titleRow);
+
+            const meta = document.createElement("div");
+            meta.className = "station-meta";
+            const metaParts = [];
+            if (st.operator) metaParts.push(st.operator);
+            if (st.super_max_power > 0) metaParts.push(`超充 ${Math.round(st.super_max_power)}kW (${st.super_free}/${st.super_total})`);
+            else if (st.fast_max_power > 0) metaParts.push(`快充 ${Math.round(st.fast_max_power)}kW (${st.fast_free}/${st.fast_total})`);
+            if (st.distance_m > 0) metaParts.push(st.distance_m >= 1000 ? `${(st.distance_m / 1000).toFixed(1)}km` : `${st.distance_m}m`);
+            if (st.total_fee > 0) metaParts.push(`参考 ¥${Number(st.total_fee).toFixed(2)}/kWh`);
+            for (const mp of metaParts) {
+              const sp = document.createElement("span");
+              sp.textContent = mp;
+              meta.append(sp);
+            }
+            card.append(meta);
+
+            if (st.address) {
+              const addr = document.createElement("div");
+              addr.className = "muted";
+              addr.textContent = st.address;
+              card.append(addr);
+            }
+
+            const actions = document.createElement("div");
+            actions.className = "station-actions";
+
+            const detailBox = document.createElement("div");
+            detailBox.className = "station-detail-box";
+            detailBox.hidden = true;
+
+            const previewBtn = document.createElement("button");
+            previewBtn.type = "button";
+            previewBtn.className = "btn btn-sm";
+            previewBtn.textContent = "预览峰谷电价";
+            previewBtn.addEventListener("click", async () => {
+              if (!detailBox.hidden) {
+                detailBox.hidden = true;
+                return;
+              }
+              previewBtn.disabled = true;
+              try {
+                const dr = await fetch(`/admin/stations/${encodeURIComponent(st.station_id)}/detail`, { credentials: "same-origin" });
+                const dd = await dr.json().catch(() => ({}));
+                if (!dr.ok) throw new Error(dd.error || `HTTP ${dr.status}`);
+                renderStationPriceDetail(detailBox, dd);
+                detailBox.hidden = false;
+              } catch (err) {
+                detailBox.textContent = `获取电价失败：${err.message}`;
+                detailBox.hidden = false;
+              } finally {
+                previewBtn.disabled = false;
+              }
+            });
+            actions.append(previewBtn);
+
+            const createForm = document.createElement("form");
+            createForm.method = "POST";
+            createForm.action = "/admin/geofences/from-station";
+            const addHidden = (k, v) => {
+              const inp = document.createElement("input");
+              inp.type = "hidden";
+              inp.name = k;
+              inp.value = v;
+              createForm.append(inp);
+            };
+            addHidden("csrf_token", csrfToken);
+            addHidden("station_id", st.station_id);
+            addHidden("name", st.station_name || st.station_id);
+            addHidden("radius_meters", String(Math.max(50, parseInt(radInput?.value, 10) || 150)));
+            addHidden("import_tariff", "true");
+            const createBtn = document.createElement("button");
+            createBtn.type = "submit";
+            createBtn.className = "btn btn-sm btn-primary";
+            createBtn.textContent = "一键建围栏+设电价";
+            createForm.append(createBtn);
+            actions.append(createForm);
+
+            const pickBtn = document.createElement("button");
+            pickBtn.type = "button";
+            pickBtn.className = "btn btn-sm";
+            pickBtn.textContent = "选点填入";
+            pickBtn.addEventListener("click", () => {
+              if (nameInput) nameInput.value = st.station_name || st.station_id;
+              setSelection(st.wgs84_lat, st.wgs84_lon, true, 16);
+              mapEl.scrollIntoView({ behavior: "smooth", block: "center" });
+            });
+            actions.append(pickBtn);
+
+            card.append(actions);
+            card.append(detailBox);
+            stationsList.append(card);
+          }
+        } catch (err) {
+          const msg = document.createElement("p");
+          msg.className = "muted";
+          msg.textContent = `查询失败：${err.message}`;
+          stationsList.append(msg);
+        } finally {
+          findStationsBtn.disabled = false;
+          findStationsBtn.textContent = origText;
+        }
+      });
     }
   }
 
