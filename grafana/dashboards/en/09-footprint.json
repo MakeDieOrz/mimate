@@ -595,6 +595,87 @@
       ],
       "title": "Recent Vehicle \u0026 OTA Events",
       "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Aggregates all historical GPS tracks into ~110m cells sized and colored by visit frequency",
+      "gridPos": {
+        "h": 11,
+        "w": 24,
+        "x": 0,
+        "y": 31
+      },
+      "id": 11,
+      "options": {
+        "basemap": {
+          "config": {},
+          "name": "OpenStreetMap",
+          "type": "osm-standard"
+        },
+        "controls": {
+          "mouseWheelZoom": true,
+          "showAttribution": true,
+          "showDebug": false,
+          "showMeasure": false,
+          "showScale": true,
+          "showZoom": true
+        },
+        "layers": [
+          {
+            "config": {
+              "showLegend": true,
+              "style": {
+                "color": {
+                  "field": "Hits",
+                  "fixed": "orange"
+                },
+                "opacity": 0.68,
+                "size": {
+                  "field": "Hits",
+                  "fixed": 6,
+                  "max": 18,
+                  "min": 4
+                },
+                "symbol": {
+                  "fixed": "img/icons/marker/circle.svg",
+                  "mode": "fixed"
+                }
+              }
+            },
+            "location": {
+              "latitude": "latitude",
+              "longitude": "longitude",
+              "mode": "coords"
+            },
+            "name": "Density",
+            "type": "markers"
+          }
+        ],
+        "tooltip": {
+          "mode": "details"
+        },
+        "view": {
+          "allLayers": true,
+          "id": "fit",
+          "lastOnly": false,
+          "lat": 35,
+          "lon": 105,
+          "padding": 10,
+          "zoom": 15
+        }
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT wgs84_lat AS latitude, wgs84_lon AS longitude, hit_count AS \"Hits\", trip_count AS \"Trips\" FROM analytics.v_footprint_heatmap WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY hit_count DESC LIMIT 2500;",
+          "refId": "A"
+        }
+      ],
+      "title": "All-Time Driving Footprint Heatmap (OpenStreetMap · WGS-84)",
+      "type": "geomap"
     }
   ],
   "refresh": "10m",
@@ -634,5 +715,5 @@
   "timezone": "browser",
   "title": "09 · Footprint \u0026 Events",
   "uid": "mimate-en-09-footprint",
-  "version": 8
+  "version": 9
 }

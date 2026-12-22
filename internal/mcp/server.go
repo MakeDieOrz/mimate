@@ -16,7 +16,7 @@ import (
 const (
 	ProtocolVersion = "2024-11-05"
 	ServerName      = "mimate"
-	ServerVersion   = "0.5.0"
+	ServerVersion   = "0.17.0"
 )
 
 // Server exposes strictly read-only, zero-wake MCP tools backed by query.Querier.
@@ -152,6 +152,44 @@ func defaultTools() []toolDef {
 				"properties": map[string]interface{}{
 					"vehicle_id": vehicleIDProp,
 					"limit":      map[string]interface{}{"type": "integer", "description": "Maximum number of snapshots (default 30)."},
+				},
+			},
+		},
+		{
+			Name:        "get_daily_ad",
+			Description: "Get daily assisted-driving vs manual driving mileage and ratio for the last 30 days.",
+			InputSchema: map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"vehicle_id": vehicleIDProp,
+					"limit":      map[string]interface{}{"type": "integer", "description": "Maximum number of days (default 30)."},
+				},
+			},
+		},
+		{
+			Name:        "get_vehicle_care",
+			Description: "Get service/insurance reminders, warranty/equity packages, and latest network/sentry counters (read-only, zero-wake).",
+			InputSchema: map[string]interface{}{
+				"type":       "object",
+				"properties": map[string]interface{}{"vehicle_id": vehicleIDProp},
+			},
+		},
+		{
+			Name:        "get_vehicle_configs",
+			Description: "Get cached vehicle hardware and option configuration dictionary.",
+			InputSchema: map[string]interface{}{
+				"type":       "object",
+				"properties": map[string]interface{}{"vehicle_id": vehicleIDProp},
+			},
+		},
+		{
+			Name:        "get_monthly_report",
+			Description: "Get monthly driving reports with mileage, AD ratio, energy breakdown, charging costs, top destination, and EV-vs-ICE savings estimate.",
+			InputSchema: map[string]interface{}{
+				"type": "object",
+				"properties": map[string]interface{}{
+					"vehicle_id": vehicleIDProp,
+					"limit":      map[string]interface{}{"type": "integer", "description": "Number of months (default 12)."},
 				},
 			},
 		},
@@ -319,6 +357,14 @@ func (s *Server) callTool(ctx context.Context, rawParams json.RawMessage) (inter
 		data, err = s.querier.ListHomeChargers(ctx)
 	case "get_ad_progress":
 		data, err = s.querier.GetADProgress(ctx, args.VehicleID, args.Limit)
+	case "get_daily_ad":
+		data, err = s.querier.GetDailyADStats(ctx, args.VehicleID, args.Limit)
+	case "get_vehicle_care":
+		data, err = s.querier.GetVehicleCare(ctx, args.VehicleID)
+	case "get_vehicle_configs":
+		data, err = s.querier.GetVehicleConfigs(ctx, args.VehicleID)
+	case "get_monthly_report":
+		data, err = s.querier.GetMonthlyReports(ctx, args.VehicleID, args.Limit)
 	case "query_vehicle_events":
 		data, err = s.querier.QueryVehicleEvents(ctx, args.VehicleID, args.Limit)
 	case "get_system_health":

@@ -595,6 +595,87 @@
       ],
       "title": "车辆消息与 OTA 事件",
       "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "按 ~110m 网格聚合全部历史轨迹点，圆点大小与颜色表示经过频次（最多展示前 2500 个热点网格）",
+      "gridPos": {
+        "h": 11,
+        "w": 24,
+        "x": 0,
+        "y": 31
+      },
+      "id": 11,
+      "options": {
+        "basemap": {
+          "config": {},
+          "name": "OpenStreetMap",
+          "type": "osm-standard"
+        },
+        "controls": {
+          "mouseWheelZoom": true,
+          "showAttribution": true,
+          "showDebug": false,
+          "showMeasure": false,
+          "showScale": true,
+          "showZoom": true
+        },
+        "layers": [
+          {
+            "config": {
+              "showLegend": true,
+              "style": {
+                "color": {
+                  "field": "经过频次",
+                  "fixed": "orange"
+                },
+                "opacity": 0.68,
+                "size": {
+                  "field": "经过频次",
+                  "fixed": 6,
+                  "max": 18,
+                  "min": 4
+                },
+                "symbol": {
+                  "fixed": "img/icons/marker/circle.svg",
+                  "mode": "fixed"
+                }
+              }
+            },
+            "location": {
+              "latitude": "latitude",
+              "longitude": "longitude",
+              "mode": "coords"
+            },
+            "name": "足迹密度",
+            "type": "markers"
+          }
+        ],
+        "tooltip": {
+          "mode": "details"
+        },
+        "view": {
+          "allLayers": true,
+          "id": "fit",
+          "lastOnly": false,
+          "lat": 35,
+          "lon": 105,
+          "padding": 10,
+          "zoom": 15
+        }
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT wgs84_lat AS latitude, wgs84_lon AS longitude, hit_count AS \"经过频次\", trip_count AS \"涉及行程\" FROM analytics.v_footprint_heatmap WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY hit_count DESC LIMIT 2500;",
+          "refId": "A"
+        }
+      ],
+      "title": "全历史行驶足迹热力图 (OpenStreetMap · WGS-84)",
+      "type": "geomap"
     }
   ],
   "refresh": "10m",
@@ -634,5 +715,5 @@
   "timezone": "browser",
   "title": "09 · 足迹与事件",
   "uid": "mimate-09-footprint",
-  "version": 8
+  "version": 9
 }

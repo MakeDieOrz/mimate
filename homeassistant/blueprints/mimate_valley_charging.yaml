@@ -1,0 +1,72 @@
+blueprint:
+  name: MiMate 谷电自动启停充电
+  description: >-
+    在低谷电价时段开始时且车辆已插枪的情况下自动启动交流充电；在低谷时段结束时自动停止充电。
+    需在 MiMate「系统设置」中启用 MQTT 与「允许交流充电启停/调流」。
+  domain: automation
+  input:
+    charger_plugged:
+      name: 充电枪已插入传感器
+      selector:
+        entity:
+          domain: binary_sensor
+    charging_switch:
+      name: 交流充电启停开关
+      selector:
+        entity:
+          domain: switch
+    battery_soc:
+      name: 当前电量传感器
+      selector:
+        entity:
+          domain: sensor
+    max_soc:
+      name: 目标充电上限 (%)
+      default: 90
+      selector:
+        number:
+          min: 50
+          max: 100
+          unit_of_measurement: "%"
+    valley_start:
+      name: 谷电开始时间
+      default: "23:00:00"
+      selector:
+        time: {}
+    valley_end:
+      name: 谷电结束时间
+      default: "07:00:00"
+      selector:
+        time: {}
+
+mode: single
+trigger:
+  - platform: time
+    at: !input valley_start
+    id: start_window
+  - platform: time
+    at: !input valley_end
+    id: end_window
+
+action:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: start_window
+          - condition: state
+            entity_id: !input charger_plugged
+            state: "on"
+          - condition: numeric_state
+            entity_id: !input battery_soc
+            below: !input max_soc
+        sequence:
+          - service: switch.turn_on
+            target:
+              entity_id: !input charging_switch
+      - conditions:
+          - condition: trigger
+            id: end_window
+        sequence:
+          - service: switch.turn_off
+            target:
+              entity_id: !input charging_switch

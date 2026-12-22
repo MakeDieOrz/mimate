@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -67,22 +68,28 @@ type TripFilter struct {
 
 // TripSummary describes a completed or reconciled drive from analytics.v_drives.
 type TripSummary struct {
-	ID              int64      `json:"id"`
-	VehicleID       int64      `json:"vehicle_id"`
-	DisplayName     string     `json:"display_name"`
-	Source          string     `json:"source"`
-	Quality         string     `json:"quality"`
-	StartedAt       time.Time  `json:"started_at"`
-	EndedAt         *time.Time `json:"ended_at,omitempty"`
-	DurationSec     *int       `json:"duration_sec,omitempty"`
-	DistanceKM      *float64   `json:"distance_km,omitempty"`
-	EnergyUsedKWh   *float64   `json:"energy_used_kwh,omitempty"`
-	AvgConsumption  *float64   `json:"avg_consumption_kwh_per_100km,omitempty"`
-	AssistedDriveKM *float64   `json:"assisted_drive_km,omitempty"`
-	StartGeofence   *string    `json:"start_geofence,omitempty"`
-	EndGeofence     *string    `json:"end_geofence,omitempty"`
-	StartCity       *string    `json:"start_city,omitempty"`
-	EndCity         *string    `json:"end_city,omitempty"`
+	ID                int64           `json:"id"`
+	VehicleID         int64           `json:"vehicle_id"`
+	DisplayName       string          `json:"display_name"`
+	Source            string          `json:"source"`
+	Quality           string          `json:"quality"`
+	StartedAt         time.Time       `json:"started_at"`
+	EndedAt           *time.Time      `json:"ended_at,omitempty"`
+	DurationSec       *int            `json:"duration_sec,omitempty"`
+	DistanceKM        *float64        `json:"distance_km,omitempty"`
+	EnergyUsedKWh     *float64        `json:"energy_used_kwh,omitempty"`
+	IdleEnergyKWh     *float64        `json:"idle_energy_kwh,omitempty"`
+	AvgConsumption    *float64        `json:"avg_consumption_kwh_per_100km,omitempty"`
+	AssistedDriveKM   *float64        `json:"assisted_drive_km,omitempty"`
+	DrivingEnergyPct  *float64        `json:"driving_energy_pct,omitempty"`
+	TempCtrlEnergyPct *float64        `json:"temp_ctrl_energy_pct,omitempty"`
+	DeviceEnergyPct   *float64        `json:"device_energy_pct,omitempty"`
+	OtherEnergyPct    *float64        `json:"other_energy_pct,omitempty"`
+	DrivingScores     json.RawMessage `json:"driving_scores,omitempty"`
+	StartGeofence     *string         `json:"start_geofence,omitempty"`
+	EndGeofence       *string         `json:"end_geofence,omitempty"`
+	StartCity         *string         `json:"start_city,omitempty"`
+	EndCity           *string         `json:"end_city,omitempty"`
 }
 
 // ChargeFilter bounds charging session queries.
@@ -122,11 +129,16 @@ type EfficiencyStat struct {
 	VehicleID          int64     `json:"vehicle_id"`
 	DisplayName        string    `json:"display_name"`
 	Month              time.Time `json:"month"`
+	MonthLabel         string    `json:"month_label,omitempty"`
 	TripCount          int       `json:"trip_count"`
 	TotalDistanceKM    float64   `json:"total_distance_km"`
 	TotalEnergyUsedKWh float64   `json:"total_energy_used_kwh"`
 	TotalAssistedKM    float64   `json:"total_assisted_km"`
 	AvgKWhPer100KM     *float64  `json:"avg_kwh_per_100km,omitempty"`
+	DrivingEnergyPct   *float64  `json:"driving_energy_pct,omitempty"`
+	TempCtrlEnergyPct  *float64  `json:"temp_ctrl_energy_pct,omitempty"`
+	DeviceEnergyPct    *float64  `json:"device_energy_pct,omitempty"`
+	OtherEnergyPct     *float64  `json:"other_energy_pct,omitempty"`
 }
 
 // DrainSummary reports parking drain from analytics.v_vampire_drain.
@@ -221,6 +233,115 @@ type VehicleEventSummary struct {
 	OccurredAt time.Time `json:"occurred_at"`
 }
 
+// DailyADStat describes one calendar day's assisted-driving vs manual driving distance.
+type DailyADStat struct {
+	VehicleID      int64     `json:"vehicle_id"`
+	DisplayName    string    `json:"display_name"`
+	StatDate       time.Time `json:"stat_date"`
+	HumanMileageKM float64   `json:"human_mileage_km"`
+	ADMileageKM    float64   `json:"ad_mileage_km"`
+	TotalMileageKM float64   `json:"total_mileage_km"`
+	ADMileagePct   float64   `json:"ad_mileage_pct"`
+}
+
+// ServiceReminderSummary represents an upcoming service/insurance reminder card.
+type ServiceReminderSummary struct {
+	VehicleID     int64      `json:"vehicle_id"`
+	DisplayName   string     `json:"display_name"`
+	ReminderID    string     `json:"reminder_id"`
+	DueAt         *time.Time `json:"due_at,omitempty"`
+	DaysRemaining *int       `json:"days_remaining,omitempty"`
+	HasUnread     bool       `json:"has_unread"`
+	Title         string     `json:"title"`
+	Description   string     `json:"description,omitempty"`
+	ActionLabel   string     `json:"action_label,omitempty"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
+// EquityPackageSummary represents a vehicle warranty, insurance, or service benefit group.
+type EquityPackageSummary struct {
+	VehicleID      int64      `json:"vehicle_id"`
+	DisplayName    string     `json:"display_name"`
+	BenefitGroupID string     `json:"benefit_group_id"`
+	BenefitType    string     `json:"benefit_type,omitempty"`
+	Title          string     `json:"title"`
+	SubTitle       string     `json:"sub_title,omitempty"`
+	StatusText     string     `json:"status_text,omitempty"`
+	Status         int        `json:"status"`
+	StartedAt      *time.Time `json:"started_at,omitempty"`
+	EndedAt        *time.Time `json:"ended_at,omitempty"`
+	DaysRemaining  *int       `json:"days_remaining,omitempty"`
+	ItemCount      int        `json:"item_count"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
+// VehicleDailyMetric holds daily vehicle cellular traffic quota and sentry counters.
+type VehicleDailyMetric struct {
+	VehicleID        int64     `json:"vehicle_id"`
+	DisplayName      string    `json:"display_name"`
+	StatDate         time.Time `json:"stat_date"`
+	TrafficPackage   string    `json:"traffic_package,omitempty"`
+	TrafficSurplus   *float64  `json:"traffic_surplus,omitempty"`
+	TrafficTotal     *float64  `json:"traffic_total,omitempty"`
+	TrafficUnit      string    `json:"traffic_unit,omitempty"`
+	SentryDayCount   *int      `json:"sentry_day_count,omitempty"`
+	SentryTotalCount *int      `json:"sentry_total_count,omitempty"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+// VehicleCareSummary bundles reminders, equities, and latest daily network/sentry metric.
+type VehicleCareSummary struct {
+	Reminders    []ServiceReminderSummary `json:"reminders"`
+	Equities     []EquityPackageSummary   `json:"equities"`
+	LatestMetric *VehicleDailyMetric      `json:"latest_metric,omitempty"`
+}
+
+// VehicleConfigSummary describes one vehicle hardware/option configuration item.
+type VehicleConfigSummary struct {
+	VehicleID   int64     `json:"vehicle_id"`
+	DisplayName string    `json:"display_name"`
+	Capability  string    `json:"capability"`
+	Value       string    `json:"value"`
+	ChineseDesc string    `json:"chinese_desc,omitempty"`
+	EnglishDesc string    `json:"english_desc,omitempty"`
+	VerifiedAt  time.Time `json:"verified_at"`
+}
+
+// MonthlyReportEntry combines driving, assisted-driving, energy breakdown, charging cost,
+// top destination, and EV-vs-ICE fuel savings estimate for a single month.
+type MonthlyReportEntry struct {
+	VehicleID            int64    `json:"vehicle_id"`
+	DisplayName          string   `json:"display_name"`
+	MonthLabel           string   `json:"month_label"`
+	TripCount            int      `json:"trip_count"`
+	TotalDistanceKM      float64  `json:"total_distance_km"`
+	TotalAssistedKM      float64  `json:"total_assisted_km"`
+	ADRatioPct           float64  `json:"ad_ratio_pct"`
+	TotalEnergyUsedKWh   float64  `json:"total_energy_used_kwh"`
+	AvgKWhPer100KM       *float64 `json:"avg_kwh_per_100km,omitempty"`
+	DrivingEnergyPct     *float64 `json:"driving_energy_pct,omitempty"`
+	TempCtrlEnergyPct    *float64 `json:"temp_ctrl_energy_pct,omitempty"`
+	DeviceEnergyPct      *float64 `json:"device_energy_pct,omitempty"`
+	OtherEnergyPct       *float64 `json:"other_energy_pct,omitempty"`
+	ChargeCount          int      `json:"charge_count"`
+	TotalChargeKWh       float64  `json:"total_charge_kwh"`
+	TotalChargeCost      float64  `json:"total_charge_cost"`
+	MaxTripKM            float64  `json:"max_trip_km"`
+	TopDestination       string   `json:"top_destination,omitempty"`
+	ICEComparableCostRMB float64  `json:"ice_comparable_cost_rmb"`
+	EstimatedSavingsRMB  float64  `json:"estimated_savings_rmb"`
+}
+
+// EstimateICESavings compares EV charging cost against a reference 8.5L/100km petrol car @ ¥7.8/L.
+func EstimateICESavings(distanceKM, chargeCostRMB float64) (iceCost, savings float64) {
+	if distanceKM <= 0 {
+		return 0, 0
+	}
+	iceCost = distanceKM * 0.085 * 7.8
+	savings = iceCost - chargeCostRMB
+	return iceCost, savings
+}
+
 // Querier is the unified read-only query layer shared by Web API, CLI, and MCP.
 type Querier interface {
 	ListVehicles(ctx context.Context) ([]VehicleSummary, error)
@@ -233,6 +354,10 @@ type Querier interface {
 	GetMaintenance(ctx context.Context, vehicleID int64) ([]MaintenanceSummary, error)
 	ListHomeChargers(ctx context.Context) ([]HomeChargerSummary, error)
 	GetADProgress(ctx context.Context, vehicleID int64, limit int) ([]ADProgressEntry, error)
+	GetDailyADStats(ctx context.Context, vehicleID int64, limit int) ([]DailyADStat, error)
+	GetVehicleCare(ctx context.Context, vehicleID int64) (VehicleCareSummary, error)
+	GetVehicleConfigs(ctx context.Context, vehicleID int64) ([]VehicleConfigSummary, error)
+	GetMonthlyReports(ctx context.Context, vehicleID int64, limit int) ([]MonthlyReportEntry, error)
 	QueryVehicleEvents(ctx context.Context, vehicleID int64, limit int) ([]VehicleEventSummary, error)
 	GetSystemHealth(ctx context.Context) (SystemHealth, error)
 }
@@ -315,7 +440,8 @@ func (q *PGQuerier) QueryTrips(ctx context.Context, filter TripFilter) ([]TripSu
 	}
 	rows, err := q.pool.Query(ctx, `
 		SELECT id, vehicle_id, display_name, source, quality, started_at, ended_at,
-		       duration_sec, distance_km, energy_used_kwh, avg_consumption, assisted_drive_km,
+		       duration_sec, distance_km, energy_used_kwh, idle_energy_kwh, avg_consumption, assisted_drive_km,
+		       driving_energy_pct, temp_ctrl_energy_pct, device_energy_pct, other_energy_pct, driving_scores,
 		       start_geofence, end_geofence, start_city, end_city
 		FROM analytics.v_drives
 		WHERE ($1::bigint = 0 OR vehicle_id = $1)
@@ -331,11 +457,17 @@ func (q *PGQuerier) QueryTrips(ctx context.Context, filter TripFilter) ([]TripSu
 	var out []TripSummary
 	for rows.Next() {
 		var t TripSummary
+		var scores []byte
 		if err := rows.Scan(&t.ID, &t.VehicleID, &t.DisplayName, &t.Source, &t.Quality,
-			&t.StartedAt, &t.EndedAt, &t.DurationSec, &t.DistanceKM, &t.EnergyUsedKWh,
-			&t.AvgConsumption, &t.AssistedDriveKM, &t.StartGeofence, &t.EndGeofence,
+			&t.StartedAt, &t.EndedAt, &t.DurationSec, &t.DistanceKM, &t.EnergyUsedKWh, &t.IdleEnergyKWh,
+			&t.AvgConsumption, &t.AssistedDriveKM,
+			&t.DrivingEnergyPct, &t.TempCtrlEnergyPct, &t.DeviceEnergyPct, &t.OtherEnergyPct, &scores,
+			&t.StartGeofence, &t.EndGeofence,
 			&t.StartCity, &t.EndCity); err != nil {
 			return nil, err
+		}
+		if len(scores) > 0 && string(scores) != "null" {
+			t.DrivingScores = append(json.RawMessage(nil), scores...)
 		}
 		out = append(out, t)
 	}
@@ -384,8 +516,9 @@ func (q *PGQuerier) GetEfficiencyStats(ctx context.Context, vehicleID int64, lim
 		limit = 12
 	}
 	rows, err := q.pool.Query(ctx, `
-		SELECT vehicle_id, display_name, month, trip_count, total_distance_km,
-		       total_energy_used_kwh, total_assisted_km, avg_kwh_per_100km
+		SELECT vehicle_id, display_name, month, month_label, trip_count, total_distance_km,
+		       total_energy_used_kwh, total_assisted_km, avg_kwh_per_100km,
+		       driving_energy_pct, temp_ctrl_energy_pct, device_energy_pct, other_energy_pct
 		FROM analytics.v_efficiency
 		WHERE ($1::bigint = 0 OR vehicle_id = $1)
 		ORDER BY month DESC
@@ -398,8 +531,9 @@ func (q *PGQuerier) GetEfficiencyStats(ctx context.Context, vehicleID int64, lim
 	var out []EfficiencyStat
 	for rows.Next() {
 		var e EfficiencyStat
-		if err := rows.Scan(&e.VehicleID, &e.DisplayName, &e.Month, &e.TripCount,
-			&e.TotalDistanceKM, &e.TotalEnergyUsedKWh, &e.TotalAssistedKM, &e.AvgKWhPer100KM); err != nil {
+		if err := rows.Scan(&e.VehicleID, &e.DisplayName, &e.Month, &e.MonthLabel, &e.TripCount,
+			&e.TotalDistanceKM, &e.TotalEnergyUsedKWh, &e.TotalAssistedKM, &e.AvgKWhPer100KM,
+			&e.DrivingEnergyPct, &e.TempCtrlEnergyPct, &e.DeviceEnergyPct, &e.OtherEnergyPct); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -532,6 +666,145 @@ func (q *PGQuerier) GetADProgress(ctx context.Context, vehicleID int64, limit in
 	return out, rows.Err()
 }
 
+func (q *PGQuerier) GetDailyADStats(ctx context.Context, vehicleID int64, limit int) ([]DailyADStat, error) {
+	if limit <= 0 || limit > 365 {
+		limit = 30
+	}
+	rows, err := q.pool.Query(ctx, `
+		SELECT vehicle_id, display_name, stat_date, human_mileage_km, ad_mileage_km, total_mileage_km, ad_mileage_pct
+		FROM analytics.v_daily_ad
+		WHERE ($1::bigint = 0 OR vehicle_id = $1)
+		ORDER BY stat_date DESC
+		LIMIT $2`, vehicleID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DailyADStat
+	for rows.Next() {
+		var d DailyADStat
+		if err := rows.Scan(&d.VehicleID, &d.DisplayName, &d.StatDate, &d.HumanMileageKM, &d.ADMileageKM, &d.TotalMileageKM, &d.ADMileagePct); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (q *PGQuerier) GetVehicleCare(ctx context.Context, vehicleID int64) (VehicleCareSummary, error) {
+	var out VehicleCareSummary
+	rRows, err := q.pool.Query(ctx, `
+		SELECT vehicle_id, display_name, reminder_id, due_at, days_remaining, has_unread, title, description, action_label, updated_at
+		FROM analytics.v_service_reminders
+		WHERE ($1::bigint = 0 OR vehicle_id = $1)
+		ORDER BY days_remaining ASC NULLS LAST, due_at ASC NULLS LAST
+		LIMIT 50`, vehicleID)
+	if err != nil {
+		return out, err
+	}
+	defer rRows.Close()
+	for rRows.Next() {
+		var r ServiceReminderSummary
+		if err := rRows.Scan(&r.VehicleID, &r.DisplayName, &r.ReminderID, &r.DueAt, &r.DaysRemaining, &r.HasUnread, &r.Title, &r.Description, &r.ActionLabel, &r.UpdatedAt); err != nil {
+			return out, err
+		}
+		out.Reminders = append(out.Reminders, r)
+	}
+	if err := rRows.Err(); err != nil {
+		return out, err
+	}
+
+	eRows, err := q.pool.Query(ctx, `
+		SELECT vehicle_id, display_name, benefit_group_id, benefit_type, title, sub_title, status_text, status, started_at, ended_at, days_remaining, item_count, updated_at
+		FROM analytics.v_equity_packages
+		WHERE ($1::bigint = 0 OR vehicle_id = $1)
+		ORDER BY days_remaining ASC NULLS LAST, ended_at ASC NULLS LAST
+		LIMIT 50`, vehicleID)
+	if err != nil {
+		return out, err
+	}
+	defer eRows.Close()
+	for eRows.Next() {
+		var e EquityPackageSummary
+		if err := eRows.Scan(&e.VehicleID, &e.DisplayName, &e.BenefitGroupID, &e.BenefitType, &e.Title, &e.SubTitle, &e.StatusText, &e.Status, &e.StartedAt, &e.EndedAt, &e.DaysRemaining, &e.ItemCount, &e.UpdatedAt); err != nil {
+			return out, err
+		}
+		out.Equities = append(out.Equities, e)
+	}
+	if err := eRows.Err(); err != nil {
+		return out, err
+	}
+
+	var m VehicleDailyMetric
+	merr := q.pool.QueryRow(ctx, `
+		SELECT vehicle_id, display_name, stat_date, traffic_package, traffic_surplus, traffic_total, traffic_unit, sentry_day_count, sentry_total_count, updated_at
+		FROM analytics.v_vehicle_daily_metrics
+		WHERE ($1::bigint = 0 OR vehicle_id = $1)
+		ORDER BY stat_date DESC
+		LIMIT 1`, vehicleID).Scan(
+		&m.VehicleID, &m.DisplayName, &m.StatDate, &m.TrafficPackage, &m.TrafficSurplus, &m.TrafficTotal, &m.TrafficUnit, &m.SentryDayCount, &m.SentryTotalCount, &m.UpdatedAt,
+	)
+	if merr == nil {
+		out.LatestMetric = &m
+	} else if !errors.Is(merr, pgx.ErrNoRows) {
+		return out, merr
+	}
+	return out, nil
+}
+
+func (q *PGQuerier) GetVehicleConfigs(ctx context.Context, vehicleID int64) ([]VehicleConfigSummary, error) {
+	rows, err := q.pool.Query(ctx, `
+		SELECT vehicle_id, display_name, capability, config_value, chinese_desc, english_desc, verified_at
+		FROM analytics.v_vehicle_configs
+		WHERE ($1::bigint = 0 OR vehicle_id = $1)
+		ORDER BY vehicle_id, capability`, vehicleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []VehicleConfigSummary
+	for rows.Next() {
+		var c VehicleConfigSummary
+		if err := rows.Scan(&c.VehicleID, &c.DisplayName, &c.Capability, &c.Value, &c.ChineseDesc, &c.EnglishDesc, &c.VerifiedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (q *PGQuerier) GetMonthlyReports(ctx context.Context, vehicleID int64, limit int) ([]MonthlyReportEntry, error) {
+	if limit <= 0 || limit > 36 {
+		limit = 12
+	}
+	rows, err := q.pool.Query(ctx, `
+		SELECT vehicle_id, display_name, month_label, trip_count, total_distance_km, total_assisted_km, ad_ratio_pct,
+		       total_energy_used_kwh, avg_kwh_per_100km, driving_energy_pct, temp_ctrl_energy_pct, device_energy_pct, other_energy_pct,
+		       charge_count, total_charge_kwh, total_charge_cost, max_trip_km, top_destination
+		FROM analytics.v_monthly_report
+		WHERE ($1::bigint = 0 OR vehicle_id = $1)
+		ORDER BY month DESC
+		LIMIT $2`, vehicleID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MonthlyReportEntry
+	for rows.Next() {
+		var r MonthlyReportEntry
+		if err := rows.Scan(
+			&r.VehicleID, &r.DisplayName, &r.MonthLabel, &r.TripCount, &r.TotalDistanceKM, &r.TotalAssistedKM, &r.ADRatioPct,
+			&r.TotalEnergyUsedKWh, &r.AvgKWhPer100KM, &r.DrivingEnergyPct, &r.TempCtrlEnergyPct, &r.DeviceEnergyPct, &r.OtherEnergyPct,
+			&r.ChargeCount, &r.TotalChargeKWh, &r.TotalChargeCost, &r.MaxTripKM, &r.TopDestination,
+		); err != nil {
+			return nil, err
+		}
+		r.ICEComparableCostRMB, r.EstimatedSavingsRMB = EstimateICESavings(r.TotalDistanceKM, r.TotalChargeCost)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 func (q *PGQuerier) QueryVehicleEvents(ctx context.Context, vehicleID int64, limit int) ([]VehicleEventSummary, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 20
@@ -587,10 +860,14 @@ type MemoryQuerier struct {
 	Drain        []DrainSummary
 	Footprint    []FootprintEntry
 	Maintenance  []MaintenanceSummary
-	HomeChargers []HomeChargerSummary
-	ADProgress   []ADProgressEntry
-	Events       []VehicleEventSummary
-	Health       SystemHealth
+	HomeChargers   []HomeChargerSummary
+	ADProgress     []ADProgressEntry
+	DailyAD        []DailyADStat
+	Care           VehicleCareSummary
+	VehicleConfigs []VehicleConfigSummary
+	MonthlyReports []MonthlyReportEntry
+	Events         []VehicleEventSummary
+	Health         SystemHealth
 }
 
 // NewMockQuerier builds a realistic read-only sample dataset (zero real user data).
@@ -668,6 +945,38 @@ func NewMockQuerier() *MemoryQuerier {
 		ADProgress: []ADProgressEntry{
 			{VehicleID: 1, DisplayName: "Demo SU7 Max", SnapshotDate: now, ActiveDays: 65, TotalMileageKM: 1840.2, HNOAMileageKM: 1120.0, CNOAMileageKM: 320.2, NOAMileageKM: 1440.2, LCCMileageKM: 400.0, ParkingCount: 38, UpdatedAt: now},
 		},
+		DailyAD: []DailyADStat{
+			{VehicleID: 1, DisplayName: "Demo SU7 Max", StatDate: now.Truncate(24 * time.Hour), HumanMileageKM: 18.0, ADMileageKM: 24.0, TotalMileageKM: 42.0, ADMileagePct: 57.1},
+		},
+		Care: VehicleCareSummary{
+			Reminders: []ServiceReminderSummary{
+				{VehicleID: 1, DisplayName: "Demo SU7 Max", ReminderID: "rem-demo-1", DueAt: func(t time.Time) *time.Time { return &t }(now.AddDate(0, 0, 25)), DaysRemaining: iv(25), Title: "商业险到期提醒", Description: "示例保险提醒", UpdatedAt: now},
+			},
+			Equities: []EquityPackageSummary{
+				{VehicleID: 1, DisplayName: "Demo SU7 Max", BenefitGroupID: "eq-demo-1", Title: "整车质保", StatusText: "生效中", EndedAt: func(t time.Time) *time.Time { return &t }(now.AddDate(2, 0, 0)), DaysRemaining: iv(730), ItemCount: 5, UpdatedAt: now},
+			},
+			LatestMetric: &VehicleDailyMetric{
+				VehicleID: 1, DisplayName: "Demo SU7 Max", StatDate: now.Truncate(24 * time.Hour),
+				TrafficPackage: "车载网络流量", TrafficSurplus: f64(210), TrafficTotal: f64(365), TrafficUnit: "天",
+				SentryDayCount: iv(1), SentryTotalCount: iv(12), UpdatedAt: now,
+			},
+		},
+		VehicleConfigs: []VehicleConfigSummary{
+			{VehicleID: 1, DisplayName: "Demo SU7 Max", Capability: "config_1", Value: "20寸轮毂", ChineseDesc: "轮毂规格", VerifiedAt: now},
+		},
+		MonthlyReports: func() []MonthlyReportEntry {
+			ice, sav := EstimateICESavings(912.4, 118.5)
+			return []MonthlyReportEntry{
+				{
+					VehicleID: 1, DisplayName: "Demo SU7 Max", MonthLabel: now.Format("2006-01"),
+					TripCount: 42, TotalDistanceKM: 912.4, TotalAssistedKM: 410.0, ADRatioPct: 44.9,
+					TotalEnergyUsedKWh: 135.2, AvgKWhPer100KM: f64(14.8),
+					DrivingEnergyPct: f64(79), TempCtrlEnergyPct: f64(14), DeviceEnergyPct: f64(5), OtherEnergyPct: f64(2),
+					ChargeCount: 6, TotalChargeKWh: 152.0, TotalChargeCost: 118.5, MaxTripKM: 128.4, TopDestination: "Home",
+					ICEComparableCostRMB: ice, EstimatedSavingsRMB: sav,
+				},
+			}
+		}(),
 		Events: []VehicleEventSummary{
 			{ID: 1, VehicleID: func(v int64) *int64 { return &v }(1), Source: "ota", Category: "ota_update", Title: "OTA 1.20.0", Content: "Sample release note", OccurredAt: now.Add(-24 * time.Hour)},
 		},
@@ -712,6 +1021,18 @@ func (m *MemoryQuerier) ListHomeChargers(context.Context) ([]HomeChargerSummary,
 }
 func (m *MemoryQuerier) GetADProgress(context.Context, int64, int) ([]ADProgressEntry, error) {
 	return m.ADProgress, nil
+}
+func (m *MemoryQuerier) GetDailyADStats(context.Context, int64, int) ([]DailyADStat, error) {
+	return m.DailyAD, nil
+}
+func (m *MemoryQuerier) GetVehicleCare(context.Context, int64) (VehicleCareSummary, error) {
+	return m.Care, nil
+}
+func (m *MemoryQuerier) GetVehicleConfigs(context.Context, int64) ([]VehicleConfigSummary, error) {
+	return m.VehicleConfigs, nil
+}
+func (m *MemoryQuerier) GetMonthlyReports(context.Context, int64, int) ([]MonthlyReportEntry, error) {
+	return m.MonthlyReports, nil
 }
 func (m *MemoryQuerier) QueryVehicleEvents(context.Context, int64, int) ([]VehicleEventSummary, error) {
 	return m.Events, nil

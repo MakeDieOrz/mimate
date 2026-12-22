@@ -766,4 +766,76 @@
       renderMap();
     }
   }
+
+  // Copy-to-clipboard buttons for Markdown reports & HA Lovelace YAML.
+  for (const btn of document.querySelectorAll("[data-copy-target]")) {
+    btn.addEventListener("click", async () => {
+      const targetId = btn.dataset.copyTarget;
+      const el = targetId ? document.getElementById(targetId) : null;
+      if (!el) return;
+      const text = "value" in el ? el.value : el.textContent || "";
+      const orig = btn.textContent;
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.textContent = "已复制 ✓";
+      } catch (_) {
+        if ("select" in el) el.select();
+        btn.textContent = "请按 Ctrl/Cmd+C";
+      }
+      setTimeout(() => {
+        btn.textContent = orig;
+      }, 1800);
+    });
+  }
+
+  // On-demand memory-only parking photo preview (lazy loaded only on click).
+  const photoGrid = document.getElementById("parking-photo-grid");
+  const photoStatus = document.getElementById("parking-photo-status");
+  for (const btn of document.querySelectorAll("[data-load-photos]")) {
+    btn.addEventListener("click", async () => {
+      const vid = btn.dataset.loadPhotos;
+      if (!vid || !photoGrid || !photoStatus) return;
+      photoStatus.textContent = "正在从小米云端按需拉取环视图元数据…";
+      photoGrid.textContent = "";
+      try {
+        const res = await fetch(`/admin/vehicles/${encodeURIComponent(vid)}/parking-photos`, {
+          credentials: "same-origin",
+        });
+        if (!res.ok) {
+          photoStatus.textContent = `加载失败（HTTP ${res.status}）`;
+          return;
+        }
+        const items = await res.json();
+        if (!Array.isArray(items) || items.length === 0) {
+          photoStatus.textContent = "当前暂无云端缓存的泊车环视图。";
+          return;
+        }
+        const labelMap = {
+          OVERHEAD: "俯视图",
+          FRONT: "前视",
+          BACK: "后视",
+          LEFT: "左视",
+          RIGHT: "右视",
+        };
+        const stamp = Date.now();
+        for (const it of items) {
+          const fig = document.createElement("figure");
+          fig.className = "photo-card";
+          const img = document.createElement("img");
+          img.alt = labelMap[it.picture_type] || it.picture_type;
+          img.loading = "lazy";
+          img.src = `/admin/vehicles/${encodeURIComponent(vid)}/parking-photos/${encodeURIComponent(it.picture_type)}?t=${stamp}`;
+          const cap = document.createElement("figcaption");
+          const dt = it.captured_at ? new Date(it.captured_at).toLocaleString("zh-CN") : "";
+          cap.textContent = `${labelMap[it.picture_type] || it.picture_type}${dt ? " · " + dt : ""}`;
+          fig.appendChild(img);
+          fig.appendChild(cap);
+          photoGrid.appendChild(fig);
+        }
+        photoStatus.textContent = `已加载 ${items.length} 张环视图（内存临时解密，关闭页面即释放）。`;
+      } catch (_) {
+        photoStatus.textContent = "加载泊车环视图失败，请稍后重试。";
+      }
+    });
+  }
 })();

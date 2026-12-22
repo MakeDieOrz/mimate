@@ -120,3 +120,28 @@ func TestV16TripEnergyAndDailyADMigration(t *testing.T) {
 		}
 	}
 }
+
+func TestV17CareAnalyticsAndReportsMigration(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0011_v17_care_analytics_and_reports.sql"))
+	if err != nil {
+		t.Fatalf("read 0011 migration: %v", err)
+	}
+	sqlText := string(raw)
+	for _, want := range []string{
+		"core.service_reminders",
+		"core.equity_packages",
+		"core.vehicle_daily_metrics",
+		"analytics.v_service_reminders",
+		"analytics.v_equity_packages",
+		"analytics.v_vehicle_daily_metrics",
+		"analytics.v_vehicle_configs",
+		"analytics.v_footprint_heatmap",
+		"analytics.v_efficiency_correlation",
+		"analytics.v_monthly_report",
+		"GRANT SELECT ON ALL TABLES IN SCHEMA analytics TO mimate_grafana_ro",
+	} {
+		if !strings.Contains(sqlText, want) {
+			t.Fatalf("0011_v17_care_analytics_and_reports.sql missing %q", want)
+		}
+	}
+}

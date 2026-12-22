@@ -266,7 +266,8 @@ func (r *Runner) BackfillHistory(ctx context.Context) (BackfillReport, error) {
 						cursor = nextCursor
 					}
 				}
-				r.syncMonthlyVehicleStats(ctx, sess, v.ID, v.VID, todayCST, true)
+				adToday, adMonth := r.syncMonthlyVehicleStats(ctx, sess, v.ID, v.VID, todayCST, true)
+				_, _ = adToday, adMonth
 				return nil
 			}))
 
@@ -593,7 +594,11 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 			}
 			cursor = nextCursor
 		}
-		r.syncMonthlyVehicleStats(ctx, sess, v.ID, v.VID, r.now().In(cstZone), false)
+		if adToday, adMonth := r.syncMonthlyVehicleStats(ctx, sess, v.ID, v.VID, r.now().In(cstZone), false); adToday != nil || adMonth != nil {
+			extras.ADTodayKM = adToday
+			extras.ADMonthKM = adMonth
+			hasExtras = true
+		}
 		return nil
 	}))
 
@@ -653,19 +658,35 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 		return r.store.UpsertADSummary(ctx, v.ID, ad)
 	}))
 
-	// Best-effort vehicle cellular traffic quota & sentry event totals for MQTT extras.
+	// Best-effort vehicle cellular traffic quota & sentry event totals for DB + MQTT extras.
 	_ = r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
+		todayCST := r.now().In(cstZone)
+		statDate := time.Date(todayCST.Year(), todayCST.Month(), todayCST.Day(), 0, 0, 0, 0, time.UTC)
+		dailyRec := storage.VehicleDailyMetricsRecord{StatDate: statDate}
+		hasDaily := false
 		if quota, qerr := r.client.FetchTrafficQuota(ctx, sess, v.VID); qerr == nil {
 			qcp := quota
 			extras.Traffic = &qcp
 			hasExtras = true
+			surplus := qcp.Surplus
+			total := qcp.Total
+			dailyRec.TrafficPackage = qcp.PackageName
+			dailyRec.TrafficSurplus = &surplus
+			dailyRec.TrafficTotal = &total
+			dailyRec.TrafficUnit = qcp.Unit
+			hasDaily = true
 		}
 		if sentry, serr := r.client.FetchSentryEventTotal(ctx, sess, v.VID); serr == nil {
 			scp := sentry
 			extras.SentryEvents = &scp
 			hasExtras = true
+			dc := scp.DayCount
+			tc := scp.TotalCount
+			dailyRec.SentryDayCount = &dc
+			dailyRec.SentryTotalCount = &tc
+			hasDaily = true
 			if scp.DayCount > 0 {
-				today := r.now().In(cstZone).Format("2006-01-02")
+				today := todayCST.Format("2006-01-02")
 				prev, _ := r.store.GetSyncCursor(ctx, v.ID, "sentry_day_count")
 				prevCount := 0
 				if pDate, pVal, ok := strings.Cut(prev, ":"); ok && pDate == today {
@@ -679,6 +700,41 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 					_ = r.store.SetSyncCursor(ctx, v.ID, "sentry_day_count", fmt.Sprintf("%s:%d", today, scp.DayCount))
 				}
 			}
+		}
+		if hasDaily {
+			_ = r.store.UpsertVehicleDailyMetrics(ctx, v.ID, dailyRec)
+		}
+		return nil
+	})
+
+	// Zero-wake service reminders & equity/warranty packages (read-only storage; no extra push alerts).
+	_ = r.withSessionRetry(ctx, accountID, func(sess provider.ServiceSession) error {
+		todayCST := r.now().In(cstZone)
+		todayDate := time.Date(todayCST.Year(), todayCST.Month(), todayCST.Day(), 0, 0, 0, 0, time.UTC)
+		if rems, rerr := r.client.ListServiceReminders(ctx, sess, v.VID); rerr == nil && len(rems) > 0 {
+			_ = r.store.UpsertServiceReminders(ctx, v.ID, rems)
+			synced += len(rems)
+			var minDays *int
+			for _, rem := range rems {
+				if rem.DueAt.IsZero() {
+					continue
+				}
+				dueCST := rem.DueAt.In(cstZone)
+				dueDate := time.Date(dueCST.Year(), dueCST.Month(), dueCST.Day(), 0, 0, 0, 0, time.UTC)
+				days := int(dueDate.Sub(todayDate).Hours() / 24)
+				if days >= 0 && (minDays == nil || days < *minDays) {
+					d := days
+					minDays = &d
+				}
+			}
+			if minDays != nil {
+				extras.NextReminderDays = minDays
+				hasExtras = true
+			}
+		}
+		if eqs, eerr := r.client.ListEquityPackages(ctx, sess, v.VID); eerr == nil && len(eqs) > 0 {
+			_ = r.store.UpsertEquityPackages(ctx, v.ID, eqs)
+			synced += len(eqs)
 		}
 		return nil
 	})
@@ -827,7 +883,8 @@ func parseADDayDate(raw string, todayCST time.Time) (time.Time, bool) {
 
 // syncMonthlyVehicleStats pulls authoritative monthly mileage, assisted-driving
 // totals, monthly energy breakdown, and 30-day daily AD mileage into storage.
-func (r *Runner) syncMonthlyVehicleStats(ctx context.Context, sess provider.ServiceSession, vehicleID int64, vid string, todayCST time.Time, fullYear bool) {
+// It returns today's AD km and the current CST month's AD km when available.
+func (r *Runner) syncMonthlyVehicleStats(ctx context.Context, sess provider.ServiceSession, vehicleID int64, vid string, todayCST time.Time, fullYear bool) (*float64, *float64) {
 	monthsBack := 2
 	if fullYear {
 		monthsBack = 12
@@ -871,7 +928,7 @@ func (r *Runner) syncMonthlyVehicleStats(ctx context.Context, sess provider.Serv
 
 	adp, err := r.client.FetchADPeriodData(ctx, sess, vid)
 	if err != nil {
-		return
+		return nil, nil
 	}
 	for _, it := range adp.MonthData {
 		parts := strings.Split(strings.TrimSpace(it.Date), ".")
@@ -899,6 +956,8 @@ func (r *Runner) syncMonthlyVehicleStats(ctx context.Context, sess provider.Serv
 
 	var daily []storage.DailyADRecord
 	var curTot, curAD float64
+	var todayADPtr, monthADPtr *float64
+	todayKey := todayCST.Format("2006-01-02")
 	for _, d := range adp.DayData {
 		statDate, ok := parseADDayDate(d.Date, todayCST)
 		if !ok {
@@ -915,6 +974,10 @@ func (r *Runner) syncMonthlyVehicleStats(ctx context.Context, sess provider.Serv
 			TotalMileageKM: total,
 			ADMileagePct:   d.ADMileagePct,
 		})
+		if statDate.Format("2006-01-02") == todayKey {
+			v := d.ADMileageKM
+			todayADPtr = &v
+		}
 		if statDate.Year() == todayCST.Year() && statDate.Month() == todayCST.Month() {
 			curTot += total
 			curAD += d.ADMileageKM
@@ -932,7 +995,10 @@ func (r *Runner) syncMonthlyVehicleStats(ctx context.Context, sess provider.Serv
 			OfficialMileageKM: &curTot,
 			OfficialADKM:      &curAD,
 		})
+		v := curAD
+		monthADPtr = &v
 	}
+	return todayADPtr, monthADPtr
 }
 
 // Helper kept for compile-time reference to time.

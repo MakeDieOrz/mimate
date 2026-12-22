@@ -1,0 +1,19 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to MiMate",
+        "description": "Read-only local polling against MiMate /api/v1/* (never wakes the vehicle).",
+        "data": {
+          "base_url": "MiMate URL",
+          "api_token": "API Token (MIMATE_API_TOKEN)",
+          "scan_interval": "Poll interval (seconds)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to MiMate",
+      "invalid_auth": "Invalid API token"
+    }
+  }
+}

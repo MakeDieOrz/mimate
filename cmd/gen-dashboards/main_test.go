@@ -93,6 +93,15 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 				if spec.Slug == "09-footprint" && !strings.Contains(rawStr, "v_visited_districts") {
 					t.Fatalf("09-footprint in %s must query analytics.v_visited_districts", p)
 				}
+				if spec.Slug == "09-footprint" && !strings.Contains(rawStr, "v_footprint_heatmap") {
+					t.Fatalf("09-footprint in %s must query analytics.v_footprint_heatmap", p)
+				}
+				if spec.Slug == "01-overview" && !strings.Contains(rawStr, "v_service_reminders") {
+					t.Fatalf("01-overview in %s must query analytics.v_service_reminders", p)
+				}
+				if spec.Slug == "08-parking-drain" && !strings.Contains(rawStr, "v_vehicle_daily_metrics") {
+					t.Fatalf("08-parking-drain in %s must query analytics.v_vehicle_daily_metrics", p)
+				}
 				if spec.Slug == "01-overview" && panel["id"] == float64(7) {
 					opts, _ := panel["options"].(map[string]interface{})
 					ro, _ := opts["reduceOptions"].(map[string]interface{})
@@ -115,7 +124,7 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 					}
 				}
 				if spec.Slug == "06-efficiency" {
-					for _, token := range []string{"analytics.v_daily_ad", "driving_energy_pct"} {
+					for _, token := range []string{"analytics.v_daily_ad", "driving_energy_pct", "v_efficiency_correlation"} {
 						if !strings.Contains(rawStr, token) {
 							t.Fatalf("06-efficiency in %s must query %s", p, token)
 						}

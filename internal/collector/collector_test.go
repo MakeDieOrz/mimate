@@ -52,6 +52,9 @@ type memStore struct {
 	adCount       int
 	monthlyStats  map[string]storage.MonthlyVehicleStatsRecord
 	dailyAD       []storage.DailyADRecord
+	reminders     []provider.ServiceReminder
+	equities      []provider.EquityPackage
+	dailyMetrics  []storage.VehicleDailyMetricsRecord
 	events        map[string]storage.VehicleEventRecord
 	photos        map[string]provider.ParkingPhoto
 	cursors       map[string]string
@@ -342,6 +345,24 @@ func (m *memStore) UpsertDailyADStats(_ context.Context, _ int64, records []stor
 	m.dailyAD = append([]storage.DailyADRecord(nil), records...)
 	return nil
 }
+func (m *memStore) UpsertServiceReminders(_ context.Context, _ int64, items []provider.ServiceReminder) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reminders = append([]provider.ServiceReminder(nil), items...)
+	return nil
+}
+func (m *memStore) UpsertEquityPackages(_ context.Context, _ int64, items []provider.EquityPackage) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.equities = append([]provider.EquityPackage(nil), items...)
+	return nil
+}
+func (m *memStore) UpsertVehicleDailyMetrics(_ context.Context, _ int64, rec storage.VehicleDailyMetricsRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.dailyMetrics = append(m.dailyMetrics, rec)
+	return nil
+}
 func (m *memStore) UpsertVehicleEvents(_ context.Context, _ *int64, source string, events []storage.VehicleEventRecord) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -414,6 +435,8 @@ type fakeCloud struct {
 	configs         []provider.VehicleConfigItem
 	monthStatsByKey map[string]provider.TripMonthStats
 	adPeriod        *provider.ADPeriodData
+	reminders       []provider.ServiceReminder
+	equities        []provider.EquityPackage
 }
 
 func (f *fakeCloud) ExchangePassToken(_ context.Context, _ provider.AccountCredentials) (provider.ServiceSession, error) {
@@ -504,6 +527,12 @@ func (f *fakeCloud) FetchADPeriodData(_ context.Context, _ provider.ServiceSessi
 		return *f.adPeriod, nil
 	}
 	return provider.ADPeriodData{VID: vid}, nil
+}
+func (f *fakeCloud) ListServiceReminders(_ context.Context, _ provider.ServiceSession, _ string) ([]provider.ServiceReminder, error) {
+	return f.reminders, nil
+}
+func (f *fakeCloud) ListEquityPackages(_ context.Context, _ provider.ServiceSession, _ string) ([]provider.EquityPackage, error) {
+	return f.equities, nil
 }
 func (f *fakeCloud) FetchOTADetails(_ context.Context, _ provider.ServiceSession, _ string) (provider.OTADetails, error) {
 	return provider.OTADetails{DisplayVersion: "1.20.5", ShortDescription: "notes"}, nil
@@ -992,5 +1021,54 @@ func TestSyncMonthlyAndDailyADStats(t *testing.T) {
 	}
 	if dec.DrivingEnergyPct == nil || *dec.DrivingEnergyPct != 78 {
 		t.Fatalf("expected 2026-12 driving_energy_pct=78 preserved after DayData merge, got %+v", dec)
+	}
+}
+
+func TestSyncCareEquitiesAndDailyMetrics(t *testing.T) {
+	store := newMemStore()
+	_, _ = store.UpsertAccountWithCredentials(context.Background(),
+		storage.AccountRecord{Label: "test", LoginMode: "shared", DeviceID: "dev1"},
+		provider.AccountCredentials{PassToken: "pt", UserID: "u1", DeviceID: "dev1"},
+		&provider.ServiceSession{ServiceToken: "tok", CUserID: "cu"},
+	)
+
+	tNow := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	end := tNow.AddDate(1, 0, 0)
+	cloud := &fakeCloud{
+		vehicles: []provider.Vehicle{{VID: "VID1", Name: "Car1"}},
+		reminders: []provider.ServiceReminder{
+			{ReminderID: "rem-1", DueAt: tNow.AddDate(0, 0, 18), Title: "商业险到期提醒"},
+		},
+		equities: []provider.EquityPackage{
+			{BenefitGroupID: "eq-1", Title: "整车质保", StatusText: "生效中", EndedAt: &end, ItemCount: 4},
+		},
+		adPeriod: &provider.ADPeriodData{
+			VID: "VID1",
+			DayData: []provider.ADPeriodPoint{
+				{Date: "12.22", HumanMileageKM: 10, ADMileageKM: 25, TotalMileageKM: 35, ADMileagePct: 71},
+			},
+		},
+	}
+
+	var gotExtras CloudExtras
+	r := NewRunner(store, cloud, engine.NewSleepSafeScheduler(engine.DefaultConfig()), vault.NewAccountLocker(), Config{
+		Now: func() time.Time { return tNow },
+		OnCloudExtras: func(_ storage.VehicleRecord, ex CloudExtras) {
+			gotExtras = ex
+		},
+	})
+	if err := r.SyncHistoryOnce(context.Background()); err != nil {
+		t.Fatalf("SyncHistoryOnce: %v", err)
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if len(store.reminders) != 1 || len(store.equities) != 1 || len(store.dailyMetrics) != 1 {
+		t.Fatalf("expected 1 reminder/equity/dailyMetric, got rem=%d eq=%d dm=%d", len(store.reminders), len(store.equities), len(store.dailyMetrics))
+	}
+	if gotExtras.NextReminderDays == nil || *gotExtras.NextReminderDays != 18 {
+		t.Fatalf("expected NextReminderDays=18, got %+v", gotExtras.NextReminderDays)
+	}
+	if gotExtras.ADTodayKM == nil || *gotExtras.ADTodayKM != 25 || gotExtras.ADMonthKM == nil || *gotExtras.ADMonthKM != 25 {
+		t.Fatalf("expected ADTodayKM=25 ADMonthKM=25, got today=%v month=%v", gotExtras.ADTodayKM, gotExtras.ADMonthKM)
 	}
 }

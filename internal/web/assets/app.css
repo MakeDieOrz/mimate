@@ -1230,4 +1230,89 @@
     border: 0 !important;
     white-space: nowrap !important;
   }
+
+  .badge-danger {
+    background: var(--danger-bg);
+    color: var(--danger-text);
+    border-color: var(--danger);
+  }
+
+  .config-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+    gap: 0.65rem;
+  }
+
+  .config-item {
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: 0.5rem 0.7rem;
+    background: var(--bg-subtle);
+  }
+
+  .config-label {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+  }
+
+  .config-value {
+    font-size: 0.875rem;
+    font-weight: 600;
+    margin-top: 0.15rem;
+    word-break: break-word;
+  }
+
+  .photo-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+    gap: 0.75rem;
+  }
+
+  .photo-card {
+    margin: 0;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    background: var(--bg-subtle);
+  }
+
+  .photo-card img {
+    display: block;
+    width: 100%;
+    height: auto;
+    object-fit: cover;
+  }
+
+  .photo-card figcaption {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    padding: 0.4rem 0.6rem;
+  }
+
+  .ha-compare-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+    gap: 0.9rem;
+  }
+
+  .plain-list {
+    margin: 0;
+    padding-left: 1.1rem;
+    display: grid;
+    gap: 0.35rem;
+    font-size: 0.875rem;
+  }
+
+  .code-box {
+    width: 100%;
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    line-height: 1.45;
+    padding: 0.75rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+    resize: vertical;
+  }
 }

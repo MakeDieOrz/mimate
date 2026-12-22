@@ -710,6 +710,106 @@
       ],
       "title": "Assisted Driving Cumulative Snapshots",
       "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Trips \u003e= 2km grouped by average speed band",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 82,
+            "gradientMode": "scheme",
+            "lineWidth": 0
+          }
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 40
+      },
+      "id": 12,
+      "options": {
+        "barWidth": 0.88,
+        "groupWidth": 0.72,
+        "legend": {
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "auto",
+        "stacking": "none",
+        "tooltip": {
+          "mode": "multi"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT speed_band AS \"Speed Band\", ROUND(AVG(avg_consumption)::numeric, 1) AS \"kWh/100km\", ROUND(AVG(driving_energy_pct)::numeric, 1) AS \"Drive (%)\" FROM analytics.v_efficiency_correlation WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND speed_band IS NOT NULL GROUP BY speed_band_order, speed_band ORDER BY speed_band_order;",
+          "refId": "A"
+        }
+      ],
+      "title": "Consumption by Speed Band",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Matches outside temp samples within +/-30 min of live trips",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "fillOpacity": 82,
+            "gradientMode": "scheme",
+            "lineWidth": 0
+          }
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 40
+      },
+      "id": 13,
+      "options": {
+        "barWidth": 0.88,
+        "groupWidth": 0.72,
+        "legend": {
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "auto",
+        "stacking": "none",
+        "tooltip": {
+          "mode": "multi"
+        },
+        "xTickLabelRotation": 0
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT temp_band AS \"Outside Temp\", ROUND(AVG(avg_consumption)::numeric, 1) AS \"kWh/100km\", ROUND(AVG(temp_ctrl_energy_pct)::numeric, 1) AS \"HVAC (%)\" FROM analytics.v_efficiency_correlation WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND temp_band IS NOT NULL GROUP BY temp_band_order, temp_band ORDER BY temp_band_order;",
+          "refId": "A"
+        }
+      ],
+      "title": "Consumption by Outside Temp (Live Polls)",
+      "type": "barchart"
     }
   ],
   "refresh": "10m",
@@ -749,5 +849,5 @@
   "timezone": "browser",
   "title": "06 · Efficiency \u0026 AD",
   "uid": "mimate-en-06-efficiency",
-  "version": 8
+  "version": 9
 }

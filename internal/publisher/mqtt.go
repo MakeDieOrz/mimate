@@ -111,6 +111,9 @@ func BuildDiscoveryConfigsWithOptions(v VehicleMeta, opts DiscoveryOptions) []Di
 		{key: "maint_hepa_filter", name: "HEPA Filter Life", unit: "%", icon: "mdi:air-purifier"},
 		{key: "traffic_surplus_days", name: "Vehicle Network Remaining", unit: "d", icon: "mdi:signal-cellular-3"},
 		{key: "home_charger_month_kwh", name: "Home Charger Month Energy", deviceClass: "energy", unit: "kWh"},
+		{key: "ad_today_km", name: "Today Assisted Driving", deviceClass: "distance", unit: "km", icon: "mdi:steering"},
+		{key: "ad_month_km", name: "Month Assisted Driving", deviceClass: "distance", unit: "km", icon: "mdi:road-variant"},
+		{key: "next_reminder_days", name: "Next Service Reminder", unit: "d", icon: "mdi:calendar-clock"},
 		{key: "last_seen", name: "Last Seen", deviceClass: "timestamp"},
 	}
 
@@ -404,6 +407,9 @@ type CloudExtrasPayload struct {
 	OTA                 *provider.OTADetails
 	SentryEvents        *provider.SentryEventTotal
 	HomeChargerMonthKWh *float64
+	ADTodayKM           *float64
+	ADMonthKM           *float64
+	NextReminderDays    *int
 	OverheadPhotoJPEG   []byte
 }
 
@@ -470,6 +476,15 @@ func BuildCloudExtrasMessages(vehicleID int64, extras CloudExtrasPayload) []Publ
 	}
 	if extras.HomeChargerMonthKWh != nil {
 		addStr(&msgs, "home_charger_month_kwh", fmt.Sprintf("%.2f", *extras.HomeChargerMonthKWh))
+	}
+	if extras.ADTodayKM != nil {
+		addStr(&msgs, "ad_today_km", fmt.Sprintf("%.1f", *extras.ADTodayKM))
+	}
+	if extras.ADMonthKM != nil {
+		addStr(&msgs, "ad_month_km", fmt.Sprintf("%.1f", *extras.ADMonthKM))
+	}
+	if extras.NextReminderDays != nil {
+		addStr(&msgs, "next_reminder_days", strconv.Itoa(*extras.NextReminderDays))
 	}
 	if len(extras.OverheadPhotoJPEG) > 0 {
 		msgs = append(msgs, PublishMessage{

@@ -680,6 +680,27 @@ func speedColoredMarkerLayer(name, speedField string, size int) map[string]inter
 	}
 }
 
+func densityMarkerLayer(name, countField string) map[string]interface{} {
+	return map[string]interface{}{
+		"type": "markers",
+		"name": name,
+		"config": map[string]interface{}{
+			"showLegend": true,
+			"style": map[string]interface{}{
+				"color":   map[string]interface{}{"field": countField, "fixed": "orange"},
+				"size":    map[string]interface{}{"field": countField, "fixed": 6, "min": 4, "max": 18},
+				"opacity": 0.68,
+				"symbol":  map[string]interface{}{"fixed": "img/icons/marker/circle.svg", "mode": "fixed"},
+			},
+		},
+		"location": map[string]interface{}{
+			"mode":      "coords",
+			"latitude":  "latitude",
+			"longitude": "longitude",
+		},
+	}
+}
+
 func routeLayer(name, color string, width int) map[string]interface{} {
 	return map[string]interface{}{
 		"type": "route",
@@ -1059,6 +1080,28 @@ func allSpecs() []dashSpec {
 							overrideWidth(tPair(l, "名称", "Name"), 120),
 							overrideWidth(tPair(l, "型号", "Model"), 150),
 						}),
+
+					makeTablePanel(13, tPair(l, "服务与权益到期提醒", "Service Reminders & Equities"),
+						tPair(l, "汇总保险、保养提醒与质保权益到期倒计时", "Upcoming service reminders and warranty/equity expiration"),
+						grid(0, 22, 12, 7),
+						fmt.Sprintf(`SELECT '%s' AS "%s", title AS "%s", COALESCE(NULLIF(description, ''), '-') AS "%s", due_at AS "%s", days_remaining AS "%s" FROM analytics.v_service_reminders WHERE %s
+UNION ALL
+SELECT '%s', title, COALESCE(NULLIF(status_text, ''), '-'), ended_at, days_remaining FROM analytics.v_equity_packages WHERE %s
+ORDER BY 5 ASC NULLS LAST LIMIT 20;`,
+							tPair(l, "提醒", "Reminder"), tPair(l, "类型", "Type"), tPair(l, "事项", "Title"),
+							tPair(l, "说明/状态", "Detail"), tPair(l, "到期日期", "Due Date"), tPair(l, "剩余(天)", "Days Left"), vc,
+							tPair(l, "权益", "Equity"), vc),
+						[]map[string]interface{}{
+							overrideWidth(tPair(l, "类型", "Type"), 70),
+							overrideWidth(tPair(l, "剩余(天)", "Days Left"), 80),
+						}),
+
+					makeTablePanel(14, tPair(l, "车机流量与哨兵状态 (近 14 天)", "Vehicle Network & Sentry (14d)"),
+						tPair(l, "每日记录的车载网络剩余天数与哨兵事件计数", "Daily network quota balance and sentry event counts"),
+						grid(12, 22, 12, 7),
+						fmt.Sprintf(`SELECT stat_date AS "%s", traffic_surplus AS "%s", traffic_unit AS "%s", sentry_day_count AS "%s", sentry_total_count AS "%s" FROM analytics.v_vehicle_daily_metrics WHERE %s ORDER BY stat_date DESC LIMIT 14;`,
+							tPair(l, "日期", "Date"), tPair(l, "流量剩余", "Network Left"),
+							tPair(l, "单位", "Unit"), tPair(l, "当日哨兵", "Sentry Today"), tPair(l, "累计哨兵", "Sentry Total"), vc), nil),
 				}
 			},
 		},
@@ -1482,6 +1525,20 @@ UNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;`, vc),
 						fmt.Sprintf(`SELECT snapshot_date AS "%s", active_days AS "%s", total_mileage_km AS "%s", hnoa_mileage_km AS "HNOA(km)", cnoa_mileage_km AS "CNOA(km)", noa_mileage_km AS "NOA(km)", lcc_mileage_km AS "LCC(km)", acc_mileage_km AS "ACC(km)", parking_count AS "%s" FROM analytics.v_ad_progress WHERE %s ORDER BY snapshot_date DESC LIMIT 60;`,
 							tPair(l, "日期", "Date"), tPair(l, "活跃天数", "Active Days"),
 							tPair(l, "累计智驾(km)", "Total AD (km)"), tPair(l, "自动泊车(次)", "Auto Parkings"), vc), nil),
+
+					makeGroupedBarChartPanel(12, tPair(l, "均速区间 vs 百公里电耗", "Consumption by Speed Band"),
+						tPair(l, "筛选里程 ≥ 2km 的行程，对比不同均速下的平均百公里电耗", "Trips >= 2km grouped by average speed band"),
+						grid(0, 40, 12, 8),
+						fmt.Sprintf(`SELECT speed_band AS "%s", ROUND(AVG(avg_consumption)::numeric, 1) AS "%s", ROUND(AVG(driving_energy_pct)::numeric, 1) AS "%s" FROM analytics.v_efficiency_correlation WHERE %s AND speed_band IS NOT NULL GROUP BY speed_band_order, speed_band ORDER BY speed_band_order;`,
+							tPair(l, "均速区间", "Speed Band"), tPair(l, "百公里电耗", "kWh/100km"), tPair(l, "驱动占比(%)", "Drive (%)"), vc),
+						""),
+
+					makeGroupedBarChartPanel(13, tPair(l, "室外温度 vs 百公里电耗（实时采集行程）", "Consumption by Outside Temp (Live Polls)"),
+						tPair(l, "关联行程起止 ±30 分钟内的车外温度采样，分析冬季/夏季温控开销", "Matches outside temp samples within +/-30 min of live trips"),
+						grid(12, 40, 12, 8),
+						fmt.Sprintf(`SELECT temp_band AS "%s", ROUND(AVG(avg_consumption)::numeric, 1) AS "%s", ROUND(AVG(temp_ctrl_energy_pct)::numeric, 1) AS "%s" FROM analytics.v_efficiency_correlation WHERE %s AND temp_band IS NOT NULL GROUP BY temp_band_order, temp_band ORDER BY temp_band_order;`,
+							tPair(l, "室外温度", "Outside Temp"), tPair(l, "百公里电耗", "kWh/100km"), tPair(l, "温控占比(%)", "HVAC (%)"), vc),
+						""),
 				}
 			},
 		},
@@ -1604,6 +1661,13 @@ UNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;`, vc),
 							overrideWidth(tPair(l, "开始时间", "Started At"), 155),
 							overrideWidth(tPair(l, "结束时间", "Ended At"), 155),
 						}),
+
+					makeTimeseriesPanel(8, tPair(l, "每日哨兵触发次数趋势", "Daily Sentry Events"),
+						tPair(l, "来自小米云端哨兵统计，配合上方停车掉电排查高耗电时段", "Daily sentry trigger counts from cloud stats"),
+						grid(0, 22, 24, 7),
+						fmt.Sprintf(`SELECT day_ts AS time, sentry_day_count AS "%s" FROM analytics.v_vehicle_daily_metrics WHERE %s AND sentry_day_count IS NOT NULL AND $__timeFilter(day_ts) ORDER BY stat_date;`,
+							tPair(l, "触发次数", "Events"), vc),
+						"", nil, "bars", []string{"sum", "max", "mean"}),
 				}
 			},
 		},
@@ -1674,6 +1738,15 @@ UNION ALL SELECT 'ACC', COALESCE(acc_mileage_km, 0) FROM latest;`, vc),
 							overrideWidth(tPair(l, "来源", "Source"), 95),
 							overrideWidth(tPair(l, "分类", "Category"), 95),
 							overrideWidth(tPair(l, "标题", "Title"), 140),
+						}),
+
+					makeGeomapPanel(11, tPair(l, "全历史行驶足迹热力图 (OpenStreetMap · WGS-84)", "All-Time Driving Footprint Heatmap (OpenStreetMap · WGS-84)"),
+						tPair(l, "按 ~110m 网格聚合全部历史轨迹点，圆点大小与颜色表示经过频次（最多展示前 2500 个热点网格）", "Aggregates all historical GPS tracks into ~110m cells sized and colored by visit frequency"),
+						grid(0, 31, 24, 11),
+						fmt.Sprintf(`SELECT wgs84_lat AS latitude, wgs84_lon AS longitude, hit_count AS "%s", trip_count AS "%s" FROM analytics.v_footprint_heatmap WHERE %s ORDER BY hit_count DESC LIMIT 2500;`,
+							tPair(l, "经过频次", "Hits"), tPair(l, "涉及行程", "Trips"), vc),
+						[]map[string]interface{}{
+							densityMarkerLayer(tPair(l, "足迹密度", "Density"), tPair(l, "经过频次", "Hits")),
 						}),
 				}
 			},
@@ -1763,7 +1836,7 @@ func buildDashboard(spec dashSpec, l lang) map[string]interface{} {
 		"tags":          tags,
 		"timezone":      "browser",
 		"schemaVersion": 39,
-		"version":       8,
+		"version":       9,
 		"refresh":       spec.Ref,
 		"editable":      false,
 		"graphTooltip":  1,

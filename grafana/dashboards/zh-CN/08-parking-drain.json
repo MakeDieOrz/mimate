@@ -439,6 +439,61 @@
       ],
       "title": "停车明细",
       "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "来自小米云端哨兵统计，配合上方停车掉电排查高耗电时段",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 78,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        }
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 22
+      },
+      "id": 8,
+      "options": {
+        "legend": {
+          "calcs": [
+            "sum",
+            "max",
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT day_ts AS time, sentry_day_count AS \"触发次数\" FROM analytics.v_vehicle_daily_metrics WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND sentry_day_count IS NOT NULL AND $__timeFilter(day_ts) ORDER BY stat_date;",
+          "refId": "A"
+        }
+      ],
+      "title": "每日哨兵触发次数趋势",
+      "type": "timeseries"
     }
   ],
   "refresh": "5m",
@@ -479,5 +534,5 @@
   "timezone": "browser",
   "title": "08 · 停车与静置掉电",
   "uid": "mimate-08-parking-drain",
-  "version": 8
+  "version": 9
 }

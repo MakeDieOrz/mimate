@@ -35,6 +35,9 @@ type CloudExtras struct {
 	OTA                 *provider.OTADetails
 	SentryEvents        *provider.SentryEventTotal
 	HomeChargerMonthKWh *float64
+	ADTodayKM           *float64
+	ADMonthKM           *float64
+	NextReminderDays    *int
 	OverheadPhotoJPEG   []byte
 }
 
@@ -405,15 +408,11 @@ func (r *Runner) pollVehicle(ctx context.Context, accountID int64, v storage.Veh
 	}
 }
 
-// ExecuteVehicleControl executes an opt-in Tier 1 control callback with single-flight
-// session renewal, marks a WakeHint on the Sleep-Safe FSM, and writes an audit row.
-func (r *Runner) ExecuteVehicleControl(ctx context.Context, vehicleID int64, stream string, fn func(sess provider.ServiceSession, vid string) error) error {
+func (r *Runner) findVehicle(ctx context.Context, vehicleID int64) (int64, string, error) {
 	accounts, err := r.store.ListActiveAccounts(ctx)
 	if err != nil {
-		return err
+		return 0, "", err
 	}
-	var targetAcctID int64
-	var targetVID string
 	for _, acct := range accounts {
 		vehicles, verr := r.store.ListEnabledVehicles(ctx, acct.ID)
 		if verr != nil {
@@ -421,17 +420,77 @@ func (r *Runner) ExecuteVehicleControl(ctx context.Context, vehicleID int64, str
 		}
 		for _, v := range vehicles {
 			if v.ID == vehicleID {
-				targetAcctID = acct.ID
-				targetVID = v.VID
-				break
+				return acct.ID, v.VID, nil
 			}
 		}
-		if targetVID != "" {
-			break
-		}
 	}
-	if targetVID == "" {
-		return errors.New("collector: vehicle not found or disabled")
+	return 0, "", errors.New("collector: vehicle not found or disabled")
+}
+
+// ListVehicleParkingPhotos fetches zero-wake cloud-cached parking photo metadata
+// with signed DownloadURI and SecretKey stripped before returning.
+func (r *Runner) ListVehicleParkingPhotos(ctx context.Context, vehicleID int64) ([]provider.ParkingPhoto, error) {
+	acctID, vid, err := r.findVehicle(ctx, vehicleID)
+	if err != nil {
+		return nil, err
+	}
+	var sanitized []provider.ParkingPhoto
+	err = r.withSessionRetry(ctx, acctID, func(sess provider.ServiceSession) error {
+		photos, perr := r.client.FetchParkingPhotos(ctx, sess, vid)
+		if perr != nil {
+			return perr
+		}
+		sanitized = make([]provider.ParkingPhoto, 0, len(photos))
+		for _, p := range photos {
+			p.DownloadURI = ""
+			p.SecretKey = ""
+			sanitized = append(sanitized, p)
+		}
+		return nil
+	})
+	return sanitized, err
+}
+
+// FetchDecryptedParkingPhoto decrypts the requested surround-view parking photo
+// strictly in memory without persisting or logging keys or signed URLs.
+func (r *Runner) FetchDecryptedParkingPhoto(ctx context.Context, vehicleID int64, pictureType string) ([]byte, error) {
+	want := strings.ToUpper(strings.TrimSpace(pictureType))
+	switch want {
+	case "OVERHEAD", "FRONT", "BACK", "LEFT", "RIGHT":
+	default:
+		return nil, errors.New("collector: unsupported parking photo type")
+	}
+	acctID, vid, err := r.findVehicle(ctx, vehicleID)
+	if err != nil {
+		return nil, err
+	}
+	var jpegBytes []byte
+	err = r.withSessionRetry(ctx, acctID, func(sess provider.ServiceSession) error {
+		photos, perr := r.client.FetchParkingPhotos(ctx, sess, vid)
+		if perr != nil {
+			return perr
+		}
+		for _, p := range photos {
+			if strings.EqualFold(p.PictureType, want) {
+				b, derr := r.client.DownloadAndDecryptParkingPhoto(ctx, p)
+				if derr != nil {
+					return derr
+				}
+				jpegBytes = b
+				return nil
+			}
+		}
+		return errors.New("collector: parking photo not found")
+	})
+	return jpegBytes, err
+}
+
+// ExecuteVehicleControl executes an opt-in Tier 1 control callback with single-flight
+// session renewal, marks a WakeHint on the Sleep-Safe FSM, and writes an audit row.
+func (r *Runner) ExecuteVehicleControl(ctx context.Context, vehicleID int64, stream string, fn func(sess provider.ServiceSession, vid string) error) error {
+	targetAcctID, targetVID, err := r.findVehicle(ctx, vehicleID)
+	if err != nil {
+		return err
 	}
 
 	started := r.now()

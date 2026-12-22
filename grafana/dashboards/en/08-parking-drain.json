@@ -439,6 +439,61 @@
       ],
       "title": "Parking Sessions",
       "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Daily sentry trigger counts from cloud stats",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 78,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": true
+          }
+        }
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 22
+      },
+      "id": 8,
+      "options": {
+        "legend": {
+          "calcs": [
+            "sum",
+            "max",
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT day_ts AS time, sentry_day_count AS \"Events\" FROM analytics.v_vehicle_daily_metrics WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND sentry_day_count IS NOT NULL AND $__timeFilter(day_ts) ORDER BY stat_date;",
+          "refId": "A"
+        }
+      ],
+      "title": "Daily Sentry Events",
+      "type": "timeseries"
     }
   ],
   "refresh": "5m",
@@ -479,5 +534,5 @@
   "timezone": "browser",
   "title": "08 · Parking \u0026 Drain",
   "uid": "mimate-en-08-parking-drain",
-  "version": 8
+  "version": 9
 }

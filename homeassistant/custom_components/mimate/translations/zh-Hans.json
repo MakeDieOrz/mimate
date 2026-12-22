@@ -1,0 +1,19 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "连接 MiMate",
+        "description": "仅轮询 MiMate 本地只读 API（/api/v1/*），绝不直连小米云或唤醒车辆。",
+        "data": {
+          "base_url": "MiMate 访问地址",
+          "api_token": "API Token（MIMATE_API_TOKEN）",
+          "scan_interval": "轮询间隔（秒）"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "无法连接到 MiMate，请检查地址和端口",
+      "invalid_auth": "API Token 无效"
+    }
+  }
+}

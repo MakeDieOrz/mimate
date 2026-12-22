@@ -406,6 +406,34 @@ func TestMQTTAccountAuthOKStates(t *testing.T) {
 	}
 }
 
+func TestMQTTV17ExtraDiscoveryAndStates(t *testing.T) {
+	msgs := BuildDiscoveryConfigs(VehicleMeta{ID: 7, Name: "Car7", Model: "YU7"})
+	topics := map[string]bool{}
+	for _, m := range msgs {
+		topics[m.Topic] = true
+	}
+	for _, key := range []string{"ad_today_km", "ad_month_km", "next_reminder_days"} {
+		want := "homeassistant/sensor/mimate_7_" + key + "/config"
+		if !topics[want] {
+			t.Fatalf("missing MQTT discovery topic %s", want)
+		}
+	}
+	todayAD, monthAD := 12.5, 184.2
+	remDays := 15
+	pub := BuildCloudExtrasMessages(7, CloudExtrasPayload{
+		ADTodayKM:        &todayAD,
+		ADMonthKM:        &monthAD,
+		NextReminderDays: &remDays,
+	})
+	got := map[string]string{}
+	for _, p := range pub {
+		got[p.Topic] = string(p.Payload)
+	}
+	if got["mimate/vehicles/7/ad_today_km"] != "12.5" || got["mimate/vehicles/7/ad_month_km"] != "184.2" || got["mimate/vehicles/7/next_reminder_days"] != "15" {
+		t.Fatalf("unexpected v0.17.0 MQTT payloads: %+v", got)
+	}
+}
+
 func TestMQTTChargingEntitiesAndCommandParsing(t *testing.T) {
 	msgs := BuildDiscoveryConfigsWithOptions(
 		VehicleMeta{ID: 5, Name: "Car5", Model: "YU7 Max"},

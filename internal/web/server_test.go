@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -923,5 +924,109 @@ func TestAdminLogsEndpointAndLevelCSRF(t *testing.T) {
 	h.ServeHTTP(rwOK, reqOK)
 	if rwOK.Code != http.StatusSeeOther || rb.Level() != "debug" {
 		t.Fatalf("expected 303 and level=debug, got code=%d level=%q", rwOK.Code, rb.Level())
+	}
+}
+
+type fakePhotoProvider struct{}
+
+func (fakePhotoProvider) ListVehicleParkingPhotos(_ context.Context, _ int64) ([]provider.ParkingPhoto, error) {
+	return []provider.ParkingPhoto{
+		{PictureType: "OVERHEAD", ObjectName: "obj-1", OriginFileSize: 12345, Timestamp: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)},
+	}, nil
+}
+
+func (fakePhotoProvider) FetchDecryptedParkingPhoto(_ context.Context, _ int64, picType string) ([]byte, error) {
+	if picType == "OVERHEAD" {
+		return []byte{0xFF, 0xD8, 0xFF, 0xE0}, nil
+	}
+	return nil, errors.New("not found")
+}
+
+func TestV17APIsPhotosReportAndHATabs(t *testing.T) {
+	srv, err := NewServer(Config{
+		AdminUser:     "admin",
+		AdminPassword: "strong-password-123",
+		APIToken:      "test-api-token",
+	}, query.NewMockQuerier(), nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	srv.SetParkingPhotoProvider(fakePhotoProvider{})
+	h := srv.Handler()
+
+	// 1. Read-only Bearer APIs return 200 with expected JSON tokens.
+	for _, tc := range []struct {
+		path string
+		want string
+	}{
+		{"/api/v1/daily-ad", "ad_mileage_km"},
+		{"/api/v1/care", "rem-demo-1"},
+		{"/api/v1/configs", "config_1"},
+		{"/api/v1/report", "estimated_savings_rmb"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.Header.Set("Authorization", "Bearer test-api-token")
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, req)
+		if rw.Code != http.StatusOK || !strings.Contains(rw.Body.String(), tc.want) {
+			t.Fatalf("%s failed: code=%d body=%s", tc.path, rw.Code, rw.Body.String())
+		}
+	}
+
+	// 2. Authenticate session and inspect /, photo list, and JPEG preview.
+	rwLG := httptest.NewRecorder()
+	h.ServeHTTP(rwLG, httptest.NewRequest(http.MethodGet, "/login", nil))
+	loginCSRF := extractCSRF(t, rwLG.Body.String())
+	var preCookie *http.Cookie
+	for _, c := range rwLG.Result().Cookies() {
+		if c.Name == "mimate_csrf" {
+			preCookie = c
+		}
+	}
+	reqLogin := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{
+		"csrf_token": {loginCSRF}, "username": {"admin"}, "password": {"strong-password-123"},
+	}.Encode()))
+	reqLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqLogin.AddCookie(preCookie)
+	rwLP := httptest.NewRecorder()
+	h.ServeHTTP(rwLP, reqLogin)
+	var sessCookie *http.Cookie
+	for _, c := range rwLP.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			sessCookie = c
+		}
+	}
+
+	reqIdx := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqIdx.AddCookie(sessCookie)
+	rwIdx := httptest.NewRecorder()
+	h.ServeHTTP(rwIdx, reqIdx)
+	body := rwIdx.Body.String()
+	for _, want := range []string{"tab-report", "用车报告", "tab-ha", "HA 集成", "data-load-photos=", "ha-lovelace-yaml", "report-md"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("expected %q in GET / HTML", want)
+		}
+	}
+	if strings.Contains(body, "onclick=") {
+		t.Fatal("GET / HTML must not contain inline onclick handlers (strict CSP)")
+	}
+
+	reqList := httptest.NewRequest(http.MethodGet, "/admin/vehicles/1/parking-photos", nil)
+	reqList.AddCookie(sessCookie)
+	rwList := httptest.NewRecorder()
+	h.ServeHTTP(rwList, reqList)
+	if rwList.Code != http.StatusOK || !strings.Contains(rwList.Body.String(), "OVERHEAD") {
+		t.Fatalf("parking photo list failed: %d %s", rwList.Code, rwList.Body.String())
+	}
+	if strings.Contains(strings.ToLower(rwList.Body.String()), "secret") || strings.Contains(strings.ToLower(rwList.Body.String()), "download_uri") {
+		t.Fatalf("secret or signed URL leaked in parking photo list: %s", rwList.Body.String())
+	}
+
+	reqImg := httptest.NewRequest(http.MethodGet, "/admin/vehicles/1/parking-photos/OVERHEAD", nil)
+	reqImg.AddCookie(sessCookie)
+	rwImg := httptest.NewRecorder()
+	h.ServeHTTP(rwImg, reqImg)
+	if rwImg.Code != http.StatusOK || rwImg.Header().Get("Content-Type") != "image/jpeg" || !strings.Contains(rwImg.Header().Get("Cache-Control"), "no-store") {
+		t.Fatalf("parking photo image failed: code=%d ct=%q cc=%q", rwImg.Code, rwImg.Header().Get("Content-Type"), rwImg.Header().Get("Cache-Control"))
 	}
 }

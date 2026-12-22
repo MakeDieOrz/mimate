@@ -1,0 +1,92 @@
+# MiMate Native Home Assistant Lovelace Dashboard Template
+# Replace `mimate_1_` with your actual vehicle ID if you have multiple vehicles
+# (or copy the pre-filled YAML directly from MiMate Admin UI -> "HA 集成").
+title: MiMate 小米汽车
+views:
+  - title: 车况总览
+    path: overview
+    icon: mdi:car-electric
+    cards:
+      - type: gauge
+        entity: sensor.mimate_1_battery_level
+        name: 动力电池电量
+        min: 0
+        max: 100
+        severity:
+          green: 50
+          yellow: 20
+          red: 0
+
+      - type: entities
+        title: 核心状态
+        show_header_toggle: false
+        entities:
+          - entity: sensor.mimate_1_range_km
+            name: 动态续航
+          - entity: sensor.mimate_1_standard_range_km
+            name: CLTC 标准续航
+          - entity: sensor.mimate_1_odometer_km
+            name: 总里程
+          - entity: sensor.mimate_1_charging_state
+            name: 充电状态
+          - entity: sensor.mimate_1_charging_power_kw
+            name: 充电功率
+          - entity: sensor.mimate_1_parking_spot
+            name: 地下车位
+          - entity: sensor.mimate_1_state
+            name: 休眠采集状态
+
+      - type: entities
+        title: 智驾与车务提醒
+        show_header_toggle: false
+        entities:
+          - entity: sensor.mimate_1_ad_today_km
+            name: 今日智驾里程
+          - entity: sensor.mimate_1_ad_month_km
+            name: 本月智驾里程
+          - entity: sensor.mimate_1_next_reminder_days
+            name: 下次服务/保险提醒
+          - entity: sensor.mimate_1_traffic_surplus_days
+            name: 车载流量剩余
+          - entity: sensor.mimate_1_sentry_events_today
+            name: 今日哨兵触发
+          - entity: sensor.mimate_1_home_charger_month_kwh
+            name: 家充桩本月电量
+
+      - type: entities
+        title: 胎压与温度
+        show_header_toggle: false
+        entities:
+          - entity: sensor.mimate_1_tire_fl_bar
+            name: 左前胎压
+          - entity: sensor.mimate_1_tire_fr_bar
+            name: 右前胎压
+          - entity: sensor.mimate_1_tire_rl_bar
+            name: 左后胎压
+          - entity: sensor.mimate_1_tire_rr_bar
+            name: 右后胎压
+          - entity: sensor.mimate_1_inside_temp
+            name: 车内温度
+          - entity: sensor.mimate_1_outside_temp
+            name: 车外温度
+
+      - type: map
+        entities:
+          - entity: device_tracker.mimate_1_location
+        default_zoom: 15
+
+      - type: picture-entity
+        entity: image.mimate_1_parking_overhead
+        name: 最新泊车俯视图
+        show_state: false
+
+      # Uncomment below only if you enabled Tier 1 climate/sentry/charging controls in MiMate Settings:
+      # - type: thermostat
+      #   entity: climate.mimate_1_climate
+      # - type: entities
+      #   title: 可选舒适控制
+      #   entities:
+      #     - entity: switch.mimate_1_sentry_switch
+      #     - entity: switch.mimate_1_defrost
+      #     - entity: switch.mimate_1_charging_switch
+      #     - entity: number.mimate_1_charging_current_limit

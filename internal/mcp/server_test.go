@@ -21,7 +21,11 @@ func TestMCPStdioAndToolsCall(t *testing.T) {
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_vehicle_status","arguments":{"vehicle_id":1}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_maintenance","arguments":{"vehicle_id":1}}}`,
 		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"list_home_chargers","arguments":{}}}`,
-		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"nonexistent","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_daily_ad","arguments":{"vehicle_id":1}}}`,
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_vehicle_care","arguments":{"vehicle_id":1}}}`,
+		`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"get_vehicle_configs","arguments":{"vehicle_id":1}}}`,
+		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"get_monthly_report","arguments":{"vehicle_id":1}}}`,
+		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"nonexistent","arguments":{}}}`,
 	}, "\n") + "\n"
 
 	var out bytes.Buffer
@@ -30,8 +34,8 @@ func TestMCPStdioAndToolsCall(t *testing.T) {
 	}
 
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 6 {
-		t.Fatalf("expected 6 responses (notification skipped), got %d: %s", len(lines), out.String())
+	if len(lines) != 10 {
+		t.Fatalf("expected 10 responses (notification skipped), got %d: %s", len(lines), out.String())
 	}
 
 	var listResp struct {
@@ -42,8 +46,8 @@ func TestMCPStdioAndToolsCall(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[1]), &listResp); err != nil {
 		t.Fatalf("decode tools/list: %v", err)
 	}
-	if len(listResp.Result.Tools) != 12 {
-		t.Fatalf("expected 12 read-only tools, got %d", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 16 {
+		t.Fatalf("expected 16 read-only tools, got %d", len(listResp.Result.Tools))
 	}
 
 	// Ensure no secrets appear in vehicle status tool output.
@@ -56,9 +60,21 @@ func TestMCPStdioAndToolsCall(t *testing.T) {
 	if !strings.Contains(lines[4], "Demo Home Wallbox") {
 		t.Fatalf("expected home chargers tool output, got: %s", lines[4])
 	}
+	if !strings.Contains(lines[5], "ad_mileage_km") {
+		t.Fatalf("expected daily AD tool output, got: %s", lines[5])
+	}
+	if !strings.Contains(lines[6], "rem-demo-1") || !strings.Contains(lines[6], "eq-demo-1") {
+		t.Fatalf("expected care tool output, got: %s", lines[6])
+	}
+	if !strings.Contains(lines[7], "config_1") {
+		t.Fatalf("expected configs tool output, got: %s", lines[7])
+	}
+	if !strings.Contains(lines[8], "estimated_savings_rmb") {
+		t.Fatalf("expected monthly report tool output, got: %s", lines[8])
+	}
 	// Ensure unknown tool returns JSON-RPC error.
-	if !strings.Contains(lines[5], `"error"`) {
-		t.Fatalf("expected error for unknown tool, got: %s", lines[5])
+	if !strings.Contains(lines[9], `"error"`) {
+		t.Fatalf("expected error for unknown tool, got: %s", lines[9])
 	}
 }
 

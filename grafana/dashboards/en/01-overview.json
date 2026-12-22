@@ -724,6 +724,102 @@
       ],
       "title": "Home Wallbox Chargers",
       "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Upcoming service reminders and warranty/equity expiration",
+      "fieldConfig": {
+        "defaults": {
+          "filterable": true
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Type"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Days Left"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 22
+      },
+      "id": 13,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT 'Reminder' AS \"Type\", title AS \"Title\", COALESCE(NULLIF(description, ''), '-') AS \"Detail\", due_at AS \"Due Date\", days_remaining AS \"Days Left\" FROM analytics.v_service_reminders WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END)\nUNION ALL\nSELECT 'Equity', title, COALESCE(NULLIF(status_text, ''), '-'), ended_at, days_remaining FROM analytics.v_equity_packages WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END)\nORDER BY 5 ASC NULLS LAST LIMIT 20;",
+          "refId": "A"
+        }
+      ],
+      "title": "Service Reminders \u0026 Equities",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Daily network quota balance and sentry event counts",
+      "fieldConfig": {
+        "defaults": {
+          "filterable": true
+        }
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 22
+      },
+      "id": 14,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT stat_date AS \"Date\", traffic_surplus AS \"Network Left\", traffic_unit AS \"Unit\", sentry_day_count AS \"Sentry Today\", sentry_total_count AS \"Sentry Total\" FROM analytics.v_vehicle_daily_metrics WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY stat_date DESC LIMIT 14;",
+          "refId": "A"
+        }
+      ],
+      "title": "Vehicle Network \u0026 Sentry (14d)",
+      "type": "table"
     }
   ],
   "refresh": "1m",
@@ -762,5 +858,5 @@
   "timezone": "browser",
   "title": "01 · Overview",
   "uid": "mimate-en-01-overview",
-  "version": 8
+  "version": 9
 }

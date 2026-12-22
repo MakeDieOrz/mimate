@@ -80,6 +80,14 @@ func main() {
 		err = cmdChargers(ctx, args)
 	case "events":
 		err = cmdEvents(ctx, args)
+	case "daily-ad":
+		err = cmdDailyAD(ctx, args)
+	case "care":
+		err = cmdCare(ctx, args)
+	case "configs":
+		err = cmdConfigs(ctx, args)
+	case "report":
+		err = cmdReport(ctx, args)
 	case "health":
 		err = cmdHealth(ctx, args)
 	default:
@@ -115,6 +123,10 @@ Commands:
   maintenance  Show consumable remaining life & warnings (--vehicle-id, --json, --mock)
   chargers     List bound residential wallbox chargers (--json, --mock)
   events       Query vehicle inbox & OTA change events (--vehicle-id, --limit, --json, --mock)
+  daily-ad     Show 30-day daily assisted vs manual driving mileage (--vehicle-id, --limit, --json, --mock)
+  care         Show service reminders, warranty/equities, and network/sentry status (--vehicle-id, --json, --mock)
+  configs      Show cached vehicle hardware configuration dictionary (--vehicle-id, --json, --mock)
+  report       Show monthly driving reports with EV-vs-ICE savings estimate (--vehicle-id, --limit, --json, --mock)
   health       Show 24h collector/sync health (--json, --mock)
   version      Print version
 `, Version)
@@ -178,6 +190,7 @@ func cmdServe(ctx context.Context, args []string) error {
 	))
 	var adminStore web.AdminStore
 	var onboarder web.AccountOnboarder
+	var photoProv web.ParkingPhotoProvider
 	var onSync func(context.Context)
 	var onBackfill func(context.Context)
 	var rt *runtimeManager
@@ -213,6 +226,7 @@ func cmdServe(ctx context.Context, args []string) error {
 
 					runner := collector.NewRunner(repo, xClient, sched, vault.NewAccountLocker(), collectorCfg)
 					rt.SetRunner(runner)
+					photoProv = runner
 					onboarder = collector.NewOnboarder(xClient, repo, func(bctx context.Context) {
 						_, _ = runner.BackfillHistory(bctx)
 						_ = runner.PollOnce(bctx)
@@ -265,6 +279,9 @@ func cmdServe(ctx context.Context, args []string) error {
 	}
 	if onboarder != nil {
 		srv.SetAccountOnboarder(onboarder)
+	}
+	if photoProv != nil {
+		srv.SetParkingPhotoProvider(photoProv)
 	}
 	if rt != nil {
 		rt.SetServer(srv)
@@ -1735,6 +1752,104 @@ func cmdEvents(ctx context.Context, args []string) error {
 		return printJSON(events)
 	}
 	fmt.Printf("Events: %d\n", len(events))
+	return nil
+}
+
+func cmdDailyAD(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("daily-ad", flag.ContinueOnError)
+	vid := fs.Int64("vehicle-id", 0, "vehicle ID")
+	limit := fs.Int("limit", 30, "limit")
+	useJSON := fs.Bool("json", true, "output JSON")
+	useMock := fs.Bool("mock", false, "use mock dataset")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	q, cleanup, err := openReadOnlyQuerier(ctx, *useMock)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	items, err := q.GetDailyADStats(ctx, *vid, *limit)
+	if err != nil {
+		return err
+	}
+	if *useJSON {
+		return printJSON(items)
+	}
+	fmt.Printf("Daily AD records: %d\n", len(items))
+	return nil
+}
+
+func cmdCare(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("care", flag.ContinueOnError)
+	vid := fs.Int64("vehicle-id", 0, "vehicle ID")
+	useJSON := fs.Bool("json", true, "output JSON")
+	useMock := fs.Bool("mock", false, "use mock dataset")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	q, cleanup, err := openReadOnlyQuerier(ctx, *useMock)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	care, err := q.GetVehicleCare(ctx, *vid)
+	if err != nil {
+		return err
+	}
+	if *useJSON {
+		return printJSON(care)
+	}
+	fmt.Printf("Reminders: %d, Equities: %d\n", len(care.Reminders), len(care.Equities))
+	return nil
+}
+
+func cmdConfigs(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("configs", flag.ContinueOnError)
+	vid := fs.Int64("vehicle-id", 0, "vehicle ID")
+	useJSON := fs.Bool("json", true, "output JSON")
+	useMock := fs.Bool("mock", false, "use mock dataset")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	q, cleanup, err := openReadOnlyQuerier(ctx, *useMock)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	cfgs, err := q.GetVehicleConfigs(ctx, *vid)
+	if err != nil {
+		return err
+	}
+	if *useJSON {
+		return printJSON(cfgs)
+	}
+	fmt.Printf("Configs: %d\n", len(cfgs))
+	return nil
+}
+
+func cmdReport(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("report", flag.ContinueOnError)
+	vid := fs.Int64("vehicle-id", 0, "vehicle ID")
+	limit := fs.Int("limit", 12, "limit")
+	useJSON := fs.Bool("json", true, "output JSON")
+	useMock := fs.Bool("mock", false, "use mock dataset")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	q, cleanup, err := openReadOnlyQuerier(ctx, *useMock)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	reports, err := q.GetMonthlyReports(ctx, *vid, *limit)
+	if err != nil {
+		return err
+	}
+	if *useJSON {
+		return printJSON(reports)
+	}
+	fmt.Printf("Monthly reports: %d\n", len(reports))
 	return nil
 }
 

@@ -78,6 +78,17 @@ type DailyADRecord struct {
 	ADMileagePct   float64
 }
 
+// VehicleDailyMetricsRecord holds daily vehicle cellular traffic quota and sentry counters.
+type VehicleDailyMetricsRecord struct {
+	StatDate         time.Time // Calendar date (YYYY-MM-DD in UTC)
+	TrafficPackage   string
+	TrafficSurplus   *float64
+	TrafficTotal     *float64
+	TrafficUnit      string
+	SentryDayCount   *int
+	SentryTotalCount *int
+}
+
 // SyncRunRecord logs a collector or reconciler execution outcome.
 type SyncRunRecord struct {
 	VehicleID    *int64
@@ -120,6 +131,9 @@ type Store interface {
 	UpsertADSummary(ctx context.Context, vehicleID int64, ad provider.ADSummary) error
 	UpsertMonthlyVehicleStats(ctx context.Context, vehicleID int64, rec MonthlyVehicleStatsRecord) error
 	UpsertDailyADStats(ctx context.Context, vehicleID int64, records []DailyADRecord) error
+	UpsertServiceReminders(ctx context.Context, vehicleID int64, items []provider.ServiceReminder) error
+	UpsertEquityPackages(ctx context.Context, vehicleID int64, items []provider.EquityPackage) error
+	UpsertVehicleDailyMetrics(ctx context.Context, vehicleID int64, rec VehicleDailyMetricsRecord) error
 	UpsertVehicleEvents(ctx context.Context, vehicleID *int64, source string, events []VehicleEventRecord) (int, error)
 	UpsertParkingPhotoMeta(ctx context.Context, vehicleID int64, photos []provider.ParkingPhoto) (int, error)
 
@@ -1345,6 +1359,126 @@ func (r *PGRepo) UpsertDailyADStats(ctx context.Context, vehicleID int64, record
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+// UpsertServiceReminders idempotently stores vehicle service/insurance reminders.
+func (r *PGRepo) UpsertServiceReminders(ctx context.Context, vehicleID int64, items []provider.ServiceReminder) error {
+	if vehicleID <= 0 || len(items) == 0 {
+		return nil
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for i, it := range items {
+		id := strings.TrimSpace(it.ReminderID)
+		if id == "" {
+			if strings.TrimSpace(it.Title) != "" {
+				id = "title:" + sha256HexString(strings.TrimSpace(it.Title))[:16]
+			} else {
+				id = fmt.Sprintf("idx:%d", i)
+			}
+		}
+		var dueAt *time.Time
+		if !it.DueAt.IsZero() {
+			t := it.DueAt.UTC()
+			dueAt = &t
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO core.service_reminders (
+				vehicle_id, reminder_id, due_at, has_unread, title, description, action_label, updated_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+			ON CONFLICT (vehicle_id, reminder_id) DO UPDATE SET
+				due_at = COALESCE(EXCLUDED.due_at, core.service_reminders.due_at),
+				has_unread = EXCLUDED.has_unread,
+				title = COALESCE(NULLIF(EXCLUDED.title, ''), core.service_reminders.title),
+				description = COALESCE(NULLIF(EXCLUDED.description, ''), core.service_reminders.description),
+				action_label = COALESCE(NULLIF(EXCLUDED.action_label, ''), core.service_reminders.action_label),
+				updated_at = now()`,
+			vehicleID, id, dueAt, it.HasUnread, it.Title, it.Description, it.ActionLabel,
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// UpsertEquityPackages idempotently stores vehicle warranty/insurance/service benefit packages.
+func (r *PGRepo) UpsertEquityPackages(ctx context.Context, vehicleID int64, items []provider.EquityPackage) error {
+	if vehicleID <= 0 || len(items) == 0 {
+		return nil
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for i, it := range items {
+		id := strings.TrimSpace(it.BenefitGroupID)
+		if id == "" {
+			if strings.TrimSpace(it.Title) != "" {
+				id = "title:" + sha256HexString(strings.TrimSpace(it.Title))[:16]
+			} else {
+				id = fmt.Sprintf("idx:%d", i)
+			}
+		}
+		var startedAt, endedAt *time.Time
+		if it.StartedAt != nil && !it.StartedAt.IsZero() {
+			t := it.StartedAt.UTC()
+			startedAt = &t
+		}
+		if it.EndedAt != nil && !it.EndedAt.IsZero() {
+			t := it.EndedAt.UTC()
+			endedAt = &t
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO core.equity_packages (
+				vehicle_id, benefit_group_id, benefit_type, title, sub_title, status_text, status,
+				started_at, ended_at, item_count, updated_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())
+			ON CONFLICT (vehicle_id, benefit_group_id) DO UPDATE SET
+				benefit_type = COALESCE(NULLIF(EXCLUDED.benefit_type, ''), core.equity_packages.benefit_type),
+				title = COALESCE(NULLIF(EXCLUDED.title, ''), core.equity_packages.title),
+				sub_title = COALESCE(NULLIF(EXCLUDED.sub_title, ''), core.equity_packages.sub_title),
+				status_text = COALESCE(NULLIF(EXCLUDED.status_text, ''), core.equity_packages.status_text),
+				status = EXCLUDED.status,
+				started_at = COALESCE(EXCLUDED.started_at, core.equity_packages.started_at),
+				ended_at = COALESCE(EXCLUDED.ended_at, core.equity_packages.ended_at),
+				item_count = EXCLUDED.item_count,
+				updated_at = now()`,
+			vehicleID, id, it.BenefitType, it.Title, it.SubTitle, it.StatusText, it.Status,
+			startedAt, endedAt, it.ItemCount,
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// UpsertVehicleDailyMetrics persists daily cellular traffic quota and sentry event counts.
+func (r *PGRepo) UpsertVehicleDailyMetrics(ctx context.Context, vehicleID int64, rec VehicleDailyMetricsRecord) error {
+	if vehicleID <= 0 || rec.StatDate.IsZero() {
+		return nil
+	}
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO core.vehicle_daily_metrics (
+			vehicle_id, stat_date, traffic_package, traffic_surplus, traffic_total, traffic_unit,
+			sentry_day_count, sentry_total_count, updated_at
+		) VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, now())
+		ON CONFLICT (vehicle_id, stat_date) DO UPDATE SET
+			traffic_package = COALESCE(NULLIF(EXCLUDED.traffic_package, ''), core.vehicle_daily_metrics.traffic_package),
+			traffic_surplus = COALESCE(EXCLUDED.traffic_surplus, core.vehicle_daily_metrics.traffic_surplus),
+			traffic_total = COALESCE(EXCLUDED.traffic_total, core.vehicle_daily_metrics.traffic_total),
+			traffic_unit = COALESCE(NULLIF(EXCLUDED.traffic_unit, ''), core.vehicle_daily_metrics.traffic_unit),
+			sentry_day_count = COALESCE(EXCLUDED.sentry_day_count, core.vehicle_daily_metrics.sentry_day_count),
+			sentry_total_count = COALESCE(EXCLUDED.sentry_total_count, core.vehicle_daily_metrics.sentry_total_count),
+			updated_at = now()`,
+		vehicleID, rec.StatDate.Format("2006-01-02"),
+		rec.TrafficPackage, rec.TrafficSurplus, rec.TrafficTotal, rec.TrafficUnit,
+		rec.SentryDayCount, rec.SentryTotalCount,
+	)
+	return err
 }
 
 // RepairGCJ02CloudHistoryOnce performs a one-time idempotent GCJ-02 -> WGS-84

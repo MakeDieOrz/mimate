@@ -1,0 +1,71 @@
+blueprint:
+  name: MiMate 抵家 / 离家 / 充电完成联动
+  description: >-
+    根据 MiMate 提供的 GPS 定位或充电状态实体，在车辆抵家、离家或充电完成时执行自定义 Home Assistant 动作
+    （例如发送手机通知、开启车库灯或记录日志）。
+  domain: automation
+  input:
+    vehicle_tracker:
+      name: 车辆定位实体
+      selector:
+        entity:
+          domain: device_tracker
+    home_zone:
+      name: 家的区域
+      default: zone.home
+      selector:
+        entity:
+          domain: zone
+    charging_state:
+      name: 充电状态传感器
+      selector:
+        entity:
+          domain: sensor
+    on_arrive:
+      name: 抵家时执行的动作
+      default: []
+      selector:
+        action: {}
+    on_leave:
+      name: 离家时执行的动作
+      default: []
+      selector:
+        action: {}
+    on_charge_complete:
+      name: 充电完成时执行的动作
+      default: []
+      selector:
+        action: {}
+
+mode: queued
+trigger:
+  - platform: zone
+    entity_id: !input vehicle_tracker
+    zone: !input home_zone
+    event: enter
+    id: arrive
+  - platform: zone
+    entity_id: !input vehicle_tracker
+    zone: !input home_zone
+    event: leave
+    id: leave
+  - platform: state
+    entity_id: !input charging_state
+    from: "charging"
+    to: "complete"
+    id: charge_complete
+
+action:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: arrive
+        sequence: !input on_arrive
+      - conditions:
+          - condition: trigger
+            id: leave
+        sequence: !input on_leave
+      - conditions:
+          - condition: trigger
+            id: charge_complete
+        sequence: !input on_charge_complete

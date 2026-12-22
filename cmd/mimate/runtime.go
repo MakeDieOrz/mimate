@@ -312,6 +312,9 @@ func (m *runtimeManager) OnCloudExtras(v storage.VehicleRecord, extras collector
 		OTA:                 extras.OTA,
 		SentryEvents:        extras.SentryEvents,
 		HomeChargerMonthKWh: extras.HomeChargerMonthKWh,
+		ADTodayKM:           extras.ADTodayKM,
+		ADMonthKM:           extras.ADMonthKM,
+		NextReminderDays:    extras.NextReminderDays,
 		OverheadPhotoJPEG:   extras.OverheadPhotoJPEG,
 	})
 }

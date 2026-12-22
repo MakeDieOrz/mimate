@@ -724,6 +724,102 @@
       ],
       "title": "家充桩状态",
       "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "汇总保险、保养提醒与质保权益到期倒计时",
+      "fieldConfig": {
+        "defaults": {
+          "filterable": true
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "类型"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "剩余(天)"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 22
+      },
+      "id": 13,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT '提醒' AS \"类型\", title AS \"事项\", COALESCE(NULLIF(description, ''), '-') AS \"说明/状态\", due_at AS \"到期日期\", days_remaining AS \"剩余(天)\" FROM analytics.v_service_reminders WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END)\nUNION ALL\nSELECT '权益', title, COALESCE(NULLIF(status_text, ''), '-'), ended_at, days_remaining FROM analytics.v_equity_packages WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END)\nORDER BY 5 ASC NULLS LAST LIMIT 20;",
+          "refId": "A"
+        }
+      ],
+      "title": "服务与权益到期提醒",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "每日记录的车载网络剩余天数与哨兵事件计数",
+      "fieldConfig": {
+        "defaults": {
+          "filterable": true
+        }
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 22
+      },
+      "id": 14,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT stat_date AS \"日期\", traffic_surplus AS \"流量剩余\", traffic_unit AS \"单位\", sentry_day_count AS \"当日哨兵\", sentry_total_count AS \"累计哨兵\" FROM analytics.v_vehicle_daily_metrics WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY stat_date DESC LIMIT 14;",
+          "refId": "A"
+        }
+      ],
+      "title": "车机流量与哨兵状态 (近 14 天)",
+      "type": "table"
     }
   ],
   "refresh": "1m",
@@ -762,5 +858,5 @@
   "timezone": "browser",
   "title": "01 · 车辆总览",
   "uid": "mimate-01-overview",
-  "version": 8
+  "version": 9
 }

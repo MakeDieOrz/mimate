@@ -62,6 +62,12 @@ type SettingsManager interface {
 	SaveAndApplySettings(ctx context.Context, upd storage.RuntimeSettingsUpdate) ([]string, error)
 }
 
+// ParkingPhotoProvider provides on-demand, memory-only decrypted surround-view parking photos.
+type ParkingPhotoProvider interface {
+	ListVehicleParkingPhotos(ctx context.Context, vehicleID int64) ([]provider.ParkingPhoto, error)
+	FetchDecryptedParkingPhoto(ctx context.Context, vehicleID int64, pictureType string) ([]byte, error)
+}
+
 var _ AdminStore = (*storage.PGRepo)(nil)
 
 // Config configures the minimal HTMX admin UI and read-only REST API server.
@@ -83,6 +89,7 @@ type Server struct {
 	admin        AdminStore
 	onboarder    AccountOnboarder
 	settingsMgr  SettingsManager
+	photoProv    ParkingPhotoProvider
 	onSync       func(context.Context)
 	onBackfill   func(context.Context)
 	onTestNotify func(context.Context) error
@@ -115,6 +122,11 @@ func (s *Server) SetAccountOnboarder(ob AccountOnboarder) {
 // SetSettingsManager enables hot-reloaded CSRF-protected runtime settings in the admin UI.
 func (s *Server) SetSettingsManager(sm SettingsManager) {
 	s.settingsMgr = sm
+}
+
+// SetParkingPhotoProvider attaches an on-demand memory-only parking photo preview provider.
+func (s *Server) SetParkingPhotoProvider(p ParkingPhotoProvider) {
+	s.photoProv = p
 }
 
 // SetTestNotifier registers an optional callback for the CSRF-protected test alert button.
@@ -187,6 +199,12 @@ func NewServer(cfg Config, q query.Querier, sched *engine.SleepSafeScheduler) (*
 				return "-"
 			}
 			return strconv.FormatFloat(*p, 'f', prec, 64)
+		},
+		"derefInt": func(p *int) int {
+			if p == nil {
+				return 0
+			}
+			return *p
 		},
 		"derefStr": func(p *string) string {
 			if p == nil || *p == "" {
@@ -392,6 +410,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /admin/settings", s.handleAdminSaveSettings)
 	s.mux.HandleFunc("GET /admin/logs", s.handleAdminLogs)
 	s.mux.HandleFunc("POST /admin/logs/level", s.handleAdminSetLogLevel)
+	s.mux.HandleFunc("GET /admin/vehicles/{id}/parking-photos", s.handleAdminParkingPhotosList)
+	s.mux.HandleFunc("GET /admin/vehicles/{id}/parking-photos/{type}", s.handleAdminParkingPhotoImage)
 
 	// Read-only Bearer-authenticated API.
 	s.mux.HandleFunc("GET /api/v1/vehicles", s.requireBearer(s.cfg.APIToken, s.handleListVehicles))
@@ -402,6 +422,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/maintenance", s.requireBearer(s.cfg.APIToken, s.handleMaintenance))
 	s.mux.HandleFunc("GET /api/v1/home-chargers", s.requireBearer(s.cfg.APIToken, s.handleHomeChargers))
 	s.mux.HandleFunc("GET /api/v1/ad-progress", s.requireBearer(s.cfg.APIToken, s.handleADProgress))
+	s.mux.HandleFunc("GET /api/v1/daily-ad", s.requireBearer(s.cfg.APIToken, s.handleDailyAD))
+	s.mux.HandleFunc("GET /api/v1/care", s.requireBearer(s.cfg.APIToken, s.handleCare))
+	s.mux.HandleFunc("GET /api/v1/configs", s.requireBearer(s.cfg.APIToken, s.handleConfigs))
+	s.mux.HandleFunc("GET /api/v1/report", s.requireBearer(s.cfg.APIToken, s.handleReport))
 	s.mux.HandleFunc("GET /api/v1/events", s.requireBearer(s.cfg.APIToken, s.handleEvents))
 	s.mux.HandleFunc("GET /api/v1/health", s.requireBearer(s.cfg.APIToken, s.handleHealth))
 
@@ -585,6 +609,13 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if s.logBuf != nil {
 		logLevel = s.logBuf.Level()
 	}
+	care, _ := s.querier.GetVehicleCare(r.Context(), 0)
+	configs, _ := s.querier.GetVehicleConfigs(r.Context(), 0)
+	reports, _ := s.querier.GetMonthlyReports(r.Context(), 0, 12)
+	reportAgg := summarizeReports(reports)
+	reportMD := buildReportMarkdown(reports, reportAgg)
+	haYAML := buildHALovelaceYAML(vehicles)
+
 	_ = s.templates.ExecuteTemplate(w, "index.html", map[string]interface{}{
 		"CSRFToken":      sess.CSRFToken,
 		"AssetVer":       s.assetVer,
@@ -595,6 +626,13 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		"Charges":        charges,
 		"Geofences":      geofences,
 		"TariffPlans":    tariffs,
+		"Care":           care,
+		"Configs":        configs,
+		"Reports":        reports,
+		"ReportAgg":      reportAgg,
+		"ReportMD":       reportMD,
+		"HALovelaceYAML": haYAML,
+		"HasPhotos":      s.photoProv != nil,
 		"MapInitJSON":    string(mapInitBytes),
 		"HasAdmin":       s.admin != nil,
 		"HasBackfill":    s.onBackfill != nil,
@@ -1336,6 +1374,227 @@ func (s *Server) handleADProgress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, entries)
+}
+
+func (s *Server) handleDailyAD(w http.ResponseWriter, r *http.Request) {
+	vid, _ := strconv.ParseInt(r.URL.Query().Get("vehicle_id"), 10, 64)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	items, err := s.querier.GetDailyADStats(r.Context(), vid, limit)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleCare(w http.ResponseWriter, r *http.Request) {
+	vid, _ := strconv.ParseInt(r.URL.Query().Get("vehicle_id"), 10, 64)
+	care, err := s.querier.GetVehicleCare(r.Context(), vid)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, care)
+}
+
+func (s *Server) handleConfigs(w http.ResponseWriter, r *http.Request) {
+	vid, _ := strconv.ParseInt(r.URL.Query().Get("vehicle_id"), 10, 64)
+	cfgs, err := s.querier.GetVehicleConfigs(r.Context(), vid)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, cfgs)
+}
+
+func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
+	vid, _ := strconv.ParseInt(r.URL.Query().Get("vehicle_id"), 10, 64)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	reports, err := s.querier.GetMonthlyReports(r.Context(), vid, limit)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, reports)
+}
+
+func (s *Server) handleAdminParkingPhotosList(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := s.currentSession(r); !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return
+	}
+	if s.photoProv == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "parking photos unavailable"})
+		return
+	}
+	vid, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || vid <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid vehicle id"})
+		return
+	}
+	photos, perr := s.photoProv.ListVehicleParkingPhotos(r.Context(), vid)
+	if perr != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": perr.Error()})
+		return
+	}
+	type photoMeta struct {
+		PictureType    string    `json:"picture_type"`
+		CapturedAt     time.Time `json:"captured_at"`
+		OriginFileSize int64     `json:"origin_file_size"`
+	}
+	out := make([]photoMeta, 0, len(photos))
+	for _, p := range photos {
+		out = append(out, photoMeta{
+			PictureType:    p.PictureType,
+			CapturedAt:     p.Timestamp,
+			OriginFileSize: p.OriginFileSize,
+		})
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleAdminParkingPhotoImage(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := s.currentSession(r); !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if s.photoProv == nil {
+		http.Error(w, "parking photos unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	vid, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || vid <= 0 {
+		http.Error(w, "invalid vehicle id", http.StatusBadRequest)
+		return
+	}
+	picType := strings.ToUpper(strings.TrimSpace(r.PathValue("type")))
+	switch picType {
+	case "OVERHEAD", "FRONT", "BACK", "LEFT", "RIGHT":
+	default:
+		http.Error(w, "invalid picture type", http.StatusBadRequest)
+		return
+	}
+	jpegBytes, derr := s.photoProv.FetchDecryptedParkingPhoto(r.Context(), vid, picType)
+	if derr != nil || len(jpegBytes) == 0 {
+		http.Error(w, "photo unavailable", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(jpegBytes)
+}
+
+type reportAggregate struct {
+	Months          int
+	TotalDistanceKM float64
+	TotalAssistedKM float64
+	ADRatioPct      float64
+	TotalChargeKWh  float64
+	TotalChargeCost float64
+	TotalSavingsRMB float64
+}
+
+func summarizeReports(reports []query.MonthlyReportEntry) reportAggregate {
+	var agg reportAggregate
+	agg.Months = len(reports)
+	for _, r := range reports {
+		agg.TotalDistanceKM += r.TotalDistanceKM
+		agg.TotalAssistedKM += r.TotalAssistedKM
+		agg.TotalChargeKWh += r.TotalChargeKWh
+		agg.TotalChargeCost += r.TotalChargeCost
+		agg.TotalSavingsRMB += r.EstimatedSavingsRMB
+	}
+	if agg.TotalDistanceKM > 0 {
+		agg.ADRatioPct = (agg.TotalAssistedKM / agg.TotalDistanceKM) * 100.0
+	}
+	return agg
+}
+
+func buildReportMarkdown(reports []query.MonthlyReportEntry, agg reportAggregate) string {
+	var b strings.Builder
+	b.WriteString("# MiMate 用车报告\n\n")
+	fmt.Fprintf(&b, "- 统计月数：%d 个月\n", agg.Months)
+	fmt.Fprintf(&b, "- 总里程：%.1f km（智驾 %.1f km · 占比 %.1f%%）\n", agg.TotalDistanceKM, agg.TotalAssistedKM, agg.ADRatioPct)
+	fmt.Fprintf(&b, "- 总充电：%.1f kWh · 费用 ¥%.2f\n", agg.TotalChargeKWh, agg.TotalChargeCost)
+	fmt.Fprintf(&b, "- 对比燃油车（按 8.5L/100km · ¥7.8/L）：预计节省 ¥%.2f\n\n", agg.TotalSavingsRMB)
+	if len(reports) > 0 {
+		b.WriteString("| 月份 | 行程数 | 总里程(km) | 智驾(km / %) | 电耗(kWh/100km) | 充电量/费用 | 预计省钱 | 常去地点 |\n")
+		b.WriteString("| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n")
+		for _, r := range reports {
+			cons := "-"
+			if r.AvgKWhPer100KM != nil {
+				cons = fmt.Sprintf("%.1f", *r.AvgKWhPer100KM)
+			}
+			dest := r.TopDestination
+			if dest == "" {
+				dest = "-"
+			}
+			fmt.Fprintf(&b, "| %s | %d | %.1f | %.1f (%.1f%%) | %s | %.1f kWh / ¥%.2f | ¥%.2f | %s |\n",
+				r.MonthLabel, r.TripCount, r.TotalDistanceKM, r.TotalAssistedKM, r.ADRatioPct,
+				cons, r.TotalChargeKWh, r.TotalChargeCost, r.EstimatedSavingsRMB, dest)
+		}
+	}
+	return b.String()
+}
+
+func buildHALovelaceYAML(vehicles []query.VehicleSummary) string {
+	vid := int64(1)
+	name := "我的小米汽车"
+	if len(vehicles) > 0 {
+		vid = vehicles[0].ID
+		if strings.TrimSpace(vehicles[0].DisplayName) != "" {
+			name = vehicles[0].DisplayName
+		}
+	}
+	return fmt.Sprintf(`title: %s
+views:
+  - title: 车况总览
+    path: mimate
+    icon: mdi:car-electric
+    cards:
+      - type: gauge
+        entity: sensor.mimate_%d_battery_level
+        name: 动力电池电量
+        min: 0
+        max: 100
+        severity:
+          green: 50
+          yellow: 20
+          red: 0
+      - type: entities
+        title: 核心状态
+        entities:
+          - entity: sensor.mimate_%d_range_km
+          - entity: sensor.mimate_%d_standard_range_km
+          - entity: sensor.mimate_%d_odometer_km
+          - entity: sensor.mimate_%d_charging_state
+          - entity: sensor.mimate_%d_charging_power_kw
+          - entity: sensor.mimate_%d_parking_spot
+          - entity: sensor.mimate_%d_ad_today_km
+          - entity: sensor.mimate_%d_ad_month_km
+          - entity: sensor.mimate_%d_next_reminder_days
+          - entity: sensor.mimate_%d_traffic_surplus_days
+          - entity: sensor.mimate_%d_sentry_events_today
+          - entity: sensor.mimate_%d_state
+      - type: entities
+        title: 胎压与温度
+        entities:
+          - entity: sensor.mimate_%d_tire_fl_bar
+          - entity: sensor.mimate_%d_tire_fr_bar
+          - entity: sensor.mimate_%d_tire_rl_bar
+          - entity: sensor.mimate_%d_tire_rr_bar
+          - entity: sensor.mimate_%d_inside_temp
+          - entity: sensor.mimate_%d_outside_temp
+      - type: map
+        entities:
+          - entity: device_tracker.mimate_%d_location
+        default_zoom: 15
+      - type: picture-entity
+        entity: image.mimate_%d_parking_overhead
+        name: 最新泊车俯视图
+`, name, vid, vid, vid, vid, vid, vid, vid, vid, vid, vid, vid, vid, vid, vid, vid, vid, vid, vid, vid, vid, vid)
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {

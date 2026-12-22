@@ -1,0 +1,11 @@
+{
+  "domain": "mimate",
+  "name": "MiMate",
+  "codeowners": ["@MakeDieOrz"],
+  "config_flow": true,
+  "documentation": "https://github.com/MakeDieOrz/mimate",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/MakeDieOrz/mimate/issues",
+  "requirements": [],
+  "version": "0.17.0"
+}
