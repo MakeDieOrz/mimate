@@ -20,6 +20,7 @@ import (
 
 	"github.com/mimate/mimate/internal/engine"
 	"github.com/mimate/mimate/internal/mcp"
+	"github.com/mimate/mimate/internal/provider"
 	"github.com/mimate/mimate/internal/query"
 	"github.com/mimate/mimate/internal/storage"
 )
@@ -46,6 +47,8 @@ type AdminStore interface {
 
 // AccountOnboarder handles authenticated in-browser Xiaomi account onboarding.
 type AccountOnboarder interface {
+	StartQRLogin(ctx context.Context, label, loginMode, deviceProfile, deviceID, mobileID string) (provider.QRLoginStatus, error)
+	GetQRLoginStatus(id string) (provider.QRLoginStatus, bool)
 	StartSMSLogin(ctx context.Context, username, password, label, loginMode, deviceProfile string) (challengeID string, needSMS bool, vehiclesAdded int, err error)
 	VerifySMSLogin(ctx context.Context, challengeID, smsCode string) (vehiclesAdded int, err error)
 	ImportCredentials(ctx context.Context, label, loginMode, deviceProfile, userID, passToken, deviceID, mobileID, cUserID string) (vehiclesAdded int, err error)
@@ -143,6 +146,7 @@ type sessionData struct {
 	Username       string
 	CSRFToken      string
 	PendingLoginID string
+	PendingQRID    string
 	ExpiresAt      time.Time
 }
 
@@ -225,6 +229,20 @@ func NewServer(cfg Config, q query.Querier, sched *engine.SleepSafeScheduler) (*
 			default:
 				return s
 			}
+		},
+		"safeQRDataURI": func(uri string) template.URL {
+			const prefix = "data:image/png;base64,"
+			if !strings.HasPrefix(uri, prefix) {
+				return ""
+			}
+			b64 := uri[len(prefix):]
+			for i := 0; i < len(b64); i++ {
+				ch := b64[i]
+				if !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '+' || ch == '/' || ch == '=') {
+					return ""
+				}
+			}
+			return template.URL(uri)
 		},
 		"zhEnergySource": func(s string) string {
 			switch s {
@@ -319,6 +337,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /admin/sync", s.handleAdminSync)
 	s.mux.HandleFunc("POST /admin/recalculate", s.handleAdminRecalculate)
 	s.mux.HandleFunc("POST /admin/notify-test", s.handleAdminNotifyTest)
+	s.mux.HandleFunc("POST /admin/accounts/qr-start", s.handleAdminAccountQRStart)
+	s.mux.HandleFunc("GET /admin/accounts/qr-status", s.handleAdminAccountQRStatus)
 	s.mux.HandleFunc("POST /admin/accounts/login-start", s.handleAdminAccountLoginStart)
 	s.mux.HandleFunc("POST /admin/accounts/login-verify", s.handleAdminAccountLoginVerify)
 	s.mux.HandleFunc("POST /admin/accounts/import", s.handleAdminAccountImport)
@@ -456,6 +476,15 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		loaded, _ := s.settingsMgr.LoadSettings(r.Context())
 		settings = loaded.Redacted()
 	}
+	var pendingQR *provider.QRLoginStatus
+	if sess.PendingQRID != "" && s.onboarder != nil {
+		if st, ok := s.onboarder.GetQRLoginStatus(sess.PendingQRID); ok && st.Status == "pending" {
+			cp := st
+			pendingQR = &cp
+		} else {
+			s.setSessionPendingQR(r, "")
+		}
+	}
 	_ = s.templates.ExecuteTemplate(w, "index.html", map[string]interface{}{
 		"CSRFToken":      sess.CSRFToken,
 		"AssetVer":       s.assetVer,
@@ -471,6 +500,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		"HasSettings":    hasSettings,
 		"Settings":       settings,
 		"PendingLoginID": sess.PendingLoginID,
+		"PendingQR":      pendingQR,
 		"HasNotifier":    s.notifierActive(),
 		"Flash":          r.URL.Query().Get("msg"),
 	})
@@ -752,6 +782,69 @@ func (s *Server) setSessionPendingLogin(r *http.Request, challengeID string) {
 		sess.PendingLoginID = challengeID
 		s.sessions[c.Value] = sess
 	}
+}
+
+func (s *Server) setSessionPendingQR(r *http.Request, qid string) {
+	ck, err := r.Cookie(sessionCookieName)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	if sd, ok := s.sessions[ck.Value]; ok {
+		sd.PendingQRID = qid
+		s.sessions[ck.Value] = sd
+	}
+	s.mu.Unlock()
+}
+
+func (s *Server) handleAdminAccountQRStart(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdminCSRF(w, r); !ok {
+		return
+	}
+	if s.onboarder == nil {
+		redirectMsgTab(w, r, "在线账号登录功能未启用（请确认主密钥与数据库已配置）", "tab-accounts")
+		return
+	}
+	st, err := s.onboarder.StartQRLogin(
+		r.Context(),
+		strings.TrimSpace(r.FormValue("label")),
+		strings.TrimSpace(r.FormValue("login_mode")),
+		strings.TrimSpace(r.FormValue("device_profile")),
+		strings.TrimSpace(r.FormValue("device_id")),
+		strings.TrimSpace(r.FormValue("mobile_id")),
+	)
+	if err != nil {
+		redirectMsgTab(w, r, "生成二维码失败："+err.Error(), "tab-accounts")
+		return
+	}
+	s.setSessionPendingQR(r, st.ID)
+	redirectMsgTab(w, r, "二维码已生成，请使用小米手机或小米汽车 App 扫码确认", "tab-accounts")
+}
+
+func (s *Server) handleAdminAccountQRStatus(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := s.currentSession(r); !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if s.onboarder == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "failed", "message": "onboarder disabled"})
+		return
+	}
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	st, ok := s.onboarder.GetQRLoginStatus(id)
+	if !ok {
+		s.setSessionPendingQR(r, "")
+		writeJSON(w, http.StatusOK, map[string]string{"status": "expired", "message": "二维码已过期，请重新生成"})
+		return
+	}
+	if st.Status != "pending" {
+		s.setSessionPendingQR(r, "")
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"status":         st.Status,
+		"message":        st.Message,
+		"vehicles_added": st.VehiclesAdded,
+	})
 }
 
 func (s *Server) handleAdminAccountLoginStart(w http.ResponseWriter, r *http.Request) {

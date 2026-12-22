@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mimate/mimate/internal/engine"
+	"github.com/mimate/mimate/internal/provider"
 	"github.com/mimate/mimate/internal/query"
 	"github.com/mimate/mimate/internal/storage"
 )
@@ -404,8 +405,29 @@ type fakeOnboarder struct {
 	verifiedSMS    string
 	importedUID    string
 	importedProf   string
+	qrStarted      bool
+	qrMobileID     string
+	qrStatus       provider.QRLoginStatus
 }
 
+func (f *fakeOnboarder) StartQRLogin(_ context.Context, _, _, deviceProfile, _, mobileID string) (provider.QRLoginStatus, error) {
+	f.qrStarted = true
+	f.startedProfile = deviceProfile
+	f.qrMobileID = mobileID
+	f.qrStatus = provider.QRLoginStatus{
+		ID:        "qr_test_1",
+		Status:    "pending",
+		QRDataURI: "data:image/png;base64,iVBORw0KGgo=",
+		Tips:      "scan me",
+	}
+	return f.qrStatus, nil
+}
+func (f *fakeOnboarder) GetQRLoginStatus(id string) (provider.QRLoginStatus, bool) {
+	if id != f.qrStatus.ID {
+		return provider.QRLoginStatus{}, false
+	}
+	return f.qrStatus, true
+}
 func (f *fakeOnboarder) StartSMSLogin(_ context.Context, username, _, _, _, deviceProfile string) (string, bool, int, error) {
 	f.startedUser = username
 	f.startedProfile = deviceProfile
@@ -517,6 +539,27 @@ func TestAdminAccountOnboardingSMSAndImportCSRF(t *testing.T) {
 	}
 	if ob.importedUID != "u999" || ob.importedProf != "ios" {
 		t.Fatalf("expected importedUID=u999 profile=ios, got %q/%q", ob.importedUID, ob.importedProf)
+	}
+
+	// Step 4: official QR login start + status endpoint.
+	if rw := postForm("/admin/accounts/qr-start", url.Values{"csrf_token": {"bad"}}); rw.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for bad CSRF on qr-start, got %d", rw.Code)
+	}
+	if rw := postForm("/admin/accounts/qr-start", url.Values{"csrf_token": {csrf}, "label": {"QR"}, "login_mode": {"master"}, "device_profile": {"android"}, "mobile_id": {"MID-SLOT"}}); rw.Code != http.StatusSeeOther {
+		t.Fatalf("accounts/qr-start failed: %d", rw.Code)
+	}
+	if !ob.qrStarted || ob.qrMobileID != "MID-SLOT" {
+		t.Fatalf("expected qrStarted=true mobileId=MID-SLOT, got %v/%q", ob.qrStarted, ob.qrMobileID)
+	}
+	if !strings.Contains(getIndex(), "data:image/png;base64,iVBORw0KGgo=") {
+		t.Fatal("expected QR PNG data URI rendered in index HTML")
+	}
+	reqQS := httptest.NewRequest(http.MethodGet, "/admin/accounts/qr-status?id=qr_test_1", nil)
+	reqQS.AddCookie(sessCookie)
+	rwQS := httptest.NewRecorder()
+	h.ServeHTTP(rwQS, reqQS)
+	if rwQS.Code != http.StatusOK || !strings.Contains(rwQS.Body.String(), `"status":"pending"`) {
+		t.Fatalf("unexpected qr-status response: %d %s", rwQS.Code, rwQS.Body.String())
 	}
 }
 

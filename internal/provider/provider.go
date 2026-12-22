@@ -34,6 +34,17 @@ type LoginChallenge struct {
 	Context  string
 }
 
+// QRLoginStatus holds non-secret state for an active Xiaomi QR code login flow.
+type QRLoginStatus struct {
+	ID            string    `json:"id"`
+	Status        string    `json:"status"` // "pending", "completed", "failed", "expired"
+	QRDataURI     string    `json:"-"`
+	Tips          string    `json:"tips,omitempty"`
+	Message       string    `json:"message,omitempty"`
+	VehiclesAdded int       `json:"vehicles_added,omitempty"`
+	ExpiresAt     time.Time `json:"expires_at"`
+}
+
 // Vehicle describes a Xiaomi EV returned by getUserCarListV3.
 type Vehicle struct {
 	VID             string `json:"vid"`

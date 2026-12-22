@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -26,6 +27,32 @@ func TestNoUntypedParamIntervalArithmetic(t *testing.T) {
 		}
 		if loc := badRE.Find(raw); loc != nil {
 			t.Fatalf("%s contains untyped parameter interval arithmetic %q; compute bounds in Go instead", f, string(loc))
+		}
+	}
+}
+
+// TestAccountCredentialsCheckConstraintCoversAllFields ensures every encrypted
+// vault.account_credentials field written by repo.go is allowed by the latest
+// SQL CHECK constraint migration (prevents SQLSTATE 23514).
+func TestAccountCredentialsCheckConstraintCoversAllFields(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0007_v14_cred_profile.sql"))
+	if err != nil {
+		t.Fatalf("read 0007 migration: %v", err)
+	}
+	sqlText := string(raw)
+	for _, field := range []string{
+		"pass_token",
+		"service_token",
+		"xiaomi_user_id",
+		"c_user_id",
+		"mobile_id",
+		"device_profile",
+		"ssecurity",
+		"ph",
+		"slh",
+	} {
+		if !strings.Contains(sqlText, "'"+field+"'") {
+			t.Fatalf("0007_v14_cred_profile.sql missing allowed field_name %q", field)
 		}
 	}
 }

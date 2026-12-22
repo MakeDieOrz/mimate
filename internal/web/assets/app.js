@@ -310,4 +310,38 @@
       }, 0);
     }
   });
+
+  // 8. Poll active Xiaomi official QR login status without exposing secrets.
+  const qrStatusEl = document.getElementById("qr-poll-status");
+  if (qrStatusEl && qrStatusEl.dataset.qrId) {
+    const qrID = qrStatusEl.dataset.qrId;
+    let stopped = false;
+    const poll = async () => {
+      if (stopped) return;
+      try {
+        const res = await fetch(
+          `/admin/accounts/qr-status?id=${encodeURIComponent(qrID)}`,
+          { credentials: "same-origin" }
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.status === "completed") {
+          stopped = true;
+          const count = data.vehicles_added ?? 0;
+          const msg = `扫码绑定成功，已发现 ${count} 辆车（后台正在回补历史数据）`;
+          location.href = `/?msg=${encodeURIComponent(msg)}#tab-accounts`;
+          return;
+        }
+        if (data.status === "failed" || data.status === "expired") {
+          stopped = true;
+          qrStatusEl.textContent = data.message || "二维码已失效，请重新生成";
+          return;
+        }
+      } catch {
+        // transient network error; retry next tick
+      }
+      if (!stopped) setTimeout(poll, 2000);
+    };
+    setTimeout(poll, 2000);
+  }
 })();

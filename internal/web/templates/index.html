@@ -9,7 +9,7 @@
   <script src="/assets/app.js?v={{.AssetVer}}" defer></script>
   <title>MiMate · 控制台</title>
 </head>
-<body {{if .PendingLoginID}}data-default-tab="tab-accounts"{{end}}>
+<body {{if or .PendingLoginID .PendingQR}}data-default-tab="tab-accounts"{{end}}>
   <a class="skip-link" href="#main">跳至主内容</a>
 
   <header class="app-header">
@@ -218,6 +218,63 @@
           </div>
 
           {{if .HasOnboarder}}
+            {{if .PendingQR}}
+            <div class="subcard subcard-highlight qr-box">
+              <h3>小米官方二维码扫码登录</h3>
+              <img class="qr-img" src="{{safeQRDataURI .PendingQR.QRDataURI}}" alt="小米官方登录二维码" width="220" height="220">
+              <p class="field-hint">{{if .PendingQR.Tips}}{{.PendingQR.Tips}}{{else}}打开小米手机「设置 → 小米账号 → 右上角扫一扫」确认登录。{{end}}</p>
+              <p id="qr-poll-status" data-qr-id="{{.PendingQR.ID}}" class="muted" role="status" aria-live="polite">正在等待手机扫码确认…</p>
+            </div>
+            {{end}}
+
+            <form method="POST" action="/admin/accounts/qr-start" class="mt-md" aria-labelledby="qr-start-legend">
+              <fieldset class="group">
+                <legend id="qr-start-legend">方式一：小米官方二维码扫码登录（推荐 · 免密码 · 防风控）</legend>
+                <p class="field-hint">直接使用小米手机扫码授权，不走密码登录与异地短信校验，大幅降低触发全端下线风险。</p>
+                <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                <div class="form-grid mt-sm">
+                  <div class="field">
+                    <label for="qr-label">备注名称</label>
+                    <input id="qr-label" name="label" type="text" placeholder="如：我的 YU7" autocomplete="off">
+                  </div>
+                  <div class="field">
+                    <label for="qr-mode">登录模式</label>
+                    <select id="qr-mode" name="login_mode">
+                      <option value="shared">共享小号（推荐 · 权限最小）</option>
+                      <option value="master">主账号大号（可拉取家充桩与完整账单）</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="qr-profile">虚拟设备类型</label>
+                    <select id="qr-profile" name="device_profile">
+                      <option value="android">Android（默认推荐）</option>
+                      <option value="ios">iOS（iPhone）</option>
+                      <option value="ipad">iPad（平板）</option>
+                    </select>
+                  </div>
+                </div>
+                <details class="disclosure">
+                  <summary>高级：可选填入已有手机的 deviceId / mobileId（零顶号复用槽位）</summary>
+                  <div class="disclosure-body">
+                    <div class="form-grid">
+                      <div class="field">
+                        <label for="qr-dev">deviceId（可选）</label>
+                        <input id="qr-dev" name="device_id" type="text" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="留空自动生成 16 位">
+                      </div>
+                      <div class="field">
+                        <label for="qr-mob">mobileId（可选）</label>
+                        <input id="qr-mob" name="mobile_id" type="text" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="填入真机 UUID 可跳过 loginDevice">
+                        <p class="field-hint">填写已有手机的 <code>mobileId</code> 时会跳过 <code>loginDevice</code>，直接共用该手机槽位。</p>
+                      </div>
+                    </div>
+                  </div>
+                </details>
+                <div class="form-actions">
+                  <button class="btn btn-primary" type="submit">生成登录二维码</button>
+                </div>
+              </fieldset>
+            </form>
+
             {{if .PendingLoginID}}
             <div class="subcard subcard-highlight">
               <form id="sms-otp-form" method="POST" action="/admin/accounts/login-verify" aria-labelledby="otp-heading">
@@ -237,66 +294,67 @@
             </div>
             {{end}}
 
-            <form method="POST" action="/admin/accounts/login-start" class="mt-md" aria-labelledby="login-start-legend">
-              <fieldset class="group">
-                <legend id="login-start-legend">添加小米账号（免抓包短信登录）</legend>
-                <p class="field-hint">自动向小米注册一台独立虚拟设备，不顶掉手机端小米汽车 App。</p>
-                <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-                <div class="form-grid mt-sm">
-                  <div class="field">
-                    <label for="acct-label">备注名称</label>
-                    <input id="acct-label" name="label" type="text" placeholder="如：我的 YU7" autocomplete="off">
-                  </div>
-                  <div class="field">
-                    <label for="acct-user">手机号 / 邮箱</label>
-                    <input id="acct-user" name="username" type="text" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" data-error="acct-user-err" required>
-                    <div id="acct-user-err" class="field-error"><span role="img" aria-label="错误">❌</span> 请输入小米账号手机号或邮箱。</div>
-                  </div>
-                  <div class="field">
-                    <label for="acct-pass">小米账号密码</label>
-                    <div class="input-group">
-                      <input id="acct-pass" name="password" type="password" autocomplete="new-password" data-error="acct-pass-err" required>
-                      <button type="button" class="btn btn-sm" data-toggle-password="acct-pass" aria-pressed="false" aria-label="显示小米账号密码">显示</button>
+            <details class="disclosure"{{if .PendingLoginID}} open{{end}}>
+              <summary>方式二：密码 + 短信验证码登录（主账号可能触发小米安全风控）</summary>
+              <div class="disclosure-body">
+                <form method="POST" action="/admin/accounts/login-start" aria-labelledby="login-start-legend">
+                  <p class="field-hint">主账号建议优先使用上方二维码扫码或下方凭据导入；密码 + 异地短信校验可能触发小米安全策略使其他设备下线。</p>
+                  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                  <div class="form-grid mt-sm">
+                    <div class="field">
+                      <label for="acct-label">备注名称</label>
+                      <input id="acct-label" name="label" type="text" placeholder="如：我的 YU7" autocomplete="off">
                     </div>
-                    <div id="acct-pass-err" class="field-error"><span role="img" aria-label="错误">❌</span> 请输入密码。</div>
+                    <div class="field">
+                      <label for="acct-user">手机号 / 邮箱</label>
+                      <input id="acct-user" name="username" type="text" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" data-error="acct-user-err" required>
+                      <div id="acct-user-err" class="field-error"><span role="img" aria-label="错误">❌</span> 请输入小米账号手机号或邮箱。</div>
+                    </div>
+                    <div class="field">
+                      <label for="acct-pass">小米账号密码</label>
+                      <div class="input-group">
+                        <input id="acct-pass" name="password" type="password" autocomplete="new-password" data-error="acct-pass-err" required>
+                        <button type="button" class="btn btn-sm" data-toggle-password="acct-pass" aria-pressed="false" aria-label="显示小米账号密码">显示</button>
+                      </div>
+                      <div id="acct-pass-err" class="field-error"><span role="img" aria-label="错误">❌</span> 请输入密码。</div>
+                    </div>
+                    <fieldset class="group form-grid-wide">
+                      <legend>登录模式</legend>
+                      <div class="choice-row">
+                        <label class="check-label">
+                          <input type="radio" name="login_mode" value="shared" checked>
+                          共享小号（推荐 · 权限最小）
+                        </label>
+                        <label class="check-label">
+                          <input type="radio" name="login_mode" value="master">
+                          主账号大号（可拉取家充桩与完整账单）
+                        </label>
+                      </div>
+                    </fieldset>
+                    <fieldset class="group form-grid-wide">
+                      <legend>虚拟设备类型（统一头体画像）</legend>
+                      <div class="choice-row">
+                        <label class="check-label">
+                          <input type="radio" name="device_profile" value="android" checked>
+                          Android（默认推荐）
+                        </label>
+                        <label class="check-label">
+                          <input type="radio" name="device_profile" value="ios">
+                          iOS（iPhone）
+                        </label>
+                        <label class="check-label">
+                          <input type="radio" name="device_profile" value="ipad">
+                          iPad（平板）
+                        </label>
+                      </div>
+                    </fieldset>
                   </div>
-                  <fieldset class="group form-grid-wide">
-                    <legend>登录模式</legend>
-                    <div class="choice-row">
-                      <label class="check-label">
-                        <input type="radio" name="login_mode" value="shared" checked>
-                        共享小号（推荐 · 权限最小）
-                      </label>
-                      <label class="check-label">
-                        <input type="radio" name="login_mode" value="master">
-                        主账号大号（可拉取家充桩与完整账单）
-                      </label>
-                    </div>
-                  </fieldset>
-                  <fieldset class="group form-grid-wide">
-                    <legend>虚拟设备类型（统一头体画像，防多端冲突）</legend>
-                    <div class="choice-row">
-                      <label class="check-label">
-                        <input type="radio" name="device_profile" value="android" checked>
-                        Android（默认推荐）
-                      </label>
-                      <label class="check-label">
-                        <input type="radio" name="device_profile" value="ios">
-                        iOS（iPhone）
-                      </label>
-                      <label class="check-label">
-                        <input type="radio" name="device_profile" value="ipad">
-                        iPad（平板）
-                      </label>
-                    </div>
-                    <p class="field-hint">登录与虚拟设备注册全程使用固定 16 位 deviceId、原生 App UA 和一致的平台头体参数，避免触发账号全端掉线。</p>
-                  </fieldset>
-                </div>
-                <div class="form-actions">
-                  <button class="btn btn-primary" type="submit">发送短信验证码</button>
-                </div>
-              </fieldset>
-            </form>
+                  <div class="form-actions">
+                    <button class="btn" type="submit">发送短信验证码</button>
+                  </div>
+                </form>
+              </div>
+            </details>
 
             <details class="disclosure">
               <summary>高级：直接粘贴已有 passToken / userId 凭据导入</summary>

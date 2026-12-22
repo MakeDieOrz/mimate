@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"strings"
@@ -34,17 +35,19 @@ type Onboarder struct {
 	store   storage.Store
 	onReady func(context.Context)
 
-	mu      sync.Mutex
-	pending map[string]pendingLogin
+	mu        sync.Mutex
+	pending   map[string]pendingLogin
+	pendingQR map[string]*provider.QRLoginStatus
 }
 
 // NewOnboarder creates an Onboarder backed by client and encrypted store.
 func NewOnboarder(client *xiaomi.Client, store storage.Store, onReady func(context.Context)) *Onboarder {
 	return &Onboarder{
-		client:  client,
-		store:   store,
-		onReady: onReady,
-		pending: make(map[string]pendingLogin),
+		client:    client,
+		store:     store,
+		onReady:   onReady,
+		pending:   make(map[string]pendingLogin),
+		pendingQR: make(map[string]*provider.QRLoginStatus),
 	}
 }
 
@@ -52,6 +55,16 @@ func (o *Onboarder) pruneExpiredLocked(now time.Time) {
 	for id, p := range o.pending {
 		if now.After(p.expiresAt) {
 			delete(o.pending, id)
+		}
+	}
+	for id, q := range o.pendingQR {
+		if q.Status == "pending" && now.After(q.ExpiresAt) {
+			q.Status = "expired"
+			q.Message = "二维码已过期，请重新生成"
+			q.QRDataURI = ""
+		}
+		if now.After(q.ExpiresAt.Add(2 * time.Minute)) {
+			delete(o.pendingQR, id)
 		}
 	}
 }
@@ -150,6 +163,109 @@ func (o *Onboarder) VerifySMSLogin(ctx context.Context, challengeID, smsCode str
 	creds.MobileID = p.mobileID
 	creds.DeviceProfile = p.deviceProfile
 	return o.finishOnboarding(ctx, p.label, p.loginMode, creds, true)
+}
+
+// StartQRLogin starts an official Xiaomi Passport QR code login session (no password,
+// no verifyPhone risk check). When mobileID is provided, loginDevice is skipped to
+// reuse the existing phone slot without kicking other devices.
+func (o *Onboarder) StartQRLogin(ctx context.Context, label, loginMode, deviceProfile, deviceID, mobileID string) (provider.QRLoginStatus, error) {
+	label, loginMode = normalizeLoginMeta(label, loginMode)
+	deviceID = strings.TrimSpace(deviceID)
+	mobileID = strings.TrimSpace(mobileID)
+	deviceProfile = strings.TrimSpace(deviceProfile)
+	if deviceProfile == "" && len(mobileID) == 36 {
+		deviceProfile = "ios"
+	}
+	deviceProfile = xiaomi.NormalizeDeviceProfile(deviceProfile)
+
+	shouldRegister := false
+	if mobileID == "" {
+		gen, err := xiaomi.GenerateVirtualMobileID()
+		if err != nil {
+			return provider.QRLoginStatus{}, err
+		}
+		mobileID = gen
+		shouldRegister = true
+	}
+
+	init, err := o.client.StartQRLogin(ctx, deviceID, deviceProfile)
+	if err != nil {
+		return provider.QRLoginStatus{}, err
+	}
+
+	var raw [16]byte
+	_, _ = rand.Read(raw[:])
+	id := hex.EncodeToString(raw[:])
+	now := time.Now().UTC()
+	expiresAt := now.Add(time.Duration(init.TimeoutSec) * time.Second)
+	status := &provider.QRLoginStatus{
+		ID:        id,
+		Status:    "pending",
+		QRDataURI: "data:image/png;base64," + base64.StdEncoding.EncodeToString(init.QRImagePNG),
+		Tips:      init.Tips,
+		ExpiresAt: expiresAt,
+	}
+
+	o.mu.Lock()
+	o.pruneExpiredLocked(now)
+	o.pendingQR[id] = status
+	snapshot := *status
+	o.mu.Unlock()
+
+	go func() {
+		pollCtx, cancel := context.WithDeadline(context.Background(), expiresAt)
+		defer cancel()
+		creds, perr := o.client.PollQRLogin(pollCtx, init)
+		if perr != nil {
+			o.mu.Lock()
+			if st, ok := o.pendingQR[id]; ok {
+				if errors.Is(perr, context.DeadlineExceeded) {
+					st.Status = "expired"
+					st.Message = "二维码已过期，请重新生成"
+				} else {
+					st.Status = "failed"
+					st.Message = "扫码登录失败：" + perr.Error()
+				}
+				st.QRDataURI = ""
+			}
+			o.mu.Unlock()
+			return
+		}
+		creds.MobileID = mobileID
+		creds.DeviceProfile = deviceProfile
+		count, ferr := o.finishOnboarding(pollCtx, label, loginMode, creds, shouldRegister)
+		o.mu.Lock()
+		if st, ok := o.pendingQR[id]; ok {
+			st.QRDataURI = ""
+			if ferr != nil {
+				st.Status = "failed"
+				st.Message = "扫码成功但绑定失败：" + ferr.Error()
+			} else {
+				st.Status = "completed"
+				st.VehiclesAdded = count
+				st.Message = "扫码绑定成功"
+			}
+		}
+		o.mu.Unlock()
+	}()
+
+	return snapshot, nil
+}
+
+// GetQRLoginStatus returns a non-secret snapshot of an active or completed QR session.
+func (o *Onboarder) GetQRLoginStatus(id string) (provider.QRLoginStatus, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return provider.QRLoginStatus{}, false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.pruneExpiredLocked(time.Now().UTC())
+	st, ok := o.pendingQR[id]
+	if !ok {
+		return provider.QRLoginStatus{}, false
+	}
+	return *st, true
 }
 
 // ImportCredentials verifies and encrypts user-supplied Xiaomi credentials.

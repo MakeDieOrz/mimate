@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mimate/mimate/internal/geo"
 	"github.com/mimate/mimate/internal/provider"
@@ -471,6 +472,54 @@ func TestValidateAllowedURLIdentityHostsAndFragment(t *testing.T) {
 	}
 	if _, err := c.validateSTSLocations("https://mobile.iccc.xiaomiev.com/mobile/sts#frag"); !errors.Is(err, ErrUntrustedHost) {
 		t.Fatalf("validateSTSLocations must still reject fragments, got %v", err)
+	}
+}
+
+func TestQRLoginHappyPathAndUntrustedLP(t *testing.T) {
+	pollCalls := 0
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/longPolling/loginUrl":
+			_, _ = w.Write([]byte(`&&&START&&&{"code":0,"desc":"ok","qr":"` + srv.URL + `/pass/qr/login?t=1","lp":"` + srv.URL + `/lp/s?k=1","timeout":120,"qrTips":"scan"}`))
+		case "/pass/qr/login":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write([]byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a})
+		case "/lp/s":
+			pollCalls++
+			if pollCalls == 1 {
+				_, _ = w.Write([]byte(`&&&START&&&{"code":70016,"desc":"waiting"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`&&&START&&&{"code":0,"passToken":"pt_qr","userId":999,"cUserId":"cu_qr"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(WithBaseURLs(srv.URL, srv.URL))
+	if _, err := c.validateLPURL("https://evil.example.com/lp/s?k=1"); !errors.Is(err, ErrUntrustedHost) {
+		t.Fatalf("expected ErrUntrustedHost for untrusted LP host, got %v", err)
+	}
+	init, err := c.StartQRLogin(context.Background(), "QRDev12345678901", "android")
+	if err != nil {
+		t.Fatalf("StartQRLogin: %v", err)
+	}
+	if len(init.QRImagePNG) == 0 || init.DeviceID != "QRDev12345678901" || init.DeviceProfile != "android" {
+		t.Fatalf("unexpected QRLoginInit: %+v", init)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	creds, err := c.PollQRLogin(ctx, init)
+	if err != nil {
+		t.Fatalf("PollQRLogin: %v", err)
+	}
+	if creds.PassToken != "pt_qr" || creds.UserID != "999" || creds.ExpectedCUserID != "cu_qr" || creds.DeviceID != "QRDev12345678901" {
+		t.Fatalf("unexpected QR creds: %+v", creds)
+	}
+	if pollCalls < 2 {
+		t.Fatalf("expected retry on 70016, pollCalls=%d", pollCalls)
 	}
 }
 
