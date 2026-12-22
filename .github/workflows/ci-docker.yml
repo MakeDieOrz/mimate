@@ -25,21 +25,71 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Check gofmt
+        run: |
+          UNFMT=$(gofmt -l cmd/ internal/)
+          if [ -n "$UNFMT" ]; then
+            echo "Unformatted files:"
+            echo "$UNFMT"
+            exit 1
+          fi
+
       - name: Go vet
         run: go vet ./...
 
       - name: Go test (race)
         run: go test -race -count=1 ./...
 
+      - name: Check generated Grafana dashboards drift
+        run: |
+          go run ./cmd/gen-dashboards
+          git diff --exit-code grafana/dashboards/
+
       - name: Static build check
         run: CGO_ENABLED=0 go build -trimpath -o /tmp/mimate ./cmd/mimate
+
+      - name: Validate JS syntax
+        run: node --check internal/web/assets/app.js && node --check internal/web/assets/theme.js
 
       - name: Validate HACS Python syntax
         run: python3 -m py_compile custom_components/mimate/*.py
 
+  pg-integration:
+    name: PostgreSQL 16 Integration
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: mimate
+          POSTGRES_PASSWORD: ci_test_password
+          POSTGRES_DB: mimate_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U mimate -d mimate_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run PostgreSQL 16 integration tests
+        env:
+          MIMATE_TEST_DATABASE_URL: postgres://mimate:ci_test_password@127.0.0.1:5432/mimate_test?sslmode=disable
+          MIMATE_TEST_RO_DATABASE_URL: postgres://mimate_grafana_ro:ci_ro_password@127.0.0.1:5432/mimate_test?sslmode=disable
+        run: go test -tags=integration -race -v -count=1 ./internal/storage
+
   docker:
     name: Build & Push GHCR Image
-    needs: test
+    needs: [test, pg-integration]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
@@ -58,6 +108,16 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute build version
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            SHORT_SHA=$(git rev-parse --short HEAD)
+            echo "version=${GITHUB_REF_NAME}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Extract Docker metadata
         id: meta
@@ -78,7 +138,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: VERSION=${{ github.ref_name }}
+          build-args: VERSION=${{ steps.ver.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

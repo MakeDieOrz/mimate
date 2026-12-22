@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -501,5 +502,131 @@ func TestMQTTChargingEntitiesAndCommandParsing(t *testing.T) {
 		if got[topic] != want {
 			t.Fatalf("%s: got %q want %q", topic, got[topic], want)
 		}
+	}
+}
+
+type delayStubPublisher struct {
+	delay time.Duration
+	err   error
+	got   atomic.Bool
+}
+
+func (s *delayStubPublisher) Publish(ctx context.Context, _ Event) error {
+	if s.delay > 0 {
+		select {
+		case <-time.After(s.delay):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	s.got.Store(true)
+	return s.err
+}
+
+func TestMultiPublisherConcurrentIsolation(t *testing.T) {
+	slow := &delayStubPublisher{delay: 2 * time.Second}
+	fast := &delayStubPublisher{}
+	mp := NewMultiPublisher(slow, fast)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	err := mp.Publish(ctx, Event{Type: "charge_completed", Timestamp: time.Now()})
+	if err == nil {
+		t.Fatal("expected timeout error from slow channel")
+	}
+	if !fast.got.Load() {
+		t.Fatal("slow channel starved fast channel delivery")
+	}
+}
+
+func TestMQTTClientHandshakeTimeoutAndReconnect(t *testing.T) {
+	// 1. Unresponsive broker (accepts TCP, never replies CONNACK) fails within handshakeTimeout.
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer silent.Close()
+	go func() {
+		c, aerr := silent.Accept()
+		if aerr == nil {
+			defer c.Close()
+			time.Sleep(time.Second)
+		}
+	}()
+	sc := NewMQTTClient(MQTTConfig{Broker: "tcp://" + silent.Addr().String()}, nil)
+	sc.handshakeTimeout = 120 * time.Millisecond
+	start := time.Now()
+	if derr := sc.Dial(context.Background()); derr == nil {
+		_ = sc.Close()
+		t.Fatal("expected timeout error from unresponsive broker")
+	}
+	if time.Since(start) > time.Second {
+		t.Fatalf("handshake timeout took too long: %v", time.Since(start))
+	}
+
+	// 2. Drop/restart broker triggers reconnect, re-subscribe, and onReconnect callback.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+
+	var conns atomic.Int32
+	reSub := make(chan string, 4)
+	go func() {
+		for {
+			c, aerr := ln.Accept()
+			if aerr != nil {
+				return
+			}
+			n := conns.Add(1)
+			go func(conn net.Conn, idx int32) {
+				defer conn.Close()
+				br := bufio.NewReader(conn)
+				if h, _, rerr := readMQTTPacket(br); rerr != nil || h>>4 != 1 {
+					return
+				}
+				_, _ = conn.Write([]byte{0x20, 0x02, 0x00, 0x00})
+				for {
+					h, body, rerr := readMQTTPacket(br)
+					if rerr != nil {
+						return
+					}
+					if h>>4 == 8 && len(body) >= 4 {
+						tlen := int(binary.BigEndian.Uint16(body[2:4]))
+						if 4+tlen <= len(body) {
+							reSub <- string(body[4 : 4+tlen])
+						}
+						_, _ = conn.Write([]byte{0x90, 0x03, body[0], body[1], 0x00})
+						if idx == 1 {
+							// Simulate sudden broker disconnect after first subscribe.
+							_ = conn.Close()
+							return
+						}
+					}
+				}
+			}(c, n)
+		}
+	}()
+
+	reconnected := make(chan struct{}, 2)
+	mc := NewMQTTClient(MQTTConfig{Broker: "tcp://" + ln.Addr().String(), KeepAlive: 10 * time.Second}, nil)
+	mc.reconnectBaseDelay = 50 * time.Millisecond
+	mc.onReconnect = func() { reconnected <- struct{}{} }
+	if derr := mc.Dial(context.Background()); derr != nil {
+		t.Fatalf("Dial: %v", derr)
+	}
+	defer mc.Close()
+	if serr := mc.Subscribe("mimate/vehicles/1/sentry/set"); serr != nil {
+		t.Fatalf("Subscribe: %v", serr)
+	}
+
+	select {
+	case <-reconnected:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected automatic MQTT reconnect after broker disconnect")
+	}
+	if conns.Load() < 2 {
+		t.Fatalf("expected >= 2 broker connections, got %d", conns.Load())
 	}
 }

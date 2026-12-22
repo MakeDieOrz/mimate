@@ -58,51 +58,51 @@ type Vehicle struct {
 
 // TelemetrySnapshot contains normalized read-only vehicle telemetry.
 type TelemetrySnapshot struct {
-	VID              string            `json:"vid"`
-	ObservedAt       time.Time         `json:"observed_at"`
-	ReceivedAt       time.Time         `json:"received_at"`
-	Source           string            `json:"source"`
-	Quality          string            `json:"quality"`
-	SOCPercent       *float64          `json:"soc_percent,omitempty"`
-	RangeKM          *float64          `json:"range_km,omitempty"`
-	StandardRangeKM  *float64          `json:"standard_range_km,omitempty"`
-	OdometerKM       *float64          `json:"odometer_km,omitempty"`
-	SpeedKMH         *float64          `json:"speed_kmh,omitempty"`
-	Gear             string            `json:"gear,omitempty"`
-	Locked           *bool             `json:"locked,omitempty"`
-	ACOn             *bool             `json:"ac_on,omitempty"`
-	InsideTempC      *float64          `json:"inside_temp_c,omitempty"`
-	OutsideTempC     *float64          `json:"outside_temp_c,omitempty"`
-	TargetTempC      *float64          `json:"target_temp_c,omitempty"`
-	TireFLBar        *float64          `json:"tire_fl_bar,omitempty"`
-	TireFRBar        *float64          `json:"tire_fr_bar,omitempty"`
-	TireRLBar        *float64          `json:"tire_rl_bar,omitempty"`
-	TireRRBar        *float64          `json:"tire_rr_bar,omitempty"`
-	WindowFLPct      *float64          `json:"window_fl_pct,omitempty"`
-	WindowFRPct      *float64          `json:"window_fr_pct,omitempty"`
-	WindowRLPct      *float64          `json:"window_rl_pct,omitempty"`
-	WindowRRPct      *float64          `json:"window_rr_pct,omitempty"`
-	TrunkState       *int              `json:"trunk_state,omitempty"`
-	RemoteBootActive *bool             `json:"remote_boot_active,omitempty"`
-	SentryModeOn     *bool             `json:"sentry_mode_on,omitempty"`
-	ChargingState            string            `json:"charging_state,omitempty"`
-	ChargingPlugged          *bool             `json:"charging_plugged,omitempty"`
-	ChargingPowerKW          *float64          `json:"charging_power_kw,omitempty"`
-	ChargingVoltageV         *float64          `json:"charging_voltage_v,omitempty"`
-	ChargingCurrentA         *float64          `json:"charging_current_a,omitempty"`
-	ChargingEnergyAddedKWh   *float64          `json:"charging_energy_added_kwh,omitempty"`
-	ChargingMinutesRemaining *int              `json:"charging_minutes_remaining,omitempty"`
-	ChargingSpeedKMH         *float64          `json:"charging_speed_kmh,omitempty"`
-	ChargingStandardSpeedKMH *float64          `json:"charging_standard_speed_kmh,omitempty"`
-	ChargingLimitPct         *int              `json:"charging_limit_pct,omitempty"`
-	ChargingCurrentLimitA    *int              `json:"charging_current_limit_a,omitempty"`
-	ParkingSpot              string            `json:"parking_spot,omitempty"`
-	RawLat           *float64          `json:"raw_lat,omitempty"`
-	RawLon           *float64          `json:"raw_lon,omitempty"`
-	RawCoordType     *int              `json:"raw_coord_type,omitempty"`
-	WGS84Lat         *float64          `json:"wgs84_lat,omitempty"`
-	WGS84Lon         *float64          `json:"wgs84_lon,omitempty"`
-	RawTimestamps    map[string]int64  `json:"raw_timestamps,omitempty"`
+	VID                      string           `json:"vid"`
+	ObservedAt               time.Time        `json:"observed_at"`
+	ReceivedAt               time.Time        `json:"received_at"`
+	Source                   string           `json:"source"`
+	Quality                  string           `json:"quality"`
+	SOCPercent               *float64         `json:"soc_percent,omitempty"`
+	RangeKM                  *float64         `json:"range_km,omitempty"`
+	StandardRangeKM          *float64         `json:"standard_range_km,omitempty"`
+	OdometerKM               *float64         `json:"odometer_km,omitempty"`
+	SpeedKMH                 *float64         `json:"speed_kmh,omitempty"`
+	Gear                     string           `json:"gear,omitempty"`
+	Locked                   *bool            `json:"locked,omitempty"`
+	ACOn                     *bool            `json:"ac_on,omitempty"`
+	InsideTempC              *float64         `json:"inside_temp_c,omitempty"`
+	OutsideTempC             *float64         `json:"outside_temp_c,omitempty"`
+	TargetTempC              *float64         `json:"target_temp_c,omitempty"`
+	TireFLBar                *float64         `json:"tire_fl_bar,omitempty"`
+	TireFRBar                *float64         `json:"tire_fr_bar,omitempty"`
+	TireRLBar                *float64         `json:"tire_rl_bar,omitempty"`
+	TireRRBar                *float64         `json:"tire_rr_bar,omitempty"`
+	WindowFLPct              *float64         `json:"window_fl_pct,omitempty"`
+	WindowFRPct              *float64         `json:"window_fr_pct,omitempty"`
+	WindowRLPct              *float64         `json:"window_rl_pct,omitempty"`
+	WindowRRPct              *float64         `json:"window_rr_pct,omitempty"`
+	TrunkState               *int             `json:"trunk_state,omitempty"`
+	RemoteBootActive         *bool            `json:"remote_boot_active,omitempty"`
+	SentryModeOn             *bool            `json:"sentry_mode_on,omitempty"`
+	ChargingState            string           `json:"charging_state,omitempty"`
+	ChargingPlugged          *bool            `json:"charging_plugged,omitempty"`
+	ChargingPowerKW          *float64         `json:"charging_power_kw,omitempty"`
+	ChargingVoltageV         *float64         `json:"charging_voltage_v,omitempty"`
+	ChargingCurrentA         *float64         `json:"charging_current_a,omitempty"`
+	ChargingEnergyAddedKWh   *float64         `json:"charging_energy_added_kwh,omitempty"`
+	ChargingMinutesRemaining *int             `json:"charging_minutes_remaining,omitempty"`
+	ChargingSpeedKMH         *float64         `json:"charging_speed_kmh,omitempty"`
+	ChargingStandardSpeedKMH *float64         `json:"charging_standard_speed_kmh,omitempty"`
+	ChargingLimitPct         *int             `json:"charging_limit_pct,omitempty"`
+	ChargingCurrentLimitA    *int             `json:"charging_current_limit_a,omitempty"`
+	ParkingSpot              string           `json:"parking_spot,omitempty"`
+	RawLat                   *float64         `json:"raw_lat,omitempty"`
+	RawLon                   *float64         `json:"raw_lon,omitempty"`
+	RawCoordType             *int             `json:"raw_coord_type,omitempty"`
+	WGS84Lat                 *float64         `json:"wgs84_lat,omitempty"`
+	WGS84Lon                 *float64         `json:"wgs84_lon,omitempty"`
+	RawTimestamps            map[string]int64 `json:"raw_timestamps,omitempty"`
 }
 
 // ParkingSpot holds the parking bay label returned by parking-spot/query.
@@ -131,20 +131,20 @@ type TripScoreItem struct {
 // TripDetail contains detailed metrics and scores for a single official trip.
 type TripDetail struct {
 	TripRecord
-	AvgSpeedKMH                 *float64        `json:"avg_speed_kmh,omitempty"`
-	MaxSpeedKMH                 *float64        `json:"max_speed_kmh,omitempty"`
+	AvgSpeedKMH                  *float64        `json:"avg_speed_kmh,omitempty"`
+	MaxSpeedKMH                  *float64        `json:"max_speed_kmh,omitempty"`
 	EnergyConsumptionKWhPer100KM *float64        `json:"energy_consumption_kwh_per_100km,omitempty"`
-	TotalPowerKWh               *float64        `json:"total_power_kwh,omitempty"`
-	IdlePowerKWh                *float64        `json:"idle_power_kwh,omitempty"`
-	NOAMileageKM                *float64        `json:"noa_mileage_km,omitempty"`
-	LCCMileageKM                *float64        `json:"lcc_mileage_km,omitempty"`
-	StartLat                    *float64        `json:"start_lat,omitempty"`
-	StartLon                    *float64        `json:"start_lon,omitempty"`
-	EndLat                      *float64        `json:"end_lat,omitempty"`
-	EndLon                      *float64        `json:"end_lon,omitempty"`
-	GPSType                     int             `json:"gps_type"`
-	DrivingScores               []TripScoreItem `json:"driving_scores,omitempty"`
-	EnergyBreakdown             []TripScoreItem `json:"energy_breakdown,omitempty"`
+	TotalPowerKWh                *float64        `json:"total_power_kwh,omitempty"`
+	IdlePowerKWh                 *float64        `json:"idle_power_kwh,omitempty"`
+	NOAMileageKM                 *float64        `json:"noa_mileage_km,omitempty"`
+	LCCMileageKM                 *float64        `json:"lcc_mileage_km,omitempty"`
+	StartLat                     *float64        `json:"start_lat,omitempty"`
+	StartLon                     *float64        `json:"start_lon,omitempty"`
+	EndLat                       *float64        `json:"end_lat,omitempty"`
+	EndLon                       *float64        `json:"end_lon,omitempty"`
+	GPSType                      int             `json:"gps_type"`
+	DrivingScores                []TripScoreItem `json:"driving_scores,omitempty"`
+	EnergyBreakdown              []TripScoreItem `json:"energy_breakdown,omitempty"`
 }
 
 // TripTrackPoint holds a single timestamped GPS point along a trip track.

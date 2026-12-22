@@ -234,17 +234,11 @@ func (s *Server) SetAPIToken(token string) {
 func (s *Server) apiToken() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.apiTokenVal != "" {
-		return s.apiTokenVal
-	}
-	return strings.TrimSpace(s.cfg.APIToken)
+	return s.apiTokenVal
 }
 
 func (s *Server) wakeToken() string {
-	if wt := strings.TrimSpace(s.cfg.WakeToken); wt != "" {
-		return wt
-	}
-	return s.apiToken()
+	return strings.TrimSpace(s.cfg.WakeToken)
 }
 
 func (s *Server) requireTokenFunc(tokenFn func() string, next http.HandlerFunc) http.HandlerFunc {
@@ -483,18 +477,18 @@ func NewServer(cfg Config, q query.Querier, sched *engine.SleepSafeScheduler) (*
 		return nil, err
 	}
 	s := &Server{
-		cfg:         cfg,
-		apiTokenVal: strings.TrimSpace(cfg.APIToken),
-		querier:     q,
-		scheduler:   sched,
-		assetVer:    assetVer,
-		templates:   tpl,
-		mux:         http.NewServeMux(),
+		cfg:           cfg,
+		apiTokenVal:   strings.TrimSpace(cfg.APIToken),
+		querier:       q,
+		scheduler:     sched,
+		assetVer:      assetVer,
+		templates:     tpl,
+		mux:           http.NewServeMux(),
 		sessions:      make(map[string]sessionData),
 		loginAttempts: make(map[string]loginAttemptBucket),
 		tileBaseURL:   "https://tile.openstreetmap.org",
-		tileClient:  &http.Client{Timeout: 10 * time.Second},
-		tileCache:   make(map[string]cachedTile),
+		tileClient:    &http.Client{Timeout: 10 * time.Second},
+		tileCache:     make(map[string]cachedTile),
 	}
 	s.routes()
 	return s, nil
@@ -627,7 +621,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/vehicles/{id}/status", s.requireAPIToken(s.handleVehicleStatus))
 	s.mux.HandleFunc("GET /api/v1/trips", s.requireAPIToken(s.handleTrips))
 	s.mux.HandleFunc("GET /api/v1/charges", s.requireAPIToken(s.handleCharges))
+	s.mux.HandleFunc("GET /api/v1/efficiency", s.requireAPIToken(s.handleEfficiency))
 	s.mux.HandleFunc("GET /api/v1/drain", s.requireAPIToken(s.handleDrain))
+	s.mux.HandleFunc("GET /api/v1/footprint", s.requireAPIToken(s.handleFootprint))
 	s.mux.HandleFunc("GET /api/v1/maintenance", s.requireAPIToken(s.handleMaintenance))
 	s.mux.HandleFunc("GET /api/v1/home-chargers", s.requireAPIToken(s.handleHomeChargers))
 	s.mux.HandleFunc("GET /api/v1/ad-progress", s.requireAPIToken(s.handleADProgress))
@@ -638,7 +634,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/events", s.requireAPIToken(s.handleEvents))
 	s.mux.HandleFunc("GET /api/v1/health", s.requireAPIToken(s.handleHealth))
 
-	// Sleep-safe wake-hint endpoint (uses dedicated WakeToken or falls back to dynamic APIToken).
+	// Sleep-safe wake-hint endpoint (strictly requires independent MIMATE_WAKE_TOKEN; disabled if empty).
 	s.mux.HandleFunc("POST /api/v1/vehicles/{id}/wake-hint", s.requireWakeToken(s.handleWakeHint))
 
 	// Optional Streamable HTTP MCP endpoint (supports live hot-reloaded API Token).
@@ -871,33 +867,33 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	haYAML := buildHALovelaceYAML(vehicles)
 
 	_ = s.templates.ExecuteTemplate(w, "index.html", map[string]interface{}{
-		"CSRFToken":      sess.CSRFToken,
-		"AssetVer":       s.assetVer,
-		"Version":        s.cfg.Version,
-		"GrafanaURL":     s.grafanaURL(),
-		"Vehicles":       vehicles,
-		"Accounts":       accounts,
-		"Health":         health,
-		"Charges":        charges,
-		"Geofences":      geofences,
-		"TariffPlans":    tariffs,
-		"HomeChargers":   homeChargers,
-		"Care":           care,
-		"Configs":        configs,
-		"Reports":        reports,
-		"ReportAgg":      reportAgg,
-		"ReportMD":       reportMD,
-		"HALovelaceYAML": haYAML,
-		"HasPhotos":      s.photoProv != nil,
-		"MapInitJSON":    string(mapInitBytes),
-		"HasAdmin":       s.admin != nil,
-		"HasBackfill":    s.onBackfill != nil,
-		"HasOnboarder":   s.onboarder != nil,
-		"HasSettings":    hasSettings,
-		"Settings":       settings,
-		"PendingLoginID": sess.PendingLoginID,
-		"PendingQR":      pendingQR,
-		"HasNotifier":    s.notifierActive(),
+		"CSRFToken":         sess.CSRFToken,
+		"AssetVer":          s.assetVer,
+		"Version":           s.cfg.Version,
+		"GrafanaURL":        s.grafanaURL(),
+		"Vehicles":          vehicles,
+		"Accounts":          accounts,
+		"Health":            health,
+		"Charges":           charges,
+		"Geofences":         geofences,
+		"TariffPlans":       tariffs,
+		"HomeChargers":      homeChargers,
+		"Care":              care,
+		"Configs":           configs,
+		"Reports":           reports,
+		"ReportAgg":         reportAgg,
+		"ReportMD":          reportMD,
+		"HALovelaceYAML":    haYAML,
+		"HasPhotos":         s.photoProv != nil,
+		"MapInitJSON":       string(mapInitBytes),
+		"HasAdmin":          s.admin != nil,
+		"HasBackfill":       s.onBackfill != nil,
+		"HasOnboarder":      s.onboarder != nil,
+		"HasSettings":       hasSettings,
+		"Settings":          settings,
+		"PendingLoginID":    sess.PendingLoginID,
+		"PendingQR":         pendingQR,
+		"HasNotifier":       s.notifierActive(),
 		"HasLogBuffer":      s.logBuf != nil,
 		"LogLevel":          logLevel,
 		"HasAPIToken":       s.apiToken() != "",
@@ -2168,10 +2164,26 @@ func (s *Server) handleVehicleStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
+func parseOptionalRFC3339(raw string) *time.Time {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return &t
+	}
+	return nil
+}
+
 func (s *Server) handleTrips(w http.ResponseWriter, r *http.Request) {
 	vid, _ := strconv.ParseInt(r.URL.Query().Get("vehicle_id"), 10, 64)
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	trips, err := s.querier.QueryTrips(r.Context(), query.TripFilter{VehicleID: vid, Limit: limit})
+	trips, err := s.querier.QueryTrips(r.Context(), query.TripFilter{
+		VehicleID: vid,
+		From:      parseOptionalRFC3339(r.URL.Query().Get("from")),
+		To:        parseOptionalRFC3339(r.URL.Query().Get("to")),
+		Limit:     limit,
+	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -2183,12 +2195,39 @@ func (s *Server) handleCharges(w http.ResponseWriter, r *http.Request) {
 	vid, _ := strconv.ParseInt(r.URL.Query().Get("vehicle_id"), 10, 64)
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	geofence := r.URL.Query().Get("geofence")
-	charges, err := s.querier.QueryCharges(r.Context(), query.ChargeFilter{VehicleID: vid, Geofence: geofence, Limit: limit})
+	charges, err := s.querier.QueryCharges(r.Context(), query.ChargeFilter{
+		VehicleID: vid,
+		Geofence:  geofence,
+		From:      parseOptionalRFC3339(r.URL.Query().Get("from")),
+		To:        parseOptionalRFC3339(r.URL.Query().Get("to")),
+		Limit:     limit,
+	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, charges)
+}
+
+func (s *Server) handleEfficiency(w http.ResponseWriter, r *http.Request) {
+	vid, _ := strconv.ParseInt(r.URL.Query().Get("vehicle_id"), 10, 64)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	stats, err := s.querier.GetEfficiencyStats(r.Context(), vid, limit)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
+}
+
+func (s *Server) handleFootprint(w http.ResponseWriter, r *http.Request) {
+	vid, _ := strconv.ParseInt(r.URL.Query().Get("vehicle_id"), 10, 64)
+	entries, err := s.querier.GetFootprintSummary(r.Context(), vid)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, entries)
 }
 
 func (s *Server) handleDrain(w http.ResponseWriter, r *http.Request) {

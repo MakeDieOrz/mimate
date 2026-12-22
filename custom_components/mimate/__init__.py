@@ -15,6 +15,7 @@ import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -100,8 +101,23 @@ class MiMateCoordinator(DataUpdateCoordinator[dict[int, dict[str, Any]]]):
             raise UpdateFailed(f"Error communicating with MiMate: {err}") from err
 
 
+def _async_migrate_legacy_unique_ids(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Namespace legacy `mimate_api_{vid}_{field}` unique_ids by config entry_id."""
+    ent_reg = er.async_get(hass)
+    entries = er.async_entries_for_config_entry(ent_reg, entry.entry_id)
+    prefix = f"{entry.entry_id}_"
+    legacy_prefix = "mimate_api_"
+    for reg_entry in entries:
+        uid = reg_entry.unique_id
+        if uid.startswith(legacy_prefix) and not uid.startswith(prefix):
+            new_uid = f"{prefix}{uid[len(legacy_prefix):]}"
+            if ent_reg.async_get_entity_id(reg_entry.domain, DOMAIN, new_uid) is None:
+                ent_reg.async_update_entity(reg_entry.entity_id, new_unique_id=new_uid)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up MiMate from a config entry."""
+    _async_migrate_legacy_unique_ids(hass, entry)
     coordinator = MiMateCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator

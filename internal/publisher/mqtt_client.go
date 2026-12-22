@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/url"
 	"strconv"
@@ -33,13 +34,25 @@ type MQTTConfig struct {
 	WillPayload string
 }
 
-// MQTTClient is a lightweight zero-dependency MQTT 3.1.1 client (QoS 0 pub/sub).
+// MQTTClient is a lightweight zero-dependency MQTT 3.1.1 client (QoS 0 pub/sub)
+// with handshake/write deadlines and automatic exponential-backoff reconnect.
 type MQTTClient struct {
-	cfg       MQTTConfig
-	onMessage func(topic string, payload []byte)
+	cfg                MQTTConfig
+	onMessage          func(topic string, payload []byte)
+	onReconnect        func()
+	handshakeTimeout   time.Duration
+	writeTimeout       time.Duration
+	reconnectBaseDelay time.Duration
 
-	writeMu sync.Mutex
-	conn    net.Conn
+	writeMu      sync.Mutex
+	conn         net.Conn
+	connGen      uint64
+	reconnecting atomic.Bool
+	closed       atomic.Bool
+
+	subMu     sync.Mutex
+	subTopics []string
+
 	ctx     context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
@@ -54,7 +67,13 @@ func NewMQTTClient(cfg MQTTConfig, onMessage func(topic string, payload []byte))
 	if cfg.KeepAlive <= 0 {
 		cfg.KeepAlive = 30 * time.Second
 	}
-	return &MQTTClient{cfg: cfg, onMessage: onMessage}
+	return &MQTTClient{
+		cfg:                cfg,
+		onMessage:          onMessage,
+		handshakeTimeout:   10 * time.Second,
+		writeTimeout:       5 * time.Second,
+		reconnectBaseDelay: 2 * time.Second,
+	}
 }
 
 func parseBrokerAddr(broker string, forceTLS bool) (addr string, useTLS bool, err error) {
@@ -94,27 +113,43 @@ func parseBrokerAddr(broker string, forceTLS bool) (addr string, useTLS bool, er
 	return broker, useTLS, nil
 }
 
-// Dial connects, completes MQTT 3.1.1 CONNECT/CONNACK, and starts reader & keepalive loops.
+// Dial connects, completes MQTT 3.1.1 CONNECT/CONNACK within handshakeTimeout,
+// and starts reader & keepalive loops with automatic reconnect on drop.
 func (c *MQTTClient) Dial(parent context.Context) error {
+	c.closed.Store(false)
+	c.ctx, c.cancel = context.WithCancel(parent)
+	if err := c.dialOnce(c.ctx); err != nil {
+		c.cancel()
+		return err
+	}
+	return nil
+}
+
+func (c *MQTTClient) dialOnce(ctx context.Context) error {
 	addr, useTLS, err := parseBrokerAddr(c.cfg.Broker, c.cfg.UseTLS)
 	if err != nil {
 		return err
 	}
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	hsTimeout := c.handshakeTimeout
+	if hsTimeout <= 0 {
+		hsTimeout = 10 * time.Second
+	}
+	dialer := &net.Dialer{Timeout: hsTimeout}
 	var conn net.Conn
 	if useTLS {
 		td := &tls.Dialer{
 			NetDialer: dialer,
 			Config:    &tls.Config{MinVersion: tls.VersionTLS12},
 		}
-		conn, err = td.DialContext(parent, "tcp", addr)
+		conn, err = td.DialContext(ctx, "tcp", addr)
 	} else {
-		conn, err = dialer.DialContext(parent, "tcp", addr)
+		conn, err = dialer.DialContext(ctx, "tcp", addr)
 	}
 	if err != nil {
 		return fmt.Errorf("mqtt: dial %s failed: %w", addr, err)
 	}
 
+	_ = conn.SetDeadline(time.Now().Add(hsTimeout))
 	if err := c.sendConnect(conn); err != nil {
 		_ = conn.Close()
 		return err
@@ -133,19 +168,33 @@ func (c *MQTTClient) Dial(parent context.Context) error {
 		_ = conn.Close()
 		return fmt.Errorf("mqtt: broker rejected connection (code %d)", body[1])
 	}
+	_ = conn.SetDeadline(time.Time{})
 
+	c.writeMu.Lock()
+	if c.closed.Load() {
+		c.writeMu.Unlock()
+		_ = conn.Close()
+		return context.Canceled
+	}
+	old := c.conn
 	c.conn = conn
-	c.ctx, c.cancel = context.WithCancel(parent)
+	c.connGen++
+	gen := c.connGen
+	c.writeMu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+
 	c.wg.Add(2)
-	go c.readLoop(br)
-	go c.keepAliveLoop()
+	go c.readLoop(br, gen)
+	go c.keepAliveLoop(gen)
 	return nil
 }
 
 func (c *MQTTClient) sendConnect(conn net.Conn) error {
 	var vh bytes.Buffer
 	writeMQTTString(&vh, "MQTT")
-	vh.WriteByte(4) // MQTT 3.1.1
+	vh.WriteByte(4)     // MQTT 3.1.1
 	flags := byte(0x02) // CleanSession
 	if c.cfg.WillTopic != "" {
 		flags |= 0x04 | 0x20 // Will flag + Will retain
@@ -190,8 +239,25 @@ func (c *MQTTClient) Publish(topic string, retain bool, payload []byte) error {
 	return c.writePacket(encodeMQTTPacket(hdr, body.Bytes()))
 }
 
-// Subscribe sends a QoS 0 MQTT SUBSCRIBE request for topic filter.
+// Subscribe sends a QoS 0 MQTT SUBSCRIBE request for topic filter and remembers
+// it for automatic re-subscription after reconnect.
 func (c *MQTTClient) Subscribe(topic string) error {
+	c.subMu.Lock()
+	found := false
+	for _, t := range c.subTopics {
+		if t == topic {
+			found = true
+			break
+		}
+	}
+	if !found {
+		c.subTopics = append(c.subTopics, topic)
+	}
+	c.subMu.Unlock()
+	return c.sendSubscribe(topic)
+}
+
+func (c *MQTTClient) sendSubscribe(topic string) error {
 	pid := uint16(c.nextPID.Add(1))
 	if pid == 0 {
 		pid = uint16(c.nextPID.Add(1))
@@ -205,6 +271,7 @@ func (c *MQTTClient) Subscribe(topic string) error {
 
 // Close gracefully sends DISCONNECT and terminates background goroutines.
 func (c *MQTTClient) Close() error {
+	c.closed.Store(true)
 	c.writeMu.Lock()
 	conn := c.conn
 	c.conn = nil
@@ -213,6 +280,7 @@ func (c *MQTTClient) Close() error {
 		c.cancel()
 	}
 	if conn != nil {
+		_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
 		_, _ = conn.Write([]byte{0xE0, 0x00})
 		_ = conn.Close()
 	}
@@ -226,11 +294,102 @@ func (c *MQTTClient) writePacket(pkt []byte) error {
 	if c.conn == nil {
 		return errors.New("mqtt: not connected")
 	}
+	wt := c.writeTimeout
+	if wt <= 0 {
+		wt = 5 * time.Second
+	}
+	_ = c.conn.SetWriteDeadline(time.Now().Add(wt))
 	_, err := c.conn.Write(pkt)
 	return err
 }
 
-func (c *MQTTClient) keepAliveLoop() {
+func (c *MQTTClient) triggerReconnect(gen uint64) {
+	if c.closed.Load() || c.ctx == nil || c.ctx.Err() != nil {
+		return
+	}
+	c.writeMu.Lock()
+	stale := gen != c.connGen
+	if !stale && c.conn != nil {
+		_ = c.conn.Close()
+		c.conn = nil
+	}
+	c.writeMu.Unlock()
+	if stale {
+		return
+	}
+	if !c.reconnecting.CompareAndSwap(false, true) {
+		return
+	}
+	c.wg.Add(1)
+	go c.reconnectLoop()
+}
+
+func (c *MQTTClient) reconnectLoop() {
+	defer c.wg.Done()
+	defer c.reconnecting.Store(false)
+
+	delay := c.reconnectBaseDelay
+	if delay <= 0 {
+		delay = 2 * time.Second
+	}
+	const maxDelay = 60 * time.Second
+
+	for {
+		if c.closed.Load() || c.ctx.Err() != nil {
+			return
+		}
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+
+		if err := c.dialOnce(c.ctx); err != nil {
+			if c.closed.Load() || c.ctx.Err() != nil {
+				return
+			}
+			slog.Warn("mqtt_reconnect_failed", "module", "mqtt", "retry_in", delay.String(), "err", err.Error())
+			delay *= 2
+			if delay > maxDelay {
+				delay = maxDelay
+			}
+			continue
+		}
+
+		c.subMu.Lock()
+		topics := append([]string(nil), c.subTopics...)
+		c.subMu.Unlock()
+		resubOK := true
+		for _, topic := range topics {
+			if err := c.sendSubscribe(topic); err != nil {
+				slog.Warn("mqtt_resubscribe_failed", "module", "mqtt", "topic", topic, "err", err.Error())
+				resubOK = false
+				break
+			}
+		}
+		if !resubOK {
+			c.writeMu.Lock()
+			if c.conn != nil {
+				_ = c.conn.Close()
+				c.conn = nil
+			}
+			c.writeMu.Unlock()
+			delay *= 2
+			if delay > maxDelay {
+				delay = maxDelay
+			}
+			continue
+		}
+
+		slog.Info("mqtt_reconnected", "module", "mqtt", "topics", len(topics))
+		if c.onReconnect != nil {
+			c.onReconnect()
+		}
+		return
+	}
+}
+
+func (c *MQTTClient) keepAliveLoop(gen uint64) {
 	defer c.wg.Done()
 	interval := c.cfg.KeepAlive / 2
 	if interval < time.Second {
@@ -243,18 +402,26 @@ func (c *MQTTClient) keepAliveLoop() {
 		case <-c.ctx.Done():
 			return
 		case <-t.C:
+			c.writeMu.Lock()
+			stale := gen != c.connGen
+			c.writeMu.Unlock()
+			if stale {
+				return
+			}
 			if err := c.writePacket([]byte{0xC0, 0x00}); err != nil {
+				c.triggerReconnect(gen)
 				return
 			}
 		}
 	}
 }
 
-func (c *MQTTClient) readLoop(br *bufio.Reader) {
+func (c *MQTTClient) readLoop(br *bufio.Reader, gen uint64) {
 	defer c.wg.Done()
 	for {
 		hdr, body, err := readMQTTPacket(br)
 		if err != nil {
+			c.triggerReconnect(gen)
 			return
 		}
 		pktType := hdr >> 4
@@ -370,7 +537,14 @@ func NewMQTTBridge(cfg MQTTConfig, opts DiscoveryOptions, onCmd CommandHandler) 
 		discovered: make(map[int64]bool),
 	}
 	b.client = NewMQTTClient(cfg, b.handleMessage)
+	b.client.onReconnect = b.resetDiscovery
 	return b
+}
+
+func (b *MQTTBridge) resetDiscovery() {
+	b.mu.Lock()
+	b.discovered = make(map[int64]bool)
+	b.mu.Unlock()
 }
 
 // Start connects to the broker and subscribes ONLY to explicitly opted-in Tier 1 topics.

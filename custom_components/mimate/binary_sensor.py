@@ -22,8 +22,8 @@ async def async_setup_entry(
     coordinator: MiMateCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities: list[MiMateBinarySensor] = []
     for vid in coordinator.data:
-        entities.append(MiMateBinarySensor(coordinator, vid, "locked", "Doors Locked", BinarySensorDeviceClass.LOCK, invert=True))
-        entities.append(MiMateBinarySensor(coordinator, vid, "ac_on", "AC Status", None))
+        entities.append(MiMateBinarySensor(coordinator, entry.entry_id, vid, "locked", "Doors Locked", BinarySensorDeviceClass.LOCK, invert=True))
+        entities.append(MiMateBinarySensor(coordinator, entry.entry_id, vid, "ac_on", "AC Status", None))
     async_add_entities(entities)
 
 
@@ -35,6 +35,7 @@ class MiMateBinarySensor(CoordinatorEntity[MiMateCoordinator], BinarySensorEntit
     def __init__(
         self,
         coordinator: MiMateCoordinator,
+        entry_id: str,
         vehicle_id: int,
         field: str,
         name: str,
@@ -47,10 +48,10 @@ class MiMateBinarySensor(CoordinatorEntity[MiMateCoordinator], BinarySensorEntit
         self._invert = invert
         self._attr_name = name
         self._attr_device_class = device_class
-        self._attr_unique_id = f"mimate_api_{vehicle_id}_{field}"
+        self._attr_unique_id = f"{entry_id}_{vehicle_id}_{field}"
         v = (coordinator.data.get(vehicle_id) or {}).get("vehicle") or {}
         self._attr_device_info = {
-            "identifiers": {(DOMAIN, f"api_{vehicle_id}")},
+            "identifiers": {(DOMAIN, f"{entry_id}_{vehicle_id}")},
             "name": v.get("display_name") or f"MiMate {vehicle_id}",
             "manufacturer": "Xiaomi",
             "model": v.get("model") or "Xiaomi EV",

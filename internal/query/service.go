@@ -852,14 +852,14 @@ func (q *PGQuerier) GetSystemHealth(ctx context.Context) (SystemHealth, error) {
 
 // MemoryQuerier provides deterministic mock data for unit tests and `--mock` CLI/MCP smoke tests.
 type MemoryQuerier struct {
-	Vehicles   []VehicleSummary
-	Statuses   []VehicleStatus
-	Trips      []TripSummary
-	Charges    []ChargeSummary
-	Efficiency []EfficiencyStat
-	Drain        []DrainSummary
-	Footprint    []FootprintEntry
-	Maintenance  []MaintenanceSummary
+	Vehicles       []VehicleSummary
+	Statuses       []VehicleStatus
+	Trips          []TripSummary
+	Charges        []ChargeSummary
+	Efficiency     []EfficiencyStat
+	Drain          []DrainSummary
+	Footprint      []FootprintEntry
+	Maintenance    []MaintenanceSummary
 	HomeChargers   []HomeChargerSummary
 	ADProgress     []ADProgressEntry
 	DailyAD        []DailyADStat

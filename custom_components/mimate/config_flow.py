@@ -45,6 +45,8 @@ class MiMateConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     elif resp.status >= 400:
                         errors["base"] = "cannot_connect"
                     else:
+                        await self.async_set_unique_id(base_url.lower())
+                        self._abort_if_unique_id_configured()
                         return self.async_create_entry(
                             title=f"MiMate ({base_url})",
                             data={

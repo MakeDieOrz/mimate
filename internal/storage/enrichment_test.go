@@ -112,3 +112,75 @@ func TestNominatimBreakerOpensAfterConsecutiveErrors(t *testing.T) {
 		t.Fatalf("expected breaker to open on 2nd consecutive error: opened=%v canCall=%v", opened, br.canCall())
 	}
 }
+
+func TestZeroPowerWithMeterEnergy(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	start := time.Date(2026, 12, 20, 10, 0, 0, 0, loc)
+	end := start.Add(time.Hour)
+	plan := TariffPlanRecord{
+		ID:       1,
+		Name:     "Flat",
+		Currency: "CNY",
+		Periods: []TariffPeriodRecord{
+			{Label: "all_day", DayMask: 127, StartMinute: 0, EndMinute: 1440, PricePerKWh: 1.0},
+		},
+	}
+	zeroSamples := []billing.PowerSample{
+		{Timestamp: start, PowerKW: 0},
+		{Timestamp: end, PowerKW: 0},
+	}
+	bd, priced := ComputeChargeCost(start, end, 3600, 10.0, zeroSamples, plan, 0, loc)
+	if !priced || math.Abs(bd.TotalEnergyKWh-10.0) > 1e-3 || math.Abs(bd.TotalCost-10.0) > 1e-3 {
+		t.Fatalf("expected priced=true 10 kWh / 10 CNY for zero-power samples with meter energy, got priced=%v bd=%+v", priced, bd)
+	}
+
+	// Duplicate timestamps with zero duration and multi-rate TOU stay unpriced.
+	multiPlan := TariffPlanRecord{
+		ID:       2,
+		Name:     "TOU",
+		Currency: "CNY",
+		Periods: []TariffPeriodRecord{
+			{Label: "peak", DayMask: 127, StartMinute: 420, EndMinute: 1380, PricePerKWh: 0.90},
+			{Label: "valley", DayMask: 127, StartMinute: 1380, EndMinute: 420, PricePerKWh: 0.30},
+		},
+	}
+	dupSamples := []billing.PowerSample{
+		{Timestamp: start, PowerKW: 7},
+		{Timestamp: start, PowerKW: 7},
+	}
+	if _, ok := ComputeChargeCost(start, time.Time{}, 0, 10.0, dupSamples, multiPlan, 0, loc); ok {
+		t.Fatal("expected priced=false for multi-rate TOU with no usable duration/samples")
+	}
+}
+
+func TestComputeChargeCostAcrossYears(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	max1 := 100.0
+	plan := TariffPlanRecord{
+		ID:                1,
+		Name:              "Tiered",
+		Currency:          "CNY",
+		AnnualTierBaseKWh: 95.0,
+		Periods: []TariffPeriodRecord{
+			{Label: "flat", DayMask: 127, StartMinute: 0, EndMinute: 1440, PricePerKWh: 0.50},
+		},
+		AnnualTiers: []TariffAnnualTierRecord{
+			{TierIndex: 1, Label: "T1", MinKWh: 0, MaxKWh: &max1, PriceMode: "surcharge", Rate: 0.00},
+			{TierIndex: 2, Label: "T2", MinKWh: 100, MaxKWh: nil, PriceMode: "surcharge", Rate: 0.20},
+		},
+	}
+	// 2026-12-31 23:00 -> 2027-01-01 01:00 CST (2h = 20 kWh total -> 10 kWh in 2026, 10 kWh in 2027)
+	// 2026: before=95 -> 5 kWh @ 0.50 + 5 kWh @ 0.70 = 6.00 (end cum 2026 = 105)
+	// 2027: resets to before=0 -> 10 kWh @ 0.50 = 5.00 (end cum 2027 = 10)
+	// Total = 11.00
+	start := time.Date(2026, 12, 31, 23, 0, 0, 0, loc)
+	end := time.Date(2027, 1, 1, 1, 0, 0, 0, loc)
+	cumByYear := make(map[int]float64)
+	bd, ok := ComputeChargeCostAcrossYears(start, end, 7200, 20.0, nil, plan, cumByYear, loc)
+	if !ok || math.Abs(bd.TotalCost-11.0) > 1e-3 || math.Abs(bd.TotalEnergyKWh-20.0) > 1e-3 {
+		t.Fatalf("unexpected cross-year result: ok=%v bd=%+v", ok, bd)
+	}
+	if math.Abs(cumByYear[2026]-105.0) > 1e-3 || math.Abs(cumByYear[2027]-10.0) > 1e-3 {
+		t.Fatalf("unexpected year cumulative map: %+v", cumByYear)
+	}
+}

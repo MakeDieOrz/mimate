@@ -1,7 +1,7 @@
 .PHONY: build test vet dashboards docker-build clean
 
 BINARY := bin/mimate
-VERSION ?= v1.0.0-rc.1
+VERSION ?= v1.0.0-rc.2
 LDFLAGS := -s -w -X main.Version=$(VERSION)
 
 build:

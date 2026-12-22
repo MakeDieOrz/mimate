@@ -140,7 +140,7 @@ async def async_setup_entry(
     entities: list[MiMateSensor] = []
     for vid in coordinator.data:
         for desc in SENSORS:
-            entities.append(MiMateSensor(coordinator, vid, desc))
+            entities.append(MiMateSensor(coordinator, entry.entry_id, vid, desc))
     async_add_entities(entities)
 
 
@@ -151,15 +151,19 @@ class MiMateSensor(CoordinatorEntity[MiMateCoordinator], SensorEntity):
     _attr_has_entity_name = True
 
     def __init__(
-        self, coordinator: MiMateCoordinator, vehicle_id: int, description: MiMateSensorDescription
+        self,
+        coordinator: MiMateCoordinator,
+        entry_id: str,
+        vehicle_id: int,
+        description: MiMateSensorDescription,
     ) -> None:
         super().__init__(coordinator)
         self._vehicle_id = vehicle_id
         self.entity_description = description
         v = (coordinator.data.get(vehicle_id) or {}).get("vehicle") or {}
-        self._attr_unique_id = f"mimate_api_{vehicle_id}_{description.key}"
+        self._attr_unique_id = f"{entry_id}_{vehicle_id}_{description.key}"
         self._attr_device_info = {
-            "identifiers": {(DOMAIN, f"api_{vehicle_id}")},
+            "identifiers": {(DOMAIN, f"{entry_id}_{vehicle_id}")},
             "name": v.get("display_name") or f"MiMate {vehicle_id}",
             "manufacturer": "Xiaomi",
             "model": v.get("model") or "Xiaomi EV",

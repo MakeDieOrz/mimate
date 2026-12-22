@@ -8,8 +8,8 @@ import (
 
 func TestExtractTripEnergyBreakdown(t *testing.T) {
 	cases := []struct {
-		name                             string
-		items                            []provider.TripScoreItem
+		name                                    string
+		items                                   []provider.TripScoreItem
 		wantDrive, wantTemp, wantDev, wantOther float64
 	}{
 		{

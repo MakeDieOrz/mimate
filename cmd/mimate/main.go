@@ -447,20 +447,33 @@ func cmdExport(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("export", flag.ContinueOnError)
 	outPath := fs.String("out", "", "optional output file path (mode 0600; defaults to stdout)")
 	useMock := fs.Bool("mock", false, "export mock dataset without database")
+	analyticsOnly := fs.Bool("analytics-only", false, "export read-only analytics summary without geofences/tariffs")
+	limit := fs.Int("limit", 200, "max rows per slice (trips/charges/events, 1..10000)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *limit < 1 || *limit > 10000 {
+		return fmt.Errorf("--limit must be between 1 and 10000")
 	}
 
 	var q query.Querier
 	var geofences []storage.GeofenceRecord
 	var tariffs []storage.TariffPlanRecord
+	opts := storage.ExportOptions{
+		TripLimit:   *limit,
+		ChargeLimit: *limit,
+		ADLimit:     365,
+		EventLimit:  *limit,
+	}
 	if *useMock {
 		q = query.NewMockQuerier()
-	} else {
-		dsn := os.Getenv("MIMATE_DATABASE_URL")
-		roDSN := envOr("MIMATE_RO_DATABASE_URL", dsn)
+		opts.Mode = "mock"
+		opts.ConfigIncluded = false
+		opts.ConfigReason = "mock mode"
+	} else if *analyticsOnly {
+		roDSN := envOr("MIMATE_RO_DATABASE_URL", os.Getenv("MIMATE_DATABASE_URL"))
 		if roDSN == "" {
-			return fmt.Errorf("MIMATE_DATABASE_URL or MIMATE_RO_DATABASE_URL must be set (or pass --mock)")
+			return fmt.Errorf("MIMATE_RO_DATABASE_URL or MIMATE_DATABASE_URL must be set")
 		}
 		roPool, err := storage.OpenPool(ctx, roDSN)
 		if err != nil {
@@ -468,17 +481,44 @@ func cmdExport(ctx context.Context, args []string) error {
 		}
 		defer roPool.Close()
 		q = query.NewPGQuerier(roPool)
-		if dsn != "" {
-			if rwPool, perr := storage.OpenPool(ctx, dsn); perr == nil {
-				defer rwPool.Close()
-				repo := storage.NewPGRepo(rwPool, nil)
-				geofences, _ = repo.ListGeofences(ctx)
-				tariffs, _ = repo.ListTariffPlans(ctx)
-			}
+		opts.Mode = "analytics_only"
+		opts.ConfigIncluded = false
+		opts.ConfigReason = "analytics-only mode requested"
+	} else {
+		dsn := os.Getenv("MIMATE_DATABASE_URL")
+		if dsn == "" {
+			return fmt.Errorf("MIMATE_DATABASE_URL is required for full backup export (or pass --analytics-only)")
 		}
+		rwPool, err := storage.OpenPool(ctx, dsn)
+		if err != nil {
+			return fmt.Errorf("connect RW database for full export: %w", err)
+		}
+		defer rwPool.Close()
+		repo := storage.NewPGRepo(rwPool, nil)
+		geofences, err = repo.ListGeofences(ctx)
+		if err != nil {
+			return fmt.Errorf("export geofences failed (aborting to avoid incomplete backup): %w", err)
+		}
+		tariffs, err = repo.ListTariffPlans(ctx)
+		if err != nil {
+			return fmt.Errorf("export tariff plans failed (aborting to avoid incomplete backup): %w", err)
+		}
+		roDSN := envOr("MIMATE_RO_DATABASE_URL", dsn)
+		if roDSN == dsn {
+			q = query.NewPGQuerier(rwPool)
+		} else {
+			roPool, rerr := storage.OpenPool(ctx, roDSN)
+			if rerr != nil {
+				return fmt.Errorf("connect RO database for analytics export: %w", rerr)
+			}
+			defer roPool.Close()
+			q = query.NewPGQuerier(roPool)
+		}
+		opts.Mode = "full"
+		opts.ConfigIncluded = true
 	}
 
-	bundle, err := storage.BuildExportBundle(ctx, q, geofences, tariffs)
+	bundle, err := storage.BuildExportBundleWithOptions(ctx, q, geofences, tariffs, opts)
 	if err != nil {
 		return err
 	}
@@ -493,19 +533,20 @@ func cmdExport(ctx context.Context, args []string) error {
 	if err := writeFileAtomic0600(*outPath, data); err != nil {
 		return err
 	}
-	fmt.Printf("Exported zero-secret bundle to %s (mode 0600).\n", *outPath)
+	fmt.Printf("Exported zero-secret bundle (mode=%s) to %s (mode 0600).\n", opts.Mode, *outPath)
 	return nil
 }
 
 func cmdImport(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("import", flag.ContinueOnError)
 	inPath := fs.String("in", "", "path to ExportBundle JSON file (required)")
-	dryRun := fs.Bool("dry-run", false, "validate and simulate import in memory without database")
+	dryRun := fs.Bool("dry-run", false, "validate and simulate import in memory without writing")
+	onConflict := fs.String("on-conflict", "skip", "conflict policy for same-name plans/geofences: skip | overwrite | error")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if strings.TrimSpace(*inPath) == "" {
-		return fmt.Errorf("usage: mimate import --in backup.json [--dry-run]")
+		return fmt.Errorf("usage: mimate import --in backup.json [--dry-run] [--on-conflict skip|overwrite|error]")
 	}
 	raw, err := os.ReadFile(*inPath)
 	if err != nil {
@@ -518,7 +559,26 @@ func cmdImport(ctx context.Context, args []string) error {
 
 	var target storage.ImportTarget
 	if *dryRun {
-		target = storage.NewMemoryImportTarget()
+		dsn := os.Getenv("MIMATE_DATABASE_URL")
+		if dsn != "" {
+			pool, perr := storage.OpenPool(ctx, dsn)
+			if perr != nil {
+				return fmt.Errorf("connect database for dry-run diff: %w", perr)
+			}
+			defer pool.Close()
+			repo := storage.NewPGRepo(pool, nil)
+			existingPlans, err := repo.ListTariffPlans(ctx)
+			if err != nil {
+				return fmt.Errorf("read existing tariff plans for dry-run: %w", err)
+			}
+			existingFences, err := repo.ListGeofences(ctx)
+			if err != nil {
+				return fmt.Errorf("read existing geofences for dry-run: %w", err)
+			}
+			target = storage.NewMemoryImportTargetSeeded(existingPlans, existingFences)
+		} else {
+			target = storage.NewMemoryImportTarget()
+		}
 	} else {
 		dsn := os.Getenv("MIMATE_DATABASE_URL")
 		if dsn == "" {
@@ -535,7 +595,10 @@ func cmdImport(ctx context.Context, args []string) error {
 		target = storage.NewPGRepo(pool, nil)
 	}
 
-	rep, err := storage.ImportExportBundle(ctx, target, bundle)
+	rep, err := storage.ImportExportBundleWithOptions(ctx, target, bundle, storage.ImportOptions{
+		ConflictPolicy: *onConflict,
+		DryRun:         *dryRun,
+	})
 	if err != nil {
 		return err
 	}
@@ -1900,14 +1963,21 @@ func openReadOnlyQuerier(ctx context.Context, useMock bool) (query.Querier, func
 		return query.NewMockQuerier(), func() {}, nil
 	}
 	dsn := envOr("MIMATE_RO_DATABASE_URL", os.Getenv("MIMATE_DATABASE_URL"))
-	if dsn == "" {
-		return nil, nil, fmt.Errorf("MIMATE_RO_DATABASE_URL or MIMATE_DATABASE_URL must be set (or pass --mock)")
+	if dsn != "" {
+		pool, err := storage.OpenPool(ctx, dsn)
+		if err != nil {
+			return nil, nil, err
+		}
+		return query.NewPGQuerier(pool), pool.Close, nil
 	}
-	pool, err := storage.OpenPool(ctx, dsn)
-	if err != nil {
-		return nil, nil, err
+	if apiURL := strings.TrimSpace(os.Getenv("MIMATE_URL")); apiURL != "" {
+		hq, err := query.NewHTTPQuerier(apiURL, os.Getenv("MIMATE_API_TOKEN"))
+		if err != nil {
+			return nil, nil, err
+		}
+		return hq, func() {}, nil
 	}
-	return query.NewPGQuerier(pool), pool.Close, nil
+	return nil, nil, fmt.Errorf("set MIMATE_URL + MIMATE_API_TOKEN, or MIMATE_RO_DATABASE_URL / MIMATE_DATABASE_URL (or pass --mock)")
 }
 
 func printJSON(v interface{}) error {

@@ -486,12 +486,12 @@ func makeStateTimelinePanel(id int, title, desc string, gp map[string]int, sql s
 			},
 		},
 		"options": map[string]interface{}{
-			"mergeValues":    true,
-			"showValue":      "auto",
-			"alignValue":     "center",
-			"rowHeight":      0.85,
-			"legend":         map[string]interface{}{"showLegend": true, "placement": "bottom"},
-			"tooltip":        map[string]interface{}{"mode": "single"},
+			"mergeValues": true,
+			"showValue":   "auto",
+			"alignValue":  "center",
+			"rowHeight":   0.85,
+			"legend":      map[string]interface{}{"showLegend": true, "placement": "bottom"},
+			"tooltip":     map[string]interface{}{"mode": "single"},
 		},
 	}
 }
@@ -516,8 +516,8 @@ func makeHorizBarChartPanel(id int, title, desc string, gp map[string]int, sql s
 			},
 		},
 		"options": map[string]interface{}{
-			"orientation":   "horizontal",
-			"showValue":     "always",
+			"orientation":        "horizontal",
+			"showValue":          "always",
 			"xTickLabelRotation": 0,
 			"legend": map[string]interface{}{
 				"showLegend": false,
@@ -597,9 +597,9 @@ func makeBarGaugePanel(id int, title, desc string, gp map[string]int, sql, unit 
 		"targets":     targetTable(sql),
 		"fieldConfig": map[string]interface{}{"defaults": defaults},
 		"options": map[string]interface{}{
-			"orientation": "horizontal",
-			"displayMode": displayMode,
-			"valueMode":   "color",
+			"orientation":  "horizontal",
+			"displayMode":  displayMode,
+			"valueMode":    "color",
 			"showUnfilled": true,
 			"reduceOptions": map[string]interface{}{
 				"calcs":  []string{"lastNotNull"},

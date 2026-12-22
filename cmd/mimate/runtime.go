@@ -299,7 +299,9 @@ func (m *runtimeManager) OnTelemetry(v storage.VehicleRecord, snap provider.Tele
 	if bridge == nil {
 		return
 	}
-	_ = bridge.PublishTelemetry(publisher.VehicleMeta{ID: v.ID, Name: v.DisplayName, Model: v.Model}, snap, cState, act)
+	if err := bridge.PublishTelemetry(publisher.VehicleMeta{ID: v.ID, Name: v.DisplayName, Model: v.Model}, snap, cState, act); err != nil {
+		slog.Warn("mqtt_telemetry_publish_failed", "module", "runtime", "vehicle_id", v.ID, "err", err.Error())
+	}
 }
 
 func (m *runtimeManager) OnCloudExtras(v storage.VehicleRecord, extras collector.CloudExtras) {
@@ -309,7 +311,7 @@ func (m *runtimeManager) OnCloudExtras(v storage.VehicleRecord, extras collector
 	if bridge == nil {
 		return
 	}
-	_ = bridge.PublishCloudExtras(publisher.VehicleMeta{ID: v.ID, Name: v.DisplayName, Model: v.Model}, publisher.CloudExtrasPayload{
+	if err := bridge.PublishCloudExtras(publisher.VehicleMeta{ID: v.ID, Name: v.DisplayName, Model: v.Model}, publisher.CloudExtrasPayload{
 		Maintenance:         extras.Maintenance,
 		Traffic:             extras.Traffic,
 		OTA:                 extras.OTA,
@@ -319,7 +321,9 @@ func (m *runtimeManager) OnCloudExtras(v storage.VehicleRecord, extras collector
 		ADMonthKM:           extras.ADMonthKM,
 		NextReminderDays:    extras.NextReminderDays,
 		OverheadPhotoJPEG:   extras.OverheadPhotoJPEG,
-	})
+	}); err != nil {
+		slog.Warn("mqtt_cloud_extras_publish_failed", "module", "runtime", "vehicle_id", v.ID, "err", err.Error())
+	}
 }
 
 func (m *runtimeManager) OnAuthStatus(v storage.VehicleRecord, authOK bool) {
@@ -329,7 +333,9 @@ func (m *runtimeManager) OnAuthStatus(v storage.VehicleRecord, authOK bool) {
 	if bridge == nil {
 		return
 	}
-	_ = bridge.PublishAuthStatus(publisher.VehicleMeta{ID: v.ID, Name: v.DisplayName, Model: v.Model}, authOK)
+	if err := bridge.PublishAuthStatus(publisher.VehicleMeta{ID: v.ID, Name: v.DisplayName, Model: v.Model}, authOK); err != nil {
+		slog.Warn("mqtt_auth_publish_failed", "module", "runtime", "vehicle_id", v.ID, "err", err.Error())
+	}
 }
 
 func (m *runtimeManager) HasNotifier() bool {

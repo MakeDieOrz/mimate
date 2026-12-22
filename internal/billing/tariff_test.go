@@ -119,3 +119,49 @@ func TestCalculateCostWithAnnualTiersTOUSurcharge(t *testing.T) {
 		t.Fatalf("expected AnnualTierUsedKWhBefore=1990, got %v", got.AnnualTierUsedKWhBefore)
 	}
 }
+
+func TestCalculateCostGapOrderInvarianceAndZeroPower(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	// Intentional gap between 12:00 and 14:00.
+	pA := []TariffPeriod{
+		{Label: "morning", DayMask: 127, StartMinute: 8 * 60, EndMinute: 12 * 60, PricePerKWh: 0.60},
+		{Label: "afternoon", DayMask: 127, StartMinute: 14 * 60, EndMinute: 18 * 60, PricePerKWh: 1.20},
+	}
+	pB := []TariffPeriod{pA[1], pA[0]}
+
+	start := time.Date(2026, 12, 20, 12, 0, 0, 0, loc)
+	samples := []PowerSample{
+		{Timestamp: start, PowerKW: 10},
+		{Timestamp: start.Add(2 * time.Hour), PowerKW: 10},
+	}
+	gotA, errA := CalculateCost(samples, pA, 0, loc)
+	gotB, errB := CalculateCost(samples, pB, 0, loc)
+	if errA != nil || errB != nil {
+		t.Fatalf("unexpected error: %v / %v", errA, errB)
+	}
+	if math.Abs(gotA.TotalCost-gotB.TotalCost) > 1e-6 {
+		t.Fatalf("gap billing depended on period order: A=%.4f B=%.4f", gotA.TotalCost, gotB.TotalCost)
+	}
+
+	// Zero-power samples with positive authoritative meter kWh & time span must NOT bill 0.
+	zeroSamples := []PowerSample{
+		{Timestamp: start, PowerKW: 0},
+		{Timestamp: start.Add(time.Hour), PowerKW: 0},
+	}
+	gotZ, errZ := CalculateCost(zeroSamples, pA, 10.0, loc)
+	if errZ != nil {
+		t.Fatalf("zero-power with meter energy returned error: %v", errZ)
+	}
+	if math.Abs(gotZ.TotalEnergyKWh-10.0) > 1e-3 || gotZ.TotalCost <= 0 || gotZ.CostSource != "synthetic_constant_power" {
+		t.Fatalf("unexpected zero-power fallback result: %+v", gotZ)
+	}
+
+	// Duplicate timestamps (no span) + multi-rate TOU must return ErrNoPowerSamples.
+	dupSamples := []PowerSample{
+		{Timestamp: start, PowerKW: 7},
+		{Timestamp: start, PowerKW: 7},
+	}
+	if _, err := CalculateCost(dupSamples, pA, 10.0, loc); err != ErrNoPowerSamples {
+		t.Fatalf("expected ErrNoPowerSamples for multi-rate without span, got %v", err)
+	}
+}

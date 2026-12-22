@@ -3,7 +3,9 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -19,6 +21,7 @@ type EnrichmentReport struct {
 	ParkingEnriched  int `json:"parking_enriched"`
 	ChargesGeofenced int `json:"charges_geofenced"`
 	ChargesPriced    int `json:"charges_priced"`
+	Errors           int `json:"errors,omitempty"`
 }
 
 func geofenceSpecs(fences []GeofenceRecord) []geo.GeofenceSpec {
@@ -101,7 +104,7 @@ func ComputeChargeCost(
 	}
 
 	calcSamples := samples
-	if len(calcSamples) < 2 {
+	if !billing.HasUsablePowerSamples(calcSamples) {
 		end := endedAt
 		if !end.After(startedAt) && durationSec > 0 {
 			end = startedAt.Add(time.Duration(durationSec) * time.Second)
@@ -116,10 +119,131 @@ func ComputeChargeCost(
 	}
 
 	bd, err := billing.CalculateCostWithAnnualTiers(calcSamples, bPeriods, bTiers, annualCumulativeKWhBefore, effectiveEnergyKWh, loc)
-	if err != nil {
+	if err != nil || bd.TotalEnergyKWh <= 0 {
 		return billing.CostBreakdown{}, false
 	}
 	return bd, true
+}
+
+type yearSegment struct {
+	year      int
+	start     time.Time
+	end       time.Time
+	energyKWh float64
+}
+
+func splitChargeByYear(startedAt, endedAt time.Time, durSec int, totalKWh float64, loc *time.Location) []yearSegment {
+	if loc == nil {
+		loc = cstZone
+	}
+	start := startedAt.In(loc)
+	end := endedAt.In(loc)
+	if !end.After(start) && durSec > 0 {
+		end = start.Add(time.Duration(durSec) * time.Second)
+	}
+	if !end.After(start) || start.Year() == end.Year() {
+		return []yearSegment{{year: start.Year(), start: start, end: end, energyKWh: totalKWh}}
+	}
+	totalDur := end.Sub(start).Seconds()
+	if totalDur <= 0 {
+		return []yearSegment{{year: start.Year(), start: start, end: end, energyKWh: totalKWh}}
+	}
+	var segs []yearSegment
+	cur := start
+	for cur.Year() < end.Year() {
+		boundary := time.Date(cur.Year()+1, time.January, 1, 0, 0, 0, 0, loc)
+		if boundary.After(end) {
+			boundary = end
+		}
+		share := boundary.Sub(cur).Seconds() / totalDur
+		segs = append(segs, yearSegment{
+			year:      cur.Year(),
+			start:     cur,
+			end:       boundary,
+			energyKWh: totalKWh * share,
+		})
+		cur = boundary
+	}
+	if cur.Before(end) {
+		share := end.Sub(cur).Seconds() / totalDur
+		segs = append(segs, yearSegment{
+			year:      cur.Year(),
+			start:     cur,
+			end:       end,
+			energyKWh: totalKWh * share,
+		})
+	}
+	return segs
+}
+
+// ComputeChargeCostAcrossYears prices a session while splitting sessions that cross
+// calendar-year boundaries (in loc) so annual cumulative kWh tiers reset cleanly on Jan 1.
+// cumByYear tracks per-plan, per-year usage and is updated in place for every year touched.
+func ComputeChargeCostAcrossYears(
+	startedAt, endedAt time.Time,
+	durationSec int,
+	effectiveEnergyKWh float64,
+	samples []billing.PowerSample,
+	plan TariffPlanRecord,
+	cumByYear map[int]float64,
+	loc *time.Location,
+) (billing.CostBreakdown, bool) {
+	if effectiveEnergyKWh <= 0 || (len(plan.Periods) == 0 && len(plan.AnnualTiers) == 0) {
+		return billing.CostBreakdown{}, false
+	}
+	if loc == nil {
+		loc = cstZone
+	}
+	segs := splitChargeByYear(startedAt, endedAt, durationSec, effectiveEnergyKWh, loc)
+	if len(segs) == 1 {
+		yr := segs[0].year
+		before, seen := cumByYear[yr]
+		if !seen {
+			before = plan.AnnualTierBaseKWh
+		}
+		bd, ok := ComputeChargeCost(startedAt, endedAt, durationSec, effectiveEnergyKWh, samples, plan, before, loc)
+		cumByYear[yr] = before + effectiveEnergyKWh
+		return bd, ok
+	}
+
+	var combined billing.CostBreakdown
+	var totalEnergy, totalCost float64
+	firstOK := false
+	for i, seg := range segs {
+		before, seen := cumByYear[seg.year]
+		if !seen {
+			if i == 0 {
+				before = plan.AnnualTierBaseKWh
+			} else {
+				before = 0
+			}
+		}
+		var segSamples []billing.PowerSample
+		for _, s := range samples {
+			st := s.Timestamp.In(loc)
+			if !st.Before(seg.start) && !st.After(seg.end) {
+				segSamples = append(segSamples, s)
+			}
+		}
+		bd, ok := ComputeChargeCost(seg.start, seg.end, int(seg.end.Sub(seg.start).Seconds()), seg.energyKWh, segSamples, plan, before, loc)
+		cumByYear[seg.year] = before + seg.energyKWh
+		if !ok {
+			return billing.CostBreakdown{}, false
+		}
+		if !firstOK {
+			combined.AnnualTierUsedKWhBefore = bd.AnnualTierUsedKWhBefore
+			combined.ScaledToMeter = bd.ScaledToMeter
+			combined.CostSource = bd.CostSource
+			firstOK = true
+		}
+		totalEnergy += bd.TotalEnergyKWh
+		totalCost += bd.TotalCost
+		combined.Slices = append(combined.Slices, bd.Slices...)
+		combined.AnnualTierSlices = append(combined.AnnualTierSlices, bd.AnnualTierSlices...)
+	}
+	combined.TotalEnergyKWh = math.Round(totalEnergy*10000) / 10000
+	combined.TotalCost = math.Round(totalCost*10000) / 10000
+	return combined, firstOK && combined.TotalEnergyKWh > 0
 }
 
 const nominatimMaxConsecutiveErrs = 2
@@ -314,6 +438,16 @@ func (r *PGRepo) RecalculateOfflineEnrichment(ctx context.Context) (EnrichmentRe
 	}
 	tRows.Close()
 
+	var rowErrs []error
+	recordRowErr := func(op string, id int64, err error) {
+		if err == nil {
+			return
+		}
+		rep.Errors++
+		slog.Warn(op+"_failed", "module", "reconciler", "id", id, "err", err.Error())
+		rowErrs = append(rowErrs, err)
+	}
+
 	for _, tc := range trips {
 		var sLat, sLon, eLat, eLon float64
 		hasStart := tc.sLat != nil && tc.sLon != nil
@@ -447,35 +581,37 @@ func (r *PGRepo) RecalculateOfflineEnrichment(ctx context.Context) (EnrichmentRe
 
 		tag, uerr := r.pool.Exec(ctx, `
 			UPDATE core.trips
-			SET start_geofence_id = COALESCE(start_geofence_id, $2),
-			    end_geofence_id   = COALESCE(end_geofence_id, $3),
-			    start_province    = COALESCE(NULLIF(start_province, ''), NULLIF($4, '')),
-			    start_city        = COALESCE(NULLIF(start_city, ''), NULLIF($5, '')),
-			    start_adcode      = COALESCE(NULLIF(start_adcode, ''), NULLIF($6, '')),
-			    start_district    = COALESCE(NULLIF(start_district, ''), NULLIF($7, '')),
-			    start_address     = COALESCE(NULLIF(start_address, ''), NULLIF($8, '')),
-			    end_province      = COALESCE(NULLIF(end_province, ''), NULLIF($9, '')),
-			    end_city          = COALESCE(NULLIF(end_city, ''), NULLIF($10, '')),
-			    end_adcode        = COALESCE(NULLIF(end_adcode, ''), NULLIF($11, '')),
-			    end_district      = COALESCE(NULLIF(end_district, ''), NULLIF($12, '')),
-			    end_address       = COALESCE(NULLIF(end_address, ''), NULLIF($13, ''))
+			SET start_geofence_id = COALESCE(start_geofence_id, $2::bigint),
+			    end_geofence_id   = COALESCE(end_geofence_id, $3::bigint),
+			    start_province    = COALESCE(NULLIF(start_province, ''), NULLIF($4::text, '')),
+			    start_city        = COALESCE(NULLIF(start_city, ''), NULLIF($5::text, '')),
+			    start_adcode      = COALESCE(NULLIF(start_adcode, ''), NULLIF($6::text, '')),
+			    start_district    = COALESCE(NULLIF(start_district, ''), NULLIF($7::text, '')),
+			    start_address     = COALESCE(NULLIF(start_address, ''), NULLIF($8::text, '')),
+			    end_province      = COALESCE(NULLIF(end_province, ''), NULLIF($9::text, '')),
+			    end_city          = COALESCE(NULLIF(end_city, ''), NULLIF($10::text, '')),
+			    end_adcode        = COALESCE(NULLIF(end_adcode, ''), NULLIF($11::text, '')),
+			    end_district      = COALESCE(NULLIF(end_district, ''), NULLIF($12::text, '')),
+			    end_address       = COALESCE(NULLIF(end_address, ''), NULLIF($13::text, ''))
 			WHERE id = $1
 			  AND (
-			      (start_geofence_id IS NULL AND $2 IS NOT NULL) OR
-			      (end_geofence_id IS NULL AND $3 IS NOT NULL) OR
-			      (COALESCE(start_province, '') = '' AND $4 <> '') OR
-			      (COALESCE(start_city, '') = '' AND $5 <> '') OR
-			      (COALESCE(start_adcode, '') = '' AND $6 <> '') OR
-			      (COALESCE(start_district, '') = '' AND $7 <> '') OR
-			      (COALESCE(start_address, '') = '' AND $8 <> '') OR
-			      (COALESCE(end_province, '') = '' AND $9 <> '') OR
-			      (COALESCE(end_city, '') = '' AND $10 <> '') OR
-			      (COALESCE(end_adcode, '') = '' AND $11 <> '') OR
-			      (COALESCE(end_district, '') = '' AND $12 <> '') OR
-			      (COALESCE(end_address, '') = '' AND $13 <> '')
+			      (start_geofence_id IS NULL AND $2::bigint IS NOT NULL) OR
+			      (end_geofence_id IS NULL AND $3::bigint IS NOT NULL) OR
+			      (COALESCE(start_province, '') = '' AND $4::text <> '') OR
+			      (COALESCE(start_city, '') = '' AND $5::text <> '') OR
+			      (COALESCE(start_adcode, '') = '' AND $6::text <> '') OR
+			      (COALESCE(start_district, '') = '' AND $7::text <> '') OR
+			      (COALESCE(start_address, '') = '' AND $8::text <> '') OR
+			      (COALESCE(end_province, '') = '' AND $9::text <> '') OR
+			      (COALESCE(end_city, '') = '' AND $10::text <> '') OR
+			      (COALESCE(end_adcode, '') = '' AND $11::text <> '') OR
+			      (COALESCE(end_district, '') = '' AND $12::text <> '') OR
+			      (COALESCE(end_address, '') = '' AND $13::text <> '')
 			  )`,
 			tc.id, sgID, egID, sProv, sCity, sCode, sDist, sAddr, eProv, eCity, eCode, eDist, eAddr)
-		if uerr == nil && tag.RowsAffected() > 0 {
+		if uerr != nil {
+			recordRowErr("trip_enrichment_update", tc.id, uerr)
+		} else if tag.RowsAffected() > 0 {
 			rep.TripsEnriched++
 		}
 	}
@@ -509,10 +645,13 @@ func (r *PGRepo) RecalculateOfflineEnrichment(ctx context.Context) (EnrichmentRe
 			if gid == nil {
 				continue
 			}
-			if _, uerr := r.pool.Exec(ctx, `
+			tag, uerr := r.pool.Exec(ctx, `
 				UPDATE core.parking_sessions
-				SET geofence_id = $2
-				WHERE id = $1 AND geofence_id IS DISTINCT FROM $2`, p.id, *gid); uerr == nil {
+				SET geofence_id = $2::bigint
+				WHERE id = $1 AND geofence_id IS DISTINCT FROM $2::bigint`, p.id, *gid)
+			if uerr != nil {
+				recordRowErr("parking_geofence_update", p.id, uerr)
+			} else if tag.RowsAffected() > 0 {
 				rep.ParkingEnriched++
 			}
 		}
@@ -563,11 +702,40 @@ func (r *PGRepo) RecalculateOfflineEnrichment(ctx context.Context) (EnrichmentRe
 	}
 	cRows.Close()
 
-	type planYearKey struct {
-		planID int64
-		year   int
+	// Batch load charging power samples once (eliminates per-session N+1 queries).
+	samplesBySession := make(map[int64][]billing.PowerSample)
+	if len(charges) > 0 {
+		ids := make([]int64, 0, len(charges))
+		for _, c := range charges {
+			if !c.hasManual && c.energyKWh > 0 {
+				ids = append(ids, c.id)
+			}
+		}
+		if len(ids) > 0 {
+			sRows, serr := r.pool.Query(ctx, `
+				SELECT session_id, observed_at, power_kw
+				FROM core.charging_samples
+				WHERE session_id = ANY($1::bigint[]) AND power_kw IS NOT NULL
+				ORDER BY session_id ASC, observed_at ASC`, ids)
+			if serr != nil {
+				recordRowErr("charging_samples_batch_load", 0, serr)
+			} else {
+				for sRows.Next() {
+					var sid int64
+					var ps billing.PowerSample
+					if err := sRows.Scan(&sid, &ps.Timestamp, &ps.PowerKW); err == nil {
+						samplesBySession[sid] = append(samplesBySession[sid], ps)
+					}
+				}
+				if err := sRows.Err(); err != nil {
+					recordRowErr("charging_samples_batch_scan", 0, err)
+				}
+				sRows.Close()
+			}
+		}
 	}
-	cumKWh := make(map[planYearKey]float64)
+
+	cumByPlan := make(map[int64]map[int]float64)
 
 	for _, c := range charges {
 		gid := c.geofenceID
@@ -616,23 +784,25 @@ func (r *PGRepo) RecalculateOfflineEnrichment(ctx context.Context) (EnrichmentRe
 			if !hadCoords || matched != nil || newLoc != strings.TrimSpace(c.locName) {
 				tag, uerr := r.pool.Exec(ctx, `
 					UPDATE core.charging_sessions
-					SET geofence_id   = COALESCE($2, geofence_id),
-					    wgs84_lat     = COALESCE(wgs84_lat, $3),
-					    wgs84_lon     = COALESCE(wgs84_lon, $4),
-					    location_name = COALESCE(NULLIF(location_name, ''), NULLIF($5, ''))
+					SET geofence_id   = COALESCE($2::bigint, geofence_id),
+					    wgs84_lat     = COALESCE(wgs84_lat, $3::double precision),
+					    wgs84_lon     = COALESCE(wgs84_lon, $4::double precision),
+					    location_name = COALESCE(NULLIF(location_name, ''), NULLIF($5::text, ''))
 					WHERE id = $1
 					  AND (
-					      (geofence_id IS NULL AND $2 IS NOT NULL) OR
-					      (wgs84_lat IS NULL AND $3 IS NOT NULL) OR
-					      (COALESCE(location_name, '') = '' AND $5 <> '')
+					      (geofence_id IS NULL AND $2::bigint IS NOT NULL) OR
+					      (wgs84_lat IS NULL AND $3::double precision IS NOT NULL) OR
+					      (COALESCE(location_name, '') = '' AND $5::text <> '')
 					  )`, c.id, matched, *lat, *lon, newLoc)
-				if uerr == nil && tag.RowsAffected() > 0 {
+				if uerr != nil {
+					recordRowErr("charge_geofence_update", c.id, uerr)
+				} else if tag.RowsAffected() > 0 {
 					rep.ChargesGeofenced++
 				}
 			}
 		}
 
-		if c.hasManual || c.energyKWh <= 0 {
+		if c.energyKWh <= 0 {
 			continue
 		}
 		planIDPtr := c.wallboxPlanID
@@ -647,33 +817,32 @@ func (r *PGRepo) RecalculateOfflineEnrichment(ctx context.Context) (EnrichmentRe
 			continue
 		}
 
-		sRows, serr := r.pool.Query(ctx, `
-			SELECT observed_at, power_kw
-			FROM core.charging_samples
-			WHERE session_id = $1 AND power_kw IS NOT NULL
-			ORDER BY observed_at ASC`, c.id)
-		var samples []billing.PowerSample
-		if serr == nil {
-			for sRows.Next() {
-				var ps billing.PowerSample
-				if err := sRows.Scan(&ps.Timestamp, &ps.PowerKW); err == nil {
-					samples = append(samples, ps)
-				}
-			}
-			sRows.Close()
+		yearMap := cumByPlan[plan.ID]
+		if yearMap == nil {
+			yearMap = make(map[int]float64)
+			cumByPlan[plan.ID] = yearMap
 		}
 
 		end := time.Time{}
 		if c.endedAt != nil {
 			end = *c.endedAt
 		}
-		pyKey := planYearKey{planID: plan.ID, year: c.startedAt.In(cstZone).Year()}
-		beforeKWh, seen := cumKWh[pyKey]
-		if !seen {
-			beforeKWh = plan.AnnualTierBaseKWh
+		// Manual-cost sessions still count toward annual cumulative kWh brackets
+		// so subsequent auto-priced sessions enter the right tier without altering manual_cost.
+		if c.hasManual {
+			for i, seg := range splitChargeByYear(c.startedAt, end, c.durSec, c.energyKWh, cstZone) {
+				before, seen := yearMap[seg.year]
+				if !seen {
+					if i == 0 {
+						before = plan.AnnualTierBaseKWh
+					}
+				}
+				yearMap[seg.year] = before + seg.energyKWh
+			}
+			continue
 		}
-		bd, priced := ComputeChargeCost(c.startedAt, end, c.durSec, c.energyKWh, samples, plan, beforeKWh, cstZone)
-		cumKWh[pyKey] = beforeKWh + c.energyKWh
+
+		bd, priced := ComputeChargeCostAcrossYears(c.startedAt, end, c.durSec, c.energyKWh, samplesBySession[c.id], plan, yearMap, cstZone)
 		if !priced {
 			continue
 		}
@@ -685,17 +854,21 @@ func (r *PGRepo) RecalculateOfflineEnrichment(ctx context.Context) (EnrichmentRe
 		}
 		if _, uerr := r.pool.Exec(ctx, `
 			UPDATE core.charging_sessions
-			SET estimated_cost = $2,
-			    cost_currency = $3,
-			    cost_breakdown = $4
-			WHERE id = $1`, c.id, bd.TotalCost, plan.Currency, bdJSON); uerr == nil {
+			SET estimated_cost = $2::double precision,
+			    cost_currency = $3::text,
+			    cost_breakdown = $4::jsonb
+			WHERE id = $1`, c.id, bd.TotalCost, plan.Currency, bdJSON); uerr != nil {
+			recordRowErr("charge_cost_update", c.id, uerr)
+		} else {
 			rep.ChargesPriced++
 		}
 	}
 
-	r.reconcileParkingSessions(ctx)
+	if perr := r.reconcileParkingSessions(ctx); perr != nil {
+		recordRowErr("parking_reconcile", 0, perr)
+	}
 
-	return rep, nil
+	return rep, errors.Join(rowErrs...)
 }
 
 // EnrichAddressesOnline performs Phase 2 bounded reverse-geocoding via Nominatim
@@ -776,14 +949,14 @@ func (r *PGRepo) EnrichAddressesOnline(ctx context.Context, maxRequests int) int
 			}
 			tag, uerr := r.pool.Exec(ctx, `
 				UPDATE core.trips
-				SET start_province = COALESCE(NULLIF(start_province, ''), NULLIF($2, '')),
-				    start_city     = COALESCE(NULLIF(start_city, ''), NULLIF($3, '')),
-				    start_district = COALESCE(NULLIF(start_district, ''), NULLIF($4, '')),
-				    start_address  = COALESCE(NULLIF(start_address, ''), NULLIF($5, '')),
-				    end_province   = COALESCE(NULLIF(end_province, ''), NULLIF($6, '')),
-				    end_city       = COALESCE(NULLIF(end_city, ''), NULLIF($7, '')),
-				    end_district   = COALESCE(NULLIF(end_district, ''), NULLIF($8, '')),
-				    end_address    = COALESCE(NULLIF(end_address, ''), NULLIF($9, ''))
+				SET start_province = COALESCE(NULLIF(start_province, ''), NULLIF($2::text, '')),
+				    start_city     = COALESCE(NULLIF(start_city, ''), NULLIF($3::text, '')),
+				    start_district = COALESCE(NULLIF(start_district, ''), NULLIF($4::text, '')),
+				    start_address  = COALESCE(NULLIF(start_address, ''), NULLIF($5::text, '')),
+				    end_province   = COALESCE(NULLIF(end_province, ''), NULLIF($6::text, '')),
+				    end_city       = COALESCE(NULLIF(end_city, ''), NULLIF($7::text, '')),
+				    end_district   = COALESCE(NULLIF(end_district, ''), NULLIF($8::text, '')),
+				    end_address    = COALESCE(NULLIF(end_address, ''), NULLIF($9::text, ''))
 				WHERE id = $1`, tid, sProv, sCity, sDist, sAddr, eProv, eCity, eDist, eAddr)
 			if uerr == nil && tag.RowsAffected() > 0 {
 				updated++
@@ -819,7 +992,7 @@ func (r *PGRepo) EnrichAddressesOnline(ctx context.Context, maxRequests int) int
 				if addr, ok := fetchOnline(c.lat, c.lon); ok && addr.ShortName != "" {
 					tag, uerr := r.pool.Exec(ctx, `
 						UPDATE core.charging_sessions
-						SET location_name = COALESCE(NULLIF(location_name, ''), NULLIF($2, ''))
+						SET location_name = COALESCE(NULLIF(location_name, ''), NULLIF($2::text, ''))
 						WHERE id = $1`, c.id, addr.ShortName)
 					if uerr == nil && tag.RowsAffected() > 0 {
 						updated++
@@ -845,9 +1018,10 @@ func (r *PGRepo) RecalculateEnrichment(ctx context.Context) (EnrichmentReport, e
 // reconcileParkingSessions splits/closes parking rows that spanned a charging session,
 // refreshes sleep_ratio from overlapping SleepPending/Suspended intervals, and fills
 // energy_lost_kwh when battery capacity is known and SOC decreased.
-func (r *PGRepo) reconcileParkingSessions(ctx context.Context) {
+func (r *PGRepo) reconcileParkingSessions(ctx context.Context) error {
+	var errs []error
 	// 1. Close any parking session that overlapped a charging session starting after it.
-	_, _ = r.pool.Exec(ctx, `
+	if _, err := r.pool.Exec(ctx, `
 		UPDATE core.parking_sessions p
 		SET ended_at = ch.first_charge_at,
 		    duration_sec = GREATEST(EXTRACT(EPOCH FROM (ch.first_charge_at - p.started_at))::int, 0),
@@ -872,10 +1046,12 @@ func (r *PGRepo) reconcileParkingSessions(ctx context.Context) {
 		     AND (p2.ended_at IS NULL OR c.started_at < p2.ended_at)
 		    GROUP BY p2.id
 		) ch
-		WHERE p.id = ch.parking_id`)
+		WHERE p.id = ch.parking_id`); err != nil {
+		errs = append(errs, err)
+	}
 
 	// 2. Compute sleep_ratio from overlapping Suspended/SleepPending state intervals.
-	_, _ = r.pool.Exec(ctx, `
+	if _, err := r.pool.Exec(ctx, `
 		UPDATE core.parking_sessions p
 		SET sleep_ratio = LEAST(GREATEST(
 		    COALESCE(sl.sleep_sec, 0)::double precision / NULLIF(GREATEST(COALESCE(p.duration_sec, EXTRACT(EPOCH FROM (COALESCE(p.ended_at, now()) - p.started_at))::int), 1), 0),
@@ -895,10 +1071,12 @@ func (r *PGRepo) reconcileParkingSessions(ctx context.Context) {
 		     AND COALESCE(i.ended_at, now()) > p2.started_at
 		    GROUP BY p2.id
 		) sl
-		WHERE p.id = sl.parking_id`)
+		WHERE p.id = sl.parking_id`); err != nil {
+		errs = append(errs, err)
+	}
 
 	// 3. Estimate energy_lost_kwh when battery capacity is configured and SOC decreased.
-	_, _ = r.pool.Exec(ctx, `
+	if _, err := r.pool.Exec(ctx, `
 		UPDATE core.parking_sessions p
 		SET energy_lost_kwh = ROUND((((p.start_soc - p.end_soc) / 100.0) * v.battery_capacity_kwh)::numeric, 2)
 		FROM core.vehicles v
@@ -906,5 +1084,8 @@ func (r *PGRepo) reconcileParkingSessions(ctx context.Context) {
 		  AND v.battery_capacity_kwh > 0
 		  AND p.start_soc IS NOT NULL
 		  AND p.end_soc IS NOT NULL
-		  AND p.end_soc < p.start_soc`)
+		  AND p.end_soc < p.start_soc`); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }

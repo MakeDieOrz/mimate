@@ -7,7 +7,10 @@ import (
 	"time"
 )
 
-var ErrInvalidTariff = errors.New("billing: invalid tariff configuration")
+var (
+	ErrInvalidTariff  = errors.New("billing: invalid tariff configuration")
+	ErrNoPowerSamples = errors.New("billing: no usable power samples or duration to bill")
+)
 
 // TariffPeriod represents a recurring time-of-use electricity rate.
 // StartMinute and EndMinute are minutes from local midnight [0..1440].
@@ -61,9 +64,74 @@ type CostBreakdown struct {
 	TotalEnergyKWh          float64     `json:"total_energy_kwh"`
 	TotalCost               float64     `json:"total_cost"`
 	ScaledToMeter           bool        `json:"scaled_to_meter"`
+	CostSource              string      `json:"cost_source,omitempty"`
 	Slices                  []CostSlice `json:"slices"`
 	AnnualTierUsedKWhBefore float64     `json:"annual_tier_used_kwh_before,omitempty"`
 	AnnualTierSlices        []TierSlice `json:"annual_tier_slices,omitempty"`
+}
+
+// HasUsablePowerSamples reports whether samples contain at least one strictly
+// increasing time interval with positive integrated energy (> 0).
+func HasUsablePowerSamples(samples []PowerSample) bool {
+	for i := 0; i < len(samples)-1; i++ {
+		if !samples[i+1].Timestamp.After(samples[i].Timestamp) {
+			continue
+		}
+		if math.Max(0, samples[i].PowerKW)+math.Max(0, samples[i+1].PowerKW) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func sampleTimeSpan(samples []PowerSample) (time.Time, time.Time, bool) {
+	if len(samples) < 2 {
+		return time.Time{}, time.Time{}, false
+	}
+	minT, maxT := samples[0].Timestamp, samples[0].Timestamp
+	for _, s := range samples[1:] {
+		if s.Timestamp.Before(minT) {
+			minT = s.Timestamp
+		}
+		if s.Timestamp.After(maxT) {
+			maxT = s.Timestamp
+		}
+	}
+	return minT, maxT, maxT.After(minT)
+}
+
+func uniformPeriodRate(periods []TariffPeriod) (float64, bool) {
+	if len(periods) == 0 {
+		return 0, false
+	}
+	rate := periods[0].PricePerKWh
+	for _, p := range periods[1:] {
+		if math.Abs(p.PricePerKWh-rate) > 1e-9 {
+			return 0, false
+		}
+	}
+	return rate, true
+}
+
+func sortPeriodsDeterministic(periods []TariffPeriod) []TariffPeriod {
+	sorted := make([]TariffPeriod, len(periods))
+	copy(sorted, periods)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].StartMinute != sorted[j].StartMinute {
+			return sorted[i].StartMinute < sorted[j].StartMinute
+		}
+		if sorted[i].EndMinute != sorted[j].EndMinute {
+			return sorted[i].EndMinute < sorted[j].EndMinute
+		}
+		if sorted[i].DayMask != sorted[j].DayMask {
+			return sorted[i].DayMask < sorted[j].DayMask
+		}
+		if sorted[i].Label != sorted[j].Label {
+			return sorted[i].Label < sorted[j].Label
+		}
+		return sorted[i].PricePerKWh < sorted[j].PricePerKWh
+	})
+	return sorted
 }
 
 // CalculateCostWithAnnualTiers supports:
@@ -114,9 +182,13 @@ func CalculateCostWithAnnualTiers(
 		base = CostBreakdown{
 			TotalEnergyKWh: round4(totalE),
 			ScaledToMeter:  scaled,
+			CostSource:     "annual_tiers_only",
 		}
 	}
 
+	if authoritativeKWh > 0 && base.TotalEnergyKWh <= 0 {
+		return CostBreakdown{}, ErrNoPowerSamples
+	}
 	if len(tiers) == 0 || base.TotalEnergyKWh <= 0 {
 		return base, nil
 	}
@@ -224,39 +296,53 @@ func CalculateCost(samples []PowerSample, periods []TariffPeriod, authoritativeK
 	if loc == nil {
 		loc = time.Local
 	}
-	if len(samples) < 2 {
-		if authoritativeKWh > 0 {
-			rate := periods[0].PricePerKWh
+	sorted := sortPeriodsDeterministic(periods)
+	costSource := "power_samples"
+	calcSamples := samples
+	if !HasUsablePowerSamples(calcSamples) {
+		if authoritativeKWh <= 0 {
+			return CostBreakdown{}, nil
+		}
+		if minT, maxT, ok := sampleTimeSpan(samples); ok {
+			avgKW := authoritativeKWh / maxT.Sub(minT).Hours()
+			calcSamples = []PowerSample{
+				{Timestamp: minT, PowerKW: avgKW},
+				{Timestamp: maxT, PowerKW: avgKW},
+			}
+			costSource = "synthetic_constant_power"
+		} else if rate, flat := uniformPeriodRate(sorted); flat {
 			return CostBreakdown{
 				TotalEnergyKWh: round4(authoritativeKWh),
 				TotalCost:      round4(authoritativeKWh * rate),
 				ScaledToMeter:  true,
+				CostSource:     "flat_fallback",
 				Slices: []CostSlice{{
-					Label:       periods[0].Label,
+					Label:       sorted[0].Label,
 					EnergyKWh:   round4(authoritativeKWh),
 					PricePerKWh: rate,
 					Cost:        round4(authoritativeKWh * rate),
 				}},
 			}, nil
+		} else {
+			return CostBreakdown{}, ErrNoPowerSamples
 		}
-		return CostBreakdown{}, nil
 	}
 
 	type aggKey struct {
 		label string
 		price float64
 	}
-	order := make([]aggKey, 0, len(periods))
+	order := make([]aggKey, 0, len(sorted))
 	energyByKey := make(map[aggKey]float64)
 	var integratedTotal float64
 
-	for i := 0; i < len(samples)-1; i++ {
-		t0 := samples[i].Timestamp.In(loc)
-		t1 := samples[i+1].Timestamp.In(loc)
+	for i := 0; i < len(calcSamples)-1; i++ {
+		t0 := calcSamples[i].Timestamp.In(loc)
+		t1 := calcSamples[i+1].Timestamp.In(loc)
 		if !t1.After(t0) {
 			continue
 		}
-		avgPower := (math.Max(0, samples[i].PowerKW) + math.Max(0, samples[i+1].PowerKW)) / 2.0
+		avgPower := (math.Max(0, calcSamples[i].PowerKW) + math.Max(0, calcSamples[i+1].PowerKW)) / 2.0
 		if avgPower == 0 {
 			continue
 		}
@@ -270,7 +356,7 @@ func CalculateCost(samples []PowerSample, periods []TariffPeriod, authoritativeK
 			}
 			dtHours := next.Sub(cur).Hours()
 			e := avgPower * dtHours
-			p := matchPeriod(cur, periods)
+			p, _ := matchPeriod(cur, sorted)
 			k := aggKey{label: p.Label, price: p.PricePerKWh}
 			if _, seen := energyByKey[k]; !seen {
 				order = append(order, k)
@@ -281,9 +367,13 @@ func CalculateCost(samples []PowerSample, periods []TariffPeriod, authoritativeK
 		}
 	}
 
+	if integratedTotal <= 0 {
+		return CostBreakdown{}, ErrNoPowerSamples
+	}
+
 	scale := 1.0
 	scaled := false
-	if authoritativeKWh > 0 && integratedTotal > 0 {
+	if authoritativeKWh > 0 {
 		scale = authoritativeKWh / integratedTotal
 		scaled = true
 	}
@@ -307,14 +397,15 @@ func CalculateCost(samples []PowerSample, periods []TariffPeriod, authoritativeK
 		TotalEnergyKWh: round4(totalEnergy),
 		TotalCost:      round4(totalCost),
 		ScaledToMeter:  scaled,
+		CostSource:     costSource,
 		Slices:         slices,
 	}, nil
 }
 
-func matchPeriod(t time.Time, periods []TariffPeriod) TariffPeriod {
+func matchPeriod(t time.Time, sorted []TariffPeriod) (TariffPeriod, bool) {
 	minute := t.Hour()*60 + t.Minute()
 	dayBit := uint8(1 << weekdayIndexMon0(t.Weekday()))
-	for _, p := range periods {
+	for _, p := range sorted {
 		mask := p.DayMask
 		if mask == 0 {
 			mask = 127
@@ -324,16 +415,26 @@ func matchPeriod(t time.Time, periods []TariffPeriod) TariffPeriod {
 		}
 		if p.StartMinute < p.EndMinute {
 			if minute >= p.StartMinute && minute < p.EndMinute {
-				return p
+				return p, true
 			}
 		} else {
 			// Cross-midnight window, e.g. 22:00 (1320) -> 06:00 (360)
 			if minute >= p.StartMinute || minute < p.EndMinute {
-				return p
+				return p, true
 			}
 		}
 	}
-	return periods[0]
+	// Deterministic gap fallback: first sorted period matching weekday, else sorted[0].
+	for _, p := range sorted {
+		mask := p.DayMask
+		if mask == 0 {
+			mask = 127
+		}
+		if mask&dayBit != 0 {
+			return p, false
+		}
+	}
+	return sorted[0], false
 }
 
 func weekdayIndexMon0(w time.Weekday) uint {

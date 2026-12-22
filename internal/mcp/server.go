@@ -16,7 +16,7 @@ import (
 const (
 	ProtocolVersion = "2024-11-05"
 	ServerName      = "mimate"
-	ServerVersion   = "1.0.0-rc.1"
+	ServerVersion   = "1.0.0-rc.2"
 )
 
 // Server exposes strictly read-only, zero-wake MCP tools backed by query.Querier.

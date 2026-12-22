@@ -40,7 +40,8 @@ services:
     tmpfs:
       - /tmp
     ports:
-      - "127.0.0.1:${MIMATE_PORT:-4000}:4000"
+      # 默认仅绑定回环地址（安全默认值）。如需从局域网其他设备直接访问，请前置反向代理（推荐）或显式改为 "${MIMATE_BIND_IP:-0.0.0.0}:${MIMATE_PORT:-4000}:4000"。
+      - "${MIMATE_BIND_IP:-127.0.0.1}:${MIMATE_PORT:-4000}:4000"
     environment:
       TZ: ${TZ:-Asia/Shanghai}
       MIMATE_LISTEN_ADDR: ":4000"
@@ -49,7 +50,12 @@ services:
       MIMATE_MASTER_KEY: ${MIMATE_MASTER_KEY:?Set MIMATE_MASTER_KEY (k1:<32-byte-base64>) in .env}
       MIMATE_ADMIN_USER: ${MIMATE_ADMIN_USER:-admin}
       MIMATE_ADMIN_PASSWORD: ${MIMATE_ADMIN_PASSWORD:?Set strong MIMATE_ADMIN_PASSWORD in .env}
+      # 浏览器实际访问 Grafana 的地址（通过反向代理或 LAN 访问时请同步修改，也可在管理台热更新）。
       MIMATE_GRAFANA_URL: ${MIMATE_GRAFANA_URL:-http://127.0.0.1:3000}
+      # 可选：只读 API Token（也可在管理台一键生成并热生效）、独立唤醒令牌（未设置时禁用 wake-hint 接口）、HTTP MCP 开关。
+      MIMATE_API_TOKEN: ${MIMATE_API_TOKEN:-}
+      MIMATE_WAKE_TOKEN: ${MIMATE_WAKE_TOKEN:-}
+      MIMATE_ENABLE_HTTP_MCP: ${MIMATE_ENABLE_HTTP_MCP:-false}
     depends_on:
       postgres:
         condition: service_healthy
@@ -64,7 +70,8 @@ services:
     container_name: mimate-grafana
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+      # 默认仅绑定回环地址。如需局域网直连请前置反向代理或设置 MIMATE_BIND_IP=0.0.0.0。
+      - "${MIMATE_BIND_IP:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000"
     environment:
       TZ: ${TZ:-Asia/Shanghai}
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}

@@ -1,7 +1,7 @@
 FROM grafana/grafana:11.4.0
 
 LABEL org.opencontainers.image.title="MiMate Grafana" \
-      org.opencontainers.image.description="Pre-provisioned bilingual (zh-CN / en) Grafana with 10 read-only MiMate EV dashboards & OpenStreetMap" \
+      org.opencontainers.image.description="Pre-provisioned bilingual (zh-CN / en) Grafana with 11 read-only MiMate EV dashboards & OpenStreetMap" \
       org.opencontainers.image.source="https://github.com/MakeDieOrz/mimate" \
       org.opencontainers.image.licenses="MIT"
 

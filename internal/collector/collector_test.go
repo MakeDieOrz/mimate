@@ -1088,3 +1088,73 @@ func TestSyncCareEquitiesAndDailyMetrics(t *testing.T) {
 		t.Fatalf("expected OTA version 1.20.5 recorded, got %v", store.otaVersions)
 	}
 }
+
+type slowHistoryCloud struct {
+	fakeCloud
+	started  chan struct{}
+	release  chan struct{}
+	syncHits atomic.Int32
+}
+
+func (s *slowHistoryCloud) ListTrips(_ context.Context, _ provider.ServiceSession, _, _ string) ([]provider.TripRecord, error) {
+	if s.syncHits.Add(1) == 1 {
+		close(s.started)
+	}
+	<-s.release
+	return nil, nil
+}
+
+func TestRunnerSyncCoalescingAndNonBlockingPoll(t *testing.T) {
+	store := newMemStore()
+	acctID, _ := store.UpsertAccountWithCredentials(context.Background(),
+		storage.AccountRecord{Label: "test", LoginMode: "shared", DeviceID: "dev1"},
+		provider.AccountCredentials{PassToken: "pt", UserID: "u1", DeviceID: "dev1"},
+		&provider.ServiceSession{ServiceToken: "tok", CUserID: "cu"},
+	)
+	_, _ = store.UpsertVehicle(context.Background(), acctID, provider.Vehicle{VID: "VID1", Name: "Car1"})
+
+	cloud := &slowHistoryCloud{
+		fakeCloud: fakeCloud{
+			vehicles: []provider.Vehicle{{VID: "VID1", Name: "Car1"}},
+			nextSnap: provider.TelemetrySnapshot{VID: "VID1", Gear: "D", ObservedAt: time.Now().UTC()},
+		},
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	cfg := DefaultConfig()
+	cfg.TickInterval = 25 * time.Millisecond
+	cfg.HistorySyncInterval = 50 * time.Millisecond
+	r := NewRunner(store, cloud, engine.NewSleepSafeScheduler(engine.DefaultConfig()), vault.NewAccountLocker(), cfg)
+
+	// Overlapping direct SyncHistoryOnce calls must coalesce to 1 execution.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_ = r.SyncHistoryOnce(context.Background())
+	}()
+	<-cloud.started
+	go func() {
+		defer wg.Done()
+		_ = r.SyncHistoryOnce(context.Background())
+	}()
+	time.Sleep(30 * time.Millisecond)
+
+	// Live PollOnce must proceed immediately while history sync is blocked.
+	pollDone := make(chan error, 1)
+	go func() { pollDone <- r.PollOnce(context.Background()) }()
+	select {
+	case perr := <-pollDone:
+		if perr != nil {
+			t.Fatalf("PollOnce error during slow sync: %v", perr)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("PollOnce was blocked by slow SyncHistoryOnce")
+	}
+
+	close(cloud.release)
+	wg.Wait()
+	if got := cloud.syncHits.Load(); got != 1 {
+		t.Fatalf("expected overlapping SyncHistoryOnce calls to coalesce to 1, got %d", got)
+	}
+}

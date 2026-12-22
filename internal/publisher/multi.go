@@ -3,12 +3,18 @@ package publisher
 import (
 	"context"
 	"errors"
+	"sync"
+	"time"
 )
 
-// MultiPublisher fans out read-only events to every configured notification channel.
-// Failures in one channel never prevent delivery to remaining channels.
+const defaultPerChannelTimeout = 8 * time.Second
+
+// MultiPublisher fans out read-only events concurrently to every configured
+// notification channel, each bounded by its own independent timeout so one slow
+// channel cannot starve delivery to others.
 type MultiPublisher struct {
-	pubs []Publisher
+	pubs           []Publisher
+	channelTimeout time.Duration
 }
 
 // NewMultiPublisher constructs a MultiPublisher, skipping nil entries.
@@ -19,7 +25,10 @@ func NewMultiPublisher(pubs ...Publisher) *MultiPublisher {
 			filtered = append(filtered, p)
 		}
 	}
-	return &MultiPublisher{pubs: filtered}
+	return &MultiPublisher{
+		pubs:           filtered,
+		channelTimeout: defaultPerChannelTimeout,
+	}
 }
 
 // Len reports how many active downstream publishers are registered.
@@ -27,13 +36,34 @@ func (m *MultiPublisher) Len() int {
 	return len(m.pubs)
 }
 
-// Publish dispatches evt to every registered publisher and joins any errors.
+// Publish dispatches evt concurrently to every registered publisher and joins any errors.
 func (m *MultiPublisher) Publish(ctx context.Context, evt Event) error {
-	var errs []error
-	for _, p := range m.pubs {
-		if err := p.Publish(ctx, evt); err != nil {
-			errs = append(errs, err)
-		}
+	if len(m.pubs) == 0 {
+		return nil
 	}
+	timeout := m.channelTimeout
+	if timeout <= 0 {
+		timeout = defaultPerChannelTimeout
+	}
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		errs []error
+	)
+	for _, p := range m.pubs {
+		p := p
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			pctx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			if err := p.Publish(pctx, evt); err != nil {
+				mu.Lock()
+				errs = append(errs, err)
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
 	return errors.Join(errs...)
 }

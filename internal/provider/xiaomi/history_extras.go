@@ -14,8 +14,8 @@ import (
 )
 
 var (
-	htmlBreakRE = regexp.MustCompile(`(?i)<(?:br\s*/?|/li|/p)>`)
-	htmlTagRE   = regexp.MustCompile(`<[^>]+>`)
+	htmlBreakRE  = regexp.MustCompile(`(?i)<(?:br\s*/?|/li|/p)>`)
+	htmlTagRE    = regexp.MustCompile(`<[^>]+>`)
 	multiSpaceRE = regexp.MustCompile(`\s+`)
 )
 

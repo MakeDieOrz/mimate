@@ -224,10 +224,10 @@ func BuildDiscoveryConfigsWithOptions(v VehicleMeta, opts DiscoveryOptions) []Di
 		})
 
 		type swSpec struct {
-			key        string
-			stateKey   string
-			name       string
-			icon       string
+			key      string
+			stateKey string
+			name     string
+			icon     string
 		}
 		for _, sw := range []swSpec{
 			{key: "defrost", stateKey: "defrost_on", name: "Climate Defrost", icon: "mdi:car-defrost-front"},

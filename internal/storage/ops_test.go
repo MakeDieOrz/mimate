@@ -3,8 +3,10 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mimate/mimate/internal/query"
 )
@@ -92,5 +94,77 @@ func TestParseDSNIdentity(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "SECRET123") {
 		t.Fatalf("error leaked secret: %q", err.Error())
+	}
+}
+
+func TestImportPreservesAnnualTiers(t *testing.T) {
+	oldPlanID := int64(77)
+	max1 := 2160.0
+	bundle := ExportBundle{
+		SchemaVersion: "1",
+		TariffPlans: []TariffPlanRecord{
+			{
+				ID:                oldPlanID,
+				Name:              "Home Tiered",
+				Currency:          "CNY",
+				Description:       "annual tiered",
+				AnnualTierBaseKWh: 100.0,
+				Periods: []TariffPeriodRecord{
+					{Label: "valley", DayMask: 127, StartMinute: 0, EndMinute: 1440, PricePerKWh: 0.30},
+				},
+				AnnualTiers: []TariffAnnualTierRecord{
+					{TierIndex: 1, Label: "T1", MinKWh: 0, MaxKWh: &max1, PriceMode: "surcharge", Rate: 0.10},
+				},
+			},
+		},
+		Geofences: []GeofenceRecord{
+			{Name: "Home", Kind: "circle", CenterLat: 39.90, CenterLon: 116.40, RadiusMeters: 150, TariffPlanID: &oldPlanID},
+		},
+	}
+
+	target := NewMemoryImportTarget()
+	rep, err := ImportExportBundle(context.Background(), target, bundle)
+	if err != nil {
+		t.Fatalf("ImportExportBundle: %v", err)
+	}
+	if rep.TariffPlansImported != 1 || rep.AnnualTiersImported != 1 || rep.GeofencesImported != 1 {
+		t.Fatalf("unexpected import report: %+v", rep)
+	}
+	plans, _ := target.ListTariffPlans(context.Background())
+	if len(plans) != 1 || math.Abs(plans[0].AnnualTierBaseKWh-100.0) > 1e-6 || len(plans[0].AnnualTiers) != 1 {
+		t.Fatalf("annual tiers/base kWh lost after import: %+v", plans)
+	}
+
+	// Verify billing agrees before/after import.
+	loc := time.FixedZone("CST", 8*3600)
+	start := time.Date(2026, 6, 1, 1, 0, 0, 0, loc)
+	bdOrig, ok1 := ComputeChargeCost(start, start.Add(time.Hour), 3600, 10.0, nil, bundle.TariffPlans[0], bundle.TariffPlans[0].AnnualTierBaseKWh, loc)
+	bdImp, ok2 := ComputeChargeCost(start, start.Add(time.Hour), 3600, 10.0, nil, plans[0], plans[0].AnnualTierBaseKWh, loc)
+	if !ok1 || !ok2 || math.Abs(bdOrig.TotalCost-bdImp.TotalCost) > 1e-4 {
+		t.Fatalf("billing mismatch after import: orig=%+v imp=%+v", bdOrig, bdImp)
+	}
+
+	// Same-name price conflict: skip keeps old price and records conflict; error fails; overwrite updates price.
+	conflictBundle := bundle
+	conflictBundle.TariffPlans = []TariffPlanRecord{bundle.TariffPlans[0]}
+	conflictBundle.TariffPlans[0].Periods = []TariffPeriodRecord{
+		{Label: "valley", DayMask: 127, StartMinute: 0, EndMinute: 1440, PricePerKWh: 0.45},
+	}
+	repSkip, err := ImportExportBundleWithOptions(context.Background(), target, conflictBundle, ImportOptions{ConflictPolicy: "skip"})
+	if err != nil || len(repSkip.Conflicts) != 1 || repSkip.Conflicts[0].Action != "skipped" {
+		t.Fatalf("expected skipped conflict report, got err=%v rep=%+v", err, repSkip)
+	}
+	if target.Plans[0].Periods[0].PricePerKWh != 0.30 {
+		t.Fatalf("skip policy mutated price to %v", target.Plans[0].Periods[0].PricePerKWh)
+	}
+	if _, err := ImportExportBundleWithOptions(context.Background(), target, conflictBundle, ImportOptions{ConflictPolicy: "error"}); err == nil {
+		t.Fatal("expected error policy to reject same-name price conflict")
+	}
+	repOW, err := ImportExportBundleWithOptions(context.Background(), target, conflictBundle, ImportOptions{ConflictPolicy: "overwrite"})
+	if err != nil || len(repOW.Conflicts) != 1 || repOW.Conflicts[0].Action != "overwritten" {
+		t.Fatalf("expected overwritten conflict report, got err=%v rep=%+v", err, repOW)
+	}
+	if math.Abs(target.Plans[0].Periods[0].PricePerKWh-0.45) > 1e-6 {
+		t.Fatalf("overwrite policy failed to update price: %v", target.Plans[0].Periods[0].PricePerKWh)
 	}
 }

@@ -15,7 +15,7 @@
     - `MIMATE_ENABLE_SENTRY_CONTROL=true`：哨兵模式开关；
     - `MIMATE_ENABLE_CHARGING_CONTROL=true`：交流充电启停与充电电流限流钳制（`6–32 A`）；
     - 均内置编译期白名单、单车冷却限流、自动 `WakeHint` 与 `core.sync_runs` 审计日志。
-  - **永久红线**：门锁、车窗、前后备箱、**充电枪/充电口解锁**、远程启动、鸣笛闪灯等物理安防与行车控制源码级永不实现；MCP、Grafana 与默认 `readonly` API Token 永远只读。
+  - **永久红线**：门锁、车窗、前后备箱、**充电枪/充电口解锁**、远程启动、鸣笛闪灯等物理安防与行车控制源码级永不实现；MCP、Grafana 与只读 API Token 永远只读。`POST /api/v1/vehicles/{id}/wake-hint` 严格要求独立的 `MIMATE_WAKE_TOKEN`（未配置时禁用，绝不复用只读 Token）。
 - **休眠优先（Sleep-Safe First）**：解耦采集器状态机与全局调度器，支持夜间免打扰（`MIMATE_QUIET_HOURS=00:00-06:00`，静置停车态立即挂起且不影响行车与充电）及外部 `wake-hint` 触发口（如手机快捷指令连上车载蓝牙时调用）。
 - **三源充电对账 & 峰谷/年阶梯计费**：支持家充桩电表读数、公共充电实付订单与车端总账幂等对账，内置跨零点峰谷分时与年度阶梯电价引擎，支持附近超充站识别一键创建围栏并导入电价；内置全国 341 项省市及 220+ 主要区县离线坐标/文本匹配（可选 OSM Nominatim 补全街道）。
 - **多通道告警推送（`MultiPublisher`）**：原生零依赖 **Bark** iOS 直推（支持自建 Server，`auth_expired` / `sentry_event` 默认 `timeSensitive` 穿透专注模式）与 **HMAC-SHA256 Webhook**（可接 HA / Gotify / n8n），单通道失败互不影响；管理台内置一键测试告警按钮。
@@ -28,7 +28,7 @@
 
 ## 快速开始 / Quick Start (Docker Compose)
 
-> **当前版本**：`v1.0.0-rc.1`（1.0 预发布：完成安全审计、数据库索引与连接池调优、消除离线富化 N+1 查询、后台登录防爆破限流、热更新 API Token、并发同步防重入及 HACS 根目录结构适配；双架构镜像 `:1.0.0-rc.1` / `:v1.0.0-rc.1` / `:latest`。）
+> **当前版本**：`v1.0.0-rc.2`（1.0 预发布：完成发布前审计全量修复——离线富化 SQL 类型标注与逐行错误汇总、导入完整保留年度阶梯与冲突检查、零功率采样电表计费校准、配置缺失中止导出、API/Wake 令牌严格分离、MQTT 超时重连重订阅、多通道并发告警、历史同步与轮询解耦、密钥轮换行锁、HA 多实例命名空间隔离、MCP `HTTPQuerier` 远程查询及真实 PostgreSQL 16 CI 集成测试；双架构镜像 `:1.0.0-rc.2` / `:v1.0.0-rc.2` / `:latest`。）
 
 1. 在 NAS Docker UI（如绿联 UGOS Pro / 群晖 Container Manager / Portainer）直接粘贴仓库的 [docker-compose.yml](docker-compose.yml)（或使用 `.env` + `docker compose pull && docker compose up -d`）：
    - 自动创建 `pgdata` 与 `grafana-data` 命名卷，无需挂载 `init-roles.sh` 或 `grafana/` 目录；
@@ -37,9 +37,10 @@
    ```bash
    printf 'k1:%s\n' "$(openssl rand -base64 32)"
    ```
-3. 启动后直接打开浏览器：
-   - **MiMate 管理台**：`http://<NAS_IP>:4000` → 在「账号」页直接**扫码或短信验证码免抓包登录小米账号**（带虚拟设备防顶号、加密入库并后台回补历史）；在「设置」和「HA 集成」页按需配置 Bark、Webhook、MQTT、API Token、夜间免打扰与 Tier 1 开关（保存即热生效，敏感凭据 AES-256-GCM 加密存库）；
-   - **Grafana 看板**：`http://<NAS_IP>:3000` → 开箱即看全部 11 张预置看板。
+3. 启动后访问服务：
+   - **安全默认值**：`docker-compose.yml` 默认将 `:4000` 和 `:3000` 绑定在 `127.0.0.1` 回环地址。如需从其他局域网设备访问，推荐前置 Nginx/Caddy/NAS 反向代理（并同步将 `MIMATE_GRAFANA_URL` 设为浏览器可访问的 Grafana 地址）；或在可信内网 `.env` 中显式设置 `MIMATE_BIND_IP=0.0.0.0`。
+   - **MiMate 管理台**：`http://127.0.0.1:4000`（或你的反代地址）→ 在「账号」页直接**扫码或短信验证码免抓包登录小米账号**（带虚拟设备防顶号、加密入库并后台回补历史）；在「设置」和「HA 集成」页按需配置 Bark、Webhook、MQTT、API Token、夜间免打扰与 Tier 1 开关（保存即热生效，敏感凭据 AES-256-GCM 加密存库）；
+   - **Grafana 看板**：`http://127.0.0.1:3000`（或你的反代地址）→ 开箱即看全部 11 张预置看板。
 
 ---
 
@@ -59,10 +60,12 @@ make test
 ./bin/mimate events --json
 ./bin/mimate health --json
 
-# 运维与备份
+# 运维与备份（默认要求配置读取成功，避免写入不完整备份）
 ./bin/mimate vault rotate
 ./bin/mimate export --out backup.json
-./bin/mimate import --in backup.json --dry-run
+./bin/mimate export --analytics-only --out analytics-summary.json
+./bin/mimate import --in backup.json --dry-run --on-conflict error
+./bin/mimate import --in backup.json --on-conflict skip
 
 # 本地实车诊断工具
 ./bin/mimate probe vehicles
@@ -77,7 +80,7 @@ make test
 
 ## MCP 接入 / Read-Only MCP Server (16 Tools)
 
-本地 `stdio` 模式（零暴露端口，默认只读且**绝不唤醒车辆**）：
+本地 `stdio` 模式（默认只读且**绝不唤醒车辆**，支持 `MIMATE_URL` + `MIMATE_API_TOKEN` 远程查询，或直接传入只读数据库 `MIMATE_RO_DATABASE_URL`）：
 
 ```json
 {

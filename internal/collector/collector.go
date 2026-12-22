@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mimate/mimate/internal/engine"
@@ -74,6 +75,9 @@ type Runner struct {
 	sessions    map[int64]provider.ServiceSession
 	lastPoll    map[int64]time.Time
 	wasCharging map[int64]bool
+
+	historyRunning  atomic.Bool
+	backfillRunning atomic.Bool
 }
 
 // NewRunner builds a collector daemon runner.
@@ -91,11 +95,11 @@ func NewRunner(store storage.Store, client CloudClient, scheduler *engine.SleepS
 		locker = vault.NewAccountLocker()
 	}
 	return &Runner{
-		store:     store,
-		client:    client,
-		scheduler: scheduler,
-		locker:    locker,
-		cfg:       cfg,
+		store:       store,
+		client:      client,
+		scheduler:   scheduler,
+		locker:      locker,
+		cfg:         cfg,
 		sessions:    make(map[int64]provider.ServiceSession),
 		lastPoll:    make(map[int64]time.Time),
 		wasCharging: make(map[int64]bool),
@@ -216,9 +220,19 @@ func (r *Runner) withSessionRetry(ctx context.Context, accountID int64, fn func(
 	return fn(renewed)
 }
 
-// Run performs an initial history sync + live poll, then ticks until ctx is cancelled.
+// Run decouples live telemetry polling from background cloud-history syncs so a slow
+// history sync never delays live polling, and ticks until ctx is cancelled.
 func (r *Runner) Run(ctx context.Context) {
-	_ = r.SyncHistoryOnce(ctx)
+	var bgWG sync.WaitGroup
+	launchHistory := func() {
+		bgWG.Add(1)
+		go func() {
+			defer bgWG.Done()
+			_ = r.SyncHistoryOnce(ctx)
+		}()
+	}
+
+	launchHistory()
 	_ = r.PollOnce(ctx)
 
 	pollTicker := time.NewTicker(r.cfg.TickInterval)
@@ -229,11 +243,12 @@ func (r *Runner) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			bgWG.Wait()
 			return
 		case <-pollTicker.C:
 			_ = r.PollOnce(ctx)
 		case <-histTicker.C:
-			_ = r.SyncHistoryOnce(ctx)
+			launchHistory()
 		}
 	}
 }

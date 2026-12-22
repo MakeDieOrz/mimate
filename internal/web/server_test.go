@@ -99,12 +99,12 @@ func TestLoginRejectsMissingCSRF(t *testing.T) {
 }
 
 type fakeAdminStore struct {
-	geofences map[int64]storage.GeofenceRecord
-	tariffs   map[int64]storage.TariffPlanRecord
-	nextID    int64
-	chargeID    int64
-	chargeFee   float64
-	points      bool
+	geofences    map[int64]storage.GeofenceRecord
+	tariffs      map[int64]storage.TariffPlanRecord
+	nextID       int64
+	chargeID     int64
+	chargeFee    float64
+	points       bool
 	recalcCount  int
 	vehName      string
 	vehCap       float64
@@ -1805,5 +1805,69 @@ func TestAdminSyncAndBackfillDeduplication(t *testing.T) {
 	defer callsMu.Unlock()
 	if syncCalls != 1 || bfCalls != 1 {
 		t.Fatalf("expected single concurrent sync/backfill execution, got sync=%d backfill=%d", syncCalls, bfCalls)
+	}
+}
+
+func TestAPITokenClearAndWakeTokenStrictSeparation(t *testing.T) {
+	sched := engine.NewSleepSafeScheduler(engine.DefaultConfig())
+	srv, err := NewServer(Config{
+		AdminUser:     "admin",
+		AdminPassword: "strong-password-123",
+		APIToken:      "boot-ro-token",
+		// Intentionally omit WakeToken to verify strict separation.
+		EnableHTTPMCP: true,
+	}, query.NewMockQuerier(), sched)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	h := srv.Handler()
+
+	// 1. Initial boot token works for read-only endpoints.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/vehicles", nil)
+	req.Header.Set("Authorization", "Bearer boot-ro-token")
+	rw := httptest.NewRecorder()
+	h.ServeHTTP(rw, req)
+	if rw.Code != http.StatusOK {
+		t.Fatalf("expected 200 with boot token, got %d", rw.Code)
+	}
+
+	// 2. Wake-hint MUST return 503 when WakeToken is empty (never falls back to APIToken).
+	reqWake := httptest.NewRequest(http.MethodPost, "/api/v1/vehicles/1/wake-hint", nil)
+	reqWake.Header.Set("Authorization", "Bearer boot-ro-token")
+	rwWake := httptest.NewRecorder()
+	h.ServeHTTP(rwWake, reqWake)
+	if rwWake.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 for wake-hint without WakeToken, got %d: %s", rwWake.Code, rwWake.Body.String())
+	}
+
+	// 3. Clearing dynamic APIToken MUST disable read-only endpoints (never reverts to boot token).
+	srv.SetAPIToken("dynamic-token-1")
+	reqDyn := httptest.NewRequest(http.MethodGet, "/api/v1/vehicles", nil)
+	reqDyn.Header.Set("Authorization", "Bearer dynamic-token-1")
+	rwDyn := httptest.NewRecorder()
+	h.ServeHTTP(rwDyn, reqDyn)
+	if rwDyn.Code != http.StatusOK {
+		t.Fatalf("expected 200 with dynamic token, got %d", rwDyn.Code)
+	}
+
+	srv.SetAPIToken("")
+	reqAfterClear := httptest.NewRequest(http.MethodGet, "/api/v1/vehicles", nil)
+	reqAfterClear.Header.Set("Authorization", "Bearer boot-ro-token")
+	rwAfterClear := httptest.NewRecorder()
+	h.ServeHTTP(rwAfterClear, reqAfterClear)
+	if rwAfterClear.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 after clearing APIToken (must not fall back to boot token), got %d", rwAfterClear.Code)
+	}
+
+	// 4. New /api/v1/efficiency and /api/v1/footprint endpoints return JSON when token is set.
+	srv.SetAPIToken("tok-ok")
+	for _, path := range []string{"/api/v1/efficiency", "/api/v1/footprint"} {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("Authorization", "Bearer tok-ok")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusOK || !strings.HasPrefix(strings.TrimSpace(rec.Body.String()), "[") {
+			t.Fatalf("GET %s expected 200 JSON array, got %d: %s", path, rec.Code, rec.Body.String())
+		}
 	}
 }

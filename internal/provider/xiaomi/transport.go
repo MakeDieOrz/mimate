@@ -25,7 +25,7 @@ const (
 	EndpointControlProperties = "/mobile/clientbusiness/IcccCarControlService/properties"
 	EndpointControlActions    = "/mobile/clientbusiness/IcccCarControlService/actions"
 	EndpointParkingSpot       = "/mobile/datasync/widget/parking-spot/query"
-	EndpointParkingSpotV2 = "/mobile/datasync/parking-spot-number/query"
+	EndpointParkingSpotV2     = "/mobile/datasync/parking-spot-number/query"
 
 	EndpointTripList          = "/mobile/trip/list"
 	EndpointTripDetail        = "/mobile/trip/detail"
@@ -54,15 +54,15 @@ const (
 	EndpointPictureQuery      = "/mobile/datasync/picture/query"
 	EndpointInboxMessages     = "/mobile/push/inbox/v2/messages"
 
-	fdsAllowedSuffix = ".fds.api.xiaomi.com"
-	EndpointEVADPersonal      = "/manage/api/ad/getPersonalVehicleAdData"
-	EndpointEVADPeriod        = "/manage/api/ad/getVehicleAdPeriodData"
-	EndpointEVADOdometry      = "/manage/api/academy/getUserAdOdometry"
-	EndpointMaintenancePlan   = "/mtop/carservice/maintenance/plan"
-	EndpointTrafficCard       = "/mtop/service/queryTrafficCard"
-	EndpointServiceTodoList   = "/mtop/service/todoList"
-	EndpointServiceReminders  = "/mtop/service/reminderList"
-	EndpointEquityPackages    = "/mtop/carservice/equity/getAppPackageList"
+	fdsAllowedSuffix         = ".fds.api.xiaomi.com"
+	EndpointEVADPersonal     = "/manage/api/ad/getPersonalVehicleAdData"
+	EndpointEVADPeriod       = "/manage/api/ad/getVehicleAdPeriodData"
+	EndpointEVADOdometry     = "/manage/api/academy/getUserAdOdometry"
+	EndpointMaintenancePlan  = "/mtop/carservice/maintenance/plan"
+	EndpointTrafficCard      = "/mtop/service/queryTrafficCard"
+	EndpointServiceTodoList  = "/mtop/service/todoList"
+	EndpointServiceReminders = "/mtop/service/reminderList"
+	EndpointEquityPackages   = "/mtop/carservice/equity/getAppPackageList"
 
 	defaultUserAgent = "Mozilla/5.0 (Linux; Android 16; 2509FPN0BC) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 )

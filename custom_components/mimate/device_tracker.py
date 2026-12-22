@@ -17,7 +17,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up MiMate read-only device trackers."""
     coordinator: MiMateCoordinator = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([MiMateTracker(coordinator, vid) for vid in coordinator.data])
+    async_add_entities([MiMateTracker(coordinator, entry.entry_id, vid) for vid in coordinator.data])
 
 
 class MiMateTracker(CoordinatorEntity[MiMateCoordinator], TrackerEntity):
@@ -26,13 +26,13 @@ class MiMateTracker(CoordinatorEntity[MiMateCoordinator], TrackerEntity):
     _attr_has_entity_name = True
     _attr_name = "Location"
 
-    def __init__(self, coordinator: MiMateCoordinator, vehicle_id: int) -> None:
+    def __init__(self, coordinator: MiMateCoordinator, entry_id: str, vehicle_id: int) -> None:
         super().__init__(coordinator)
         self._vehicle_id = vehicle_id
-        self._attr_unique_id = f"mimate_api_{vehicle_id}_location"
+        self._attr_unique_id = f"{entry_id}_{vehicle_id}_location"
         v = (coordinator.data.get(vehicle_id) or {}).get("vehicle") or {}
         self._attr_device_info = {
-            "identifiers": {(DOMAIN, f"api_{vehicle_id}")},
+            "identifiers": {(DOMAIN, f"{entry_id}_{vehicle_id}")},
             "name": v.get("display_name") or f"MiMate {vehicle_id}",
             "manufacturer": "Xiaomi",
             "model": v.get("model") or "Xiaomi EV",
