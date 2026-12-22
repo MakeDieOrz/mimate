@@ -21,14 +21,14 @@
 - **多通道告警推送（`MultiPublisher`）**：原生零依赖 **Bark** iOS 直推（支持自建 Server，`auth_expired` / `sentry_event` 默认 `timeSensitive` 穿透专注模式）与 **HMAC-SHA256 Webhook**（可接 HA / Gotify / n8n），单通道失败互不影响；管理台内置一键测试告警按钮。
 - **数据库权限隔离与安全运维**：PostgreSQL 分为 `vault`（AES-256-GCM 加密凭据，支持 `mimate vault rotate` 事务级主密钥轮换）、`core`（业务数据）、`analytics`（版本化只读视图）三个 Schema；Grafana 仅通过只读角色 `mimate_grafana_ro` 读取 `analytics.v_*`；提供零凭据 `mimate export` 与幂等 `mimate import` 配置备份恢复。
 - **零依赖纯 Go MQTT 3.1.1**：内置 TCP/TLS MQTT 客户端，自动发现并注册遥测/实时充电/保养/家充桩/哨兵计数传感器、`account_auth_ok` 鉴权状态、GPS 追踪、只读 OTA `update` 与俯视停车图 `image` 实体。
-- **10 张双语预置 Grafana 看板（中/英 i18n）**：开箱默认简体中文首页，内置免 API Key **OpenStreetMap** 路线/位置底图、顶部页间跳转导航栏、行程/充电 ID 一键钻取详情与右上角中英切换按钮，覆盖总览、行程与轨迹、三源充电、效率与智驾、电池趋势与胎压、哨兵 vs 自然静置掉电对比、省市足迹与系统健康。
+- **10 张双语预置 Grafana 看板（中/英 i18n）**：开箱默认简体中文首页，包含电量/休眠径向仪表盘、耗材进度条、来源/智驾环形饼图、四轮胎压即时状态条、车速着色 OpenStreetMap 轨迹、共享十字准星与表格列过滤。
 - **零遥测（Zero Telemetry）**：不向任何开发者服务器发送数据。
 
 ---
 
 ## 快速开始 / Quick Start (Docker Compose)
 
-> **当前版本**：`v0.11.1`（双语 `zh-CN` / `en` Grafana 看板 + 免 Key OpenStreetMap 轨迹底图 + 页间导航与钻取跳转；看板内置于 `/etc/grafana/dashboards`，避免被持久化卷遮蔽；同时发布 `:0.11.1` / `:v0.11.1` / `:latest` 双架构 `linux/amd64` + `linux/arm64` 镜像：`ghcr.io/makedieorz/mimate` 与 `ghcr.io/makedieorz/mimate-grafana`。）
+> **当前版本**：`v0.12.0`（全新 Modern Web 后台管理台 UI：自适应明暗主题、选项卡分区、响应式卡片表格、原生弹窗确认、严格 CSP；以及 Grafana v4 视觉升级：径向仪表盘、环形饼图、进度条、车速着色轨迹与延迟趋势；双架构镜像 `:0.12.0` / `:v0.12.0` / `:latest`。）
 
 1. 在 NAS Docker UI（如绿联 UGOS Pro / 群晖 Container Manager / Portainer）直接粘贴仓库的 [docker-compose.yml](docker-compose.yml)（或使用 `.env` + `docker compose pull && docker compose up -d`）：
    - 自动创建 `pgdata` 与 `grafana-data` 命名卷，无需挂载 `init-roles.sh` 或 `grafana/` 目录；

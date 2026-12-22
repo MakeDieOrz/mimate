@@ -1,5 +1,6 @@
 {
   "editable": false,
+  "graphTooltip": 1,
   "links": [
     {
       "asDropdown": true,
@@ -105,7 +106,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**Charging**: 3-source reconciled charging sessions combining wallbox meter, official orders, and vehicle counter. **Click any `ID` below to open `05 · Charging Detail` for power/SOC curves and TOU breakdown.**",
+        "content": "**Charging**: 3-source reconciled charging sessions combining wallbox meter, official orders, and vehicle counter. **Click any `ID` below to open `05 · Charging Detail`.**",
         "mode": "markdown"
       },
       "transparent": true,
@@ -116,9 +117,14 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Sessions within time range",
+      "description": "Sessions in range",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          }
+        }
       },
       "gridPos": {
         "h": 4,
@@ -130,6 +136,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -155,9 +162,13 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Prefers wallbox meter / official bill energy",
+      "description": "Prefers wallbox meter / bill energy",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
           "unit": "kwatth"
         }
       },
@@ -171,6 +182,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -196,9 +208,13 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Manual/paid amount takes precedence over TOU estimate",
+      "description": "Manual paid overrides TOU estimate",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
           "unit": "currencyCNY"
         }
       },
@@ -212,6 +228,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -237,9 +254,14 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Total effective cost divided by energy",
+      "description": "Total cost divided by energy",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          }
+        }
       },
       "gridPos": {
         "h": 4,
@@ -251,6 +273,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -276,12 +299,16 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Total charging energy grouped by month",
+      "description": "Charging energy grouped by month",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
           "custom": {
             "drawStyle": "bars",
-            "fillOpacity": 12,
+            "fillOpacity": 78,
+            "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
             "showPoints": "auto",
@@ -291,21 +318,26 @@
         }
       },
       "gridPos": {
-        "h": 7,
-        "w": 15,
+        "h": 8,
+        "w": 14,
         "x": 0,
         "y": 6
       },
       "id": 6,
       "options": {
         "legend": {
-          "displayMode": "list",
+          "calcs": [
+            "sum",
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
           "placement": "bottom",
           "showLegend": true
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       },
       "targets": [
@@ -325,53 +357,65 @@
       },
       "description": "Wallbox meter \u003e Official bill \u003e Vehicle counter \u003e Power integral \u003e SOC estimate",
       "fieldConfig": {
-        "defaults": {},
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Total kWh"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "kwatth"
-              }
-            ]
-          }
-        ]
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "kwatth"
+        }
       },
       "gridPos": {
-        "h": 7,
-        "w": 9,
-        "x": 15,
+        "h": 8,
+        "w": 10,
+        "x": 14,
         "y": 6
       },
       "id": 7,
       "options": {
-        "footer": {
-          "show": false
+        "displayLabels": [
+          "percent"
+        ],
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "values": [
+            "value",
+            "percent"
+          ]
         },
-        "showHeader": true
+        "pieType": "donut",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true
+        },
+        "tooltip": {
+          "mode": "single"
+        }
       },
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT CASE energy_source_priority WHEN 'meter' THEN 'Wallbox Meter (Highest)' WHEN 'bill' THEN 'Official Bill (High)' WHEN 'vehicle_counter' THEN 'Vehicle Counter (Med)' WHEN 'power_integral' THEN 'Power Integral (Est.)' WHEN 'soc_estimate' THEN 'SOC Delta (Fallback)' ELSE COALESCE(energy_source_priority, 'Unknown') END AS \"Source\", COUNT(*) AS \"Sessions\", ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 2) AS \"Total kWh\" FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 2 DESC;",
+          "rawSql": "SELECT CASE energy_source_priority WHEN 'meter' THEN 'Wallbox Meter (Highest)' WHEN 'bill' THEN 'Official Bill (High)' WHEN 'vehicle_counter' THEN 'Vehicle Counter (Med)' WHEN 'power_integral' THEN 'Power Integral (Est.)' WHEN 'soc_estimate' THEN 'SOC Delta (Fallback)' ELSE COALESCE(energy_source_priority, 'Unknown') END AS metric, ROUND(COALESCE(SUM(effective_energy_kwh), 0)::numeric, 2) AS value FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 2 DESC;",
           "refId": "A"
         }
       ],
-      "title": "Energy Source Breakdown",
-      "type": "table"
+      "title": "Energy Source Share (kWh)",
+      "type": "piechart"
     },
     {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Click any ID in the first column to inspect curves and TOU breakdown",
+      "description": "Click ID to open detail view",
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "filterable": true
+        },
         "overrides": [
           {
             "matcher": {
@@ -433,10 +477,11 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 13
+        "y": 14
       },
       "id": 8,
       "options": {
+        "cellHeight": "sm",
         "footer": {
           "show": false
         },
@@ -489,5 +534,5 @@
   "timezone": "browser",
   "title": "04 · Charging",
   "uid": "mimate-en-04-charging",
-  "version": 3
+  "version": 4
 }

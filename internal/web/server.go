@@ -23,7 +23,7 @@ import (
 	"github.com/mimate/mimate/internal/storage"
 )
 
-//go:embed templates/*.html
+//go:embed templates/*.html assets/*
 var templateFS embed.FS
 
 // AdminStore provides mutable CRUD operations for geofences, TOU tariff plans,
@@ -192,15 +192,39 @@ func securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
+	file := r.PathValue("file")
+	var contentType string
+	switch file {
+	case "app.css":
+		contentType = "text/css; charset=utf-8"
+	case "theme.js", "app.js":
+		contentType = "text/javascript; charset=utf-8"
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	data, err := templateFS.ReadFile("assets/" + file)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
+	s.mux.HandleFunc("GET /assets/{file}", s.handleAsset)
 	s.mux.HandleFunc("GET /login", s.handleLoginGet)
 	s.mux.HandleFunc("POST /login", s.handleLoginPost)
 	s.mux.HandleFunc("POST /logout", s.handleLogout)
@@ -392,6 +416,10 @@ func redirectMsg(w http.ResponseWriter, r *http.Request, msg string) {
 	http.Redirect(w, r, "/?msg="+url.QueryEscape(msg), http.StatusSeeOther)
 }
 
+func redirectMsgTab(w http.ResponseWriter, r *http.Request, msg, tab string) {
+	http.Redirect(w, r, "/?msg="+url.QueryEscape(msg)+"#"+tab, http.StatusSeeOther)
+}
+
 func (s *Server) handleAdminCreateGeofence(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireAdminCSRF(w, r); !ok {
 		return
@@ -418,7 +446,7 @@ func (s *Server) handleAdminCreateGeofence(w http.ResponseWriter, r *http.Reques
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	redirectMsg(w, r, "已添加地理围栏："+name)
+	redirectMsgTab(w, r, "已添加地理围栏："+name, "tab-energy")
 }
 
 func (s *Server) handleAdminDeleteGeofence(w http.ResponseWriter, r *http.Request) {
@@ -438,7 +466,7 @@ func (s *Server) handleAdminDeleteGeofence(w http.ResponseWriter, r *http.Reques
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	redirectMsg(w, r, "已删除地理围栏")
+	redirectMsgTab(w, r, "已删除地理围栏", "tab-energy")
 }
 
 func (s *Server) handleAdminCreateTariff(w http.ResponseWriter, r *http.Request) {
@@ -456,7 +484,7 @@ func (s *Server) handleAdminCreateTariff(w http.ResponseWriter, r *http.Request)
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	redirectMsg(w, r, "已创建电价方案："+name)
+	redirectMsgTab(w, r, "已创建电价方案："+name, "tab-energy")
 }
 
 func (s *Server) handleAdminAddTariffPeriod(w http.ResponseWriter, r *http.Request) {
@@ -488,7 +516,7 @@ func (s *Server) handleAdminAddTariffPeriod(w http.ResponseWriter, r *http.Reque
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	redirectMsg(w, r, "已添加分时电价时段")
+	redirectMsgTab(w, r, "已添加分时电价时段", "tab-energy")
 }
 
 func (s *Server) handleAdminDeleteTariff(w http.ResponseWriter, r *http.Request) {
@@ -508,7 +536,7 @@ func (s *Server) handleAdminDeleteTariff(w http.ResponseWriter, r *http.Request)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	redirectMsg(w, r, "已删除电价方案")
+	redirectMsgTab(w, r, "已删除电价方案", "tab-energy")
 }
 
 func (s *Server) handleAdminUpdateChargeCost(w http.ResponseWriter, r *http.Request) {
@@ -531,7 +559,7 @@ func (s *Server) handleAdminUpdateChargeCost(w http.ResponseWriter, r *http.Requ
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	redirectMsg(w, r, "已更新充电实付金额")
+	redirectMsgTab(w, r, "已更新充电实付金额", "tab-charges")
 }
 
 func (s *Server) handleAdminWakeVehicle(w http.ResponseWriter, r *http.Request) {
@@ -548,10 +576,10 @@ func (s *Server) handleAdminWakeVehicle(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if s.scheduler.WakeHint(id, time.Now().UTC()) {
-		redirectMsg(w, r, "已发送唤醒提示（恢复轮询）")
+		redirectMsgTab(w, r, "已发送唤醒提示（恢复轮询）", "tab-overview")
 		return
 	}
-	redirectMsg(w, r, "车辆当前未处于休眠挂起态")
+	redirectMsgTab(w, r, "车辆当前未处于休眠挂起态", "tab-overview")
 }
 
 func (s *Server) handleAdminUpdateVehicle(w http.ResponseWriter, r *http.Request) {
@@ -583,7 +611,7 @@ func (s *Server) handleAdminUpdateVehicle(w http.ResponseWriter, r *http.Request
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	redirectMsg(w, r, "已更新车辆设置")
+	redirectMsgTab(w, r, "已更新车辆设置", "tab-overview")
 }
 
 func (s *Server) handleAdminSync(w http.ResponseWriter, r *http.Request) {
@@ -649,7 +677,7 @@ func (s *Server) handleAdminAccountLoginStart(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if s.onboarder == nil {
-		redirectMsg(w, r, "在线账号登录功能未启用（请确认主密钥与数据库已配置）")
+		redirectMsgTab(w, r, "在线账号登录功能未启用（请确认主密钥与数据库已配置）", "tab-accounts")
 		return
 	}
 	username := strings.TrimSpace(r.FormValue("username"))
@@ -658,16 +686,16 @@ func (s *Server) handleAdminAccountLoginStart(w http.ResponseWriter, r *http.Req
 	loginMode := strings.TrimSpace(r.FormValue("login_mode"))
 	cid, needSMS, count, err := s.onboarder.StartSMSLogin(r.Context(), username, password, label, loginMode)
 	if err != nil {
-		redirectMsg(w, r, "发起登录失败："+err.Error())
+		redirectMsgTab(w, r, "发起登录失败："+err.Error(), "tab-accounts")
 		return
 	}
 	if needSMS {
 		s.setSessionPendingLogin(r, cid)
-		redirectMsg(w, r, "已发送短信验证码，请在下方输入验证码完成绑定")
+		redirectMsgTab(w, r, "已发送短信验证码，请在下方输入验证码完成绑定", "tab-accounts")
 		return
 	}
 	s.setSessionPendingLogin(r, "")
-	redirectMsg(w, r, fmt.Sprintf("账号绑定成功，已同步 %d 辆车（后台正在回补历史数据）", count))
+	redirectMsgTab(w, r, fmt.Sprintf("账号绑定成功，已同步 %d 辆车（后台正在回补历史数据）", count), "tab-accounts")
 }
 
 func (s *Server) handleAdminAccountLoginVerify(w http.ResponseWriter, r *http.Request) {
@@ -676,7 +704,7 @@ func (s *Server) handleAdminAccountLoginVerify(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if s.onboarder == nil {
-		redirectMsg(w, r, "在线账号登录功能未启用")
+		redirectMsgTab(w, r, "在线账号登录功能未启用", "tab-accounts")
 		return
 	}
 	cid := strings.TrimSpace(r.FormValue("challenge_id"))
@@ -687,10 +715,10 @@ func (s *Server) handleAdminAccountLoginVerify(w http.ResponseWriter, r *http.Re
 	count, err := s.onboarder.VerifySMSLogin(r.Context(), cid, smsCode)
 	s.setSessionPendingLogin(r, "")
 	if err != nil {
-		redirectMsg(w, r, "验证码校验失败："+err.Error())
+		redirectMsgTab(w, r, "验证码校验失败："+err.Error(), "tab-accounts")
 		return
 	}
-	redirectMsg(w, r, fmt.Sprintf("虚拟设备注册并绑定成功，发现 %d 辆车（后台正在回补历史数据）", count))
+	redirectMsgTab(w, r, fmt.Sprintf("虚拟设备注册并绑定成功，发现 %d 辆车（后台正在回补历史数据）", count), "tab-accounts")
 }
 
 func (s *Server) handleAdminAccountImport(w http.ResponseWriter, r *http.Request) {
@@ -698,7 +726,7 @@ func (s *Server) handleAdminAccountImport(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if s.onboarder == nil {
-		redirectMsg(w, r, "在线账号导入功能未启用")
+		redirectMsgTab(w, r, "在线账号导入功能未启用", "tab-accounts")
 		return
 	}
 	count, err := s.onboarder.ImportCredentials(
@@ -712,11 +740,11 @@ func (s *Server) handleAdminAccountImport(w http.ResponseWriter, r *http.Request
 		r.FormValue("c_user_id"),
 	)
 	if err != nil {
-		redirectMsg(w, r, "凭据导入失败："+err.Error())
+		redirectMsgTab(w, r, "凭据导入失败："+err.Error(), "tab-accounts")
 		return
 	}
 	s.setSessionPendingLogin(r, "")
-	redirectMsg(w, r, fmt.Sprintf("凭据已加密入库，发现 %d 辆车（后台正在回补历史数据）", count))
+	redirectMsgTab(w, r, fmt.Sprintf("凭据已加密入库，发现 %d 辆车（后台正在回补历史数据）", count), "tab-accounts")
 }
 
 func formBool(v string) bool {
@@ -736,7 +764,7 @@ func (s *Server) handleAdminSaveSettings(w http.ResponseWriter, r *http.Request)
 	quietHours := strings.TrimSpace(r.FormValue("quiet_hours"))
 	if quietHours != "" {
 		if _, _, ok := engine.ParseQuietHours(quietHours); !ok {
-			redirectMsg(w, r, "保存失败：夜间免打扰格式无效，请使用 HH:MM-HH:MM（如 00:00-06:00）")
+			redirectMsgTab(w, r, "保存失败：夜间免打扰格式无效，请使用 HH:MM-HH:MM（如 00:00-06:00）", "tab-settings")
 			return
 		}
 	}
@@ -745,7 +773,7 @@ func (s *Server) handleAdminSaveSettings(w http.ResponseWriter, r *http.Request)
 	if raw := strings.TrimSpace(r.FormValue("safe_fallback_minutes")); raw != "" {
 		v, err := strconv.Atoi(raw)
 		if err != nil || v < 0 {
-			redirectMsg(w, r, "保存失败：休眠兜底探测间隔必须为 ≥ 0 的整数分钟")
+			redirectMsgTab(w, r, "保存失败：休眠兜底探测间隔必须为 ≥ 0 的整数分钟", "tab-settings")
 			return
 		}
 		safeFallback = v
@@ -754,7 +782,7 @@ func (s *Server) handleAdminSaveSettings(w http.ResponseWriter, r *http.Request)
 	if raw := strings.TrimSpace(r.FormValue("idle_to_sleep_minutes")); raw != "" {
 		v, err := strconv.Atoi(raw)
 		if err != nil || v <= 0 {
-			redirectMsg(w, r, "保存失败：静置进入等待休眠时间必须为 > 0 的整数分钟")
+			redirectMsgTab(w, r, "保存失败：静置进入等待休眠时间必须为 > 0 的整数分钟", "tab-settings")
 			return
 		}
 		idleToSleep = v
@@ -763,7 +791,7 @@ func (s *Server) handleAdminSaveSettings(w http.ResponseWriter, r *http.Request)
 	if raw := strings.TrimSpace(r.FormValue("sleep_pending_minutes")); raw != "" {
 		v, err := strconv.Atoi(raw)
 		if err != nil || v <= 0 {
-			redirectMsg(w, r, "保存失败：等待休眠保护窗口必须为 > 0 的整数分钟")
+			redirectMsgTab(w, r, "保存失败：等待休眠保护窗口必须为 > 0 的整数分钟", "tab-settings")
 			return
 		}
 		sleepPending = v
@@ -804,14 +832,14 @@ func (s *Server) handleAdminSaveSettings(w http.ResponseWriter, r *http.Request)
 
 	warnings, err := s.settingsMgr.SaveAndApplySettings(r.Context(), upd)
 	if err != nil {
-		redirectMsg(w, r, "保存系统设置失败："+err.Error())
+		redirectMsgTab(w, r, "保存系统设置失败："+err.Error(), "tab-settings")
 		return
 	}
 	if len(warnings) > 0 {
-		redirectMsg(w, r, "系统设置已保存并热生效（提示："+strings.Join(warnings, "；")+"）")
+		redirectMsgTab(w, r, "系统设置已保存并热生效（提示："+strings.Join(warnings, "；")+"）", "tab-settings")
 		return
 	}
-	redirectMsg(w, r, "系统设置已加密保存并即时热生效（无需重启容器）")
+	redirectMsgTab(w, r, "系统设置已加密保存并即时热生效（无需重启容器）", "tab-settings")
 }
 
 func parseHHMMMinute(s string) (int, error) {

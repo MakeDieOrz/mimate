@@ -1,5 +1,6 @@
 {
   "editable": false,
+  "graphTooltip": 1,
   "links": [
     {
       "asDropdown": true,
@@ -105,7 +106,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**Trip Detail**: Pick any trip from the top dropdown (or click an ID in `02 · Drives`). Renders GPS route \u0026 track points on key-free **OpenStreetMap**. **A single dot means only sparse/summary coordinates were recorded for this trip.**",
+        "content": "**Trip Detail**: Pick any trip from the dropdown (or click an ID in `02 · Drives`). Renders route \u0026 speed-colored points on key-free **OpenStreetMap**.",
         "mode": "markdown"
       },
       "transparent": true,
@@ -116,9 +117,214 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Key summary metrics for the selected trip",
+      "description": "",
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
+          "unit": "lengthkm"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 2
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT distance_km FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "refId": "A"
+        }
+      ],
+      "title": "Distance",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
+          "unit": "dtdurations"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 2
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT duration_sec FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "refId": "A"
+        }
+      ],
+      "title": "Duration",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 16
+              },
+              {
+                "color": "orange",
+                "value": 20
+              },
+              {
+                "color": "red",
+                "value": 24
+              }
+            ]
+          }
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 2
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "background_solid",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT avg_consumption FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "refId": "A"
+        }
+      ],
+      "title": "Avg Consumption",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
+          "unit": "velocitykmh"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 2
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT avg_speed_kmh AS \"Avg\", max_speed_kmh AS \"Max\" FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "refId": "A"
+        }
+      ],
+      "title": "Avg / Max Speed",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "Key summary metrics for selected trip",
+      "fieldConfig": {
+        "defaults": {
+          "filterable": true
+        },
         "overrides": [
           {
             "matcher": {
@@ -162,10 +368,11 @@
         "h": 4,
         "w": 24,
         "x": 0,
-        "y": 2
+        "y": 6
       },
-      "id": 2,
+      "id": 6,
       "options": {
+        "cellHeight": "sm",
         "footer": {
           "show": false
         },
@@ -174,7 +381,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", display_name AS \"Vehicle\", started_at AS \"Started At\", ended_at AS \"Ended At\", duration_sec AS \"Duration\", distance_km AS \"Distance (km)\", energy_used_kwh AS \"Energy (kWh)\", avg_consumption AS \"kWh/100km\", avg_speed_kmh AS \"Avg Speed\", max_speed_kmh AS \"Max Speed\", assisted_drive_km AS \"AD (km)\", start_soc AS \"Start SOC\", end_soc AS \"End SOC\", quality AS \"Quality\" FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "rawSql": "SELECT id AS \"ID\", display_name AS \"Vehicle\", started_at AS \"Started At\", ended_at AS \"Ended At\", duration_sec AS \"Duration\", distance_km AS \"Distance (km)\", energy_used_kwh AS \"Energy (kWh)\", avg_consumption AS \"kWh/100km\", assisted_drive_km AS \"AD (km)\", start_soc AS \"Start SOC\", end_soc AS \"End SOC\", quality AS \"Quality\" FROM analytics.v_drives WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN id = '${trip_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
           "refId": "A"
         }
       ],
@@ -186,14 +393,14 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Key-free OpenStreetMap auto-fitted to trip coordinates (blue route + green track points)",
+      "description": "Key-free OpenStreetMap with blue route line and speed-colored points",
       "gridPos": {
-        "h": 12,
+        "h": 13,
         "w": 12,
         "x": 0,
-        "y": 6
+        "y": 10
       },
-      "id": 3,
+      "id": 7,
       "options": {
         "basemap": {
           "config": {},
@@ -229,10 +436,11 @@
           {
             "config": {
               "color": {
+                "field": "Speed (km/h)",
                 "fixed": "green"
               },
               "size": {
-                "fixed": 5
+                "fixed": 6
               }
             },
             "location": {
@@ -244,6 +452,9 @@
             "type": "markers"
           }
         ],
+        "tooltip": {
+          "mode": "details"
+        },
         "view": {
           "id": "fit",
           "maxZoom": 16,
@@ -265,12 +476,16 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Dual-axis chart of vehicle speed and battery SOC during the trip",
+      "description": "Dual-axis vehicle speed and SOC curve",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
           "custom": {
             "drawStyle": "line",
-            "fillOpacity": 12,
+            "fillOpacity": 18,
+            "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
             "showPoints": "auto",
@@ -306,21 +521,26 @@
         ]
       },
       "gridPos": {
-        "h": 12,
+        "h": 13,
         "w": 12,
         "x": 12,
-        "y": 6
+        "y": 10
       },
-      "id": 4,
+      "id": 8,
       "options": {
         "legend": {
-          "displayMode": "list",
+          "calcs": [
+            "min",
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
           "placement": "bottom",
           "showLegend": true
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       },
       "targets": [
@@ -388,5 +608,5 @@
   "timezone": "browser",
   "title": "03 · Trip Detail",
   "uid": "mimate-en-03-trip-detail",
-  "version": 3
+  "version": 4
 }

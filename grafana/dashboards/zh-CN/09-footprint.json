@@ -1,5 +1,6 @@
 {
   "editable": false,
+  "graphTooltip": 1,
   "links": [
     {
       "asDropdown": true,
@@ -116,9 +117,14 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "累计到访的不同省/直辖市数量",
+      "description": "",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          }
+        }
       },
       "gridPos": {
         "h": 4,
@@ -130,6 +136,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -155,9 +162,14 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "累计到访的不同地级市数量",
+      "description": "",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          }
+        }
       },
       "gridPos": {
         "h": 4,
@@ -169,6 +181,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -196,7 +209,7 @@
       },
       "description": "免 Key OpenStreetMap 底图标记车辆最新坐标",
       "gridPos": {
-        "h": 10,
+        "h": 11,
         "w": 12,
         "x": 12,
         "y": 2
@@ -223,7 +236,7 @@
                 "fixed": "blue"
               },
               "size": {
-                "fixed": 9
+                "fixed": 10
               }
             },
             "location": {
@@ -235,6 +248,9 @@
             "type": "markers"
           }
         ],
+        "tooltip": {
+          "mode": "details"
+        },
         "view": {
           "id": "fit",
           "maxZoom": 16,
@@ -258,30 +274,42 @@
       },
       "description": "按行程抵达次数降序排列",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0
+        }
       },
       "gridPos": {
-        "h": 6,
+        "h": 7,
         "w": 12,
         "x": 0,
         "y": 6
       },
       "id": 5,
       "options": {
-        "footer": {
-          "show": false
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true
         },
-        "showHeader": true
+        "showUnfilled": true,
+        "valueMode": "color"
       },
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT province AS \"省份\", city AS \"城市\", visit_count AS \"到访次数\", first_visited_at AS \"首次到访\", last_visited_at AS \"最近到访\" FROM analytics.v_footprint WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY visit_count DESC LIMIT 50;",
+          "rawSql": "SELECT city AS metric, visit_count AS value FROM analytics.v_footprint WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY visit_count DESC LIMIT 12;",
           "refId": "A"
         }
       ],
-      "title": "常去城市排行",
-      "type": "table"
+      "title": "常去城市排行 (Top 12)",
+      "type": "bargauge"
     },
     {
       "datasource": {
@@ -290,16 +318,19 @@
       },
       "description": "包括 OTA 升级提醒、哨兵告警及云端通知",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "filterable": true
+        }
       },
       "gridPos": {
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 12
+        "y": 13
       },
       "id": 6,
       "options": {
+        "cellHeight": "sm",
         "footer": {
           "show": false
         },
@@ -353,5 +384,5 @@
   "timezone": "browser",
   "title": "09 · 足迹与事件",
   "uid": "mimate-09-footprint",
-  "version": 3
+  "version": 4
 }

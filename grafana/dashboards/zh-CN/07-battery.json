@@ -1,5 +1,6 @@
 {
   "editable": false,
+  "graphTooltip": 1,
   "links": [
     {
       "asDropdown": true,
@@ -105,7 +106,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**电池与胎压**：重要提示——在没有 BMS 官方电芯容量数据时，`range_km / (SOC/100)` 推算的满电续航趋势反映的是温度、驾驶风格与标定变化，**不能直接等同于电池真实 SOH 衰减。**",
+        "content": "**电池与胎压**：重要提示——在没有 BMS 官方电芯容量数据时，`range_km / (SOC/100)` 推算的满电续航趋势反映温度、驾驶风格与标定变化，**不能直接等同于电池真实 SOH 衰减。** 胎压绿区：2.3–2.9 bar。",
         "mode": "markdown"
       },
       "transparent": true,
@@ -116,12 +117,296 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 2.1
+              },
+              {
+                "color": "green",
+                "value": 2.3
+              },
+              {
+                "color": "yellow",
+                "value": 2.9
+              },
+              {
+                "color": "red",
+                "value": 3.2
+              }
+            ]
+          },
+          "unit": "pressurebar"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 2
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "background_solid",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT tire_fl_bar FROM analytics.v_latest_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY observed_at DESC LIMIT 1;",
+          "refId": "A"
+        }
+      ],
+      "title": "左前胎压 (FL)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 2.1
+              },
+              {
+                "color": "green",
+                "value": 2.3
+              },
+              {
+                "color": "yellow",
+                "value": 2.9
+              },
+              {
+                "color": "red",
+                "value": 3.2
+              }
+            ]
+          },
+          "unit": "pressurebar"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 2
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "background_solid",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT tire_fr_bar FROM analytics.v_latest_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY observed_at DESC LIMIT 1;",
+          "refId": "A"
+        }
+      ],
+      "title": "右前胎压 (FR)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 2.1
+              },
+              {
+                "color": "green",
+                "value": 2.3
+              },
+              {
+                "color": "yellow",
+                "value": 2.9
+              },
+              {
+                "color": "red",
+                "value": 3.2
+              }
+            ]
+          },
+          "unit": "pressurebar"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 2
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "background_solid",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT tire_rl_bar FROM analytics.v_latest_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY observed_at DESC LIMIT 1;",
+          "refId": "A"
+        }
+      ],
+      "title": "左后胎压 (RL)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 2.1
+              },
+              {
+                "color": "green",
+                "value": 2.3
+              },
+              {
+                "color": "yellow",
+                "value": 2.9
+              },
+              {
+                "color": "red",
+                "value": 3.2
+              }
+            ]
+          },
+          "unit": "pressurebar"
+        }
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 2
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "background_solid",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT tire_rr_bar FROM analytics.v_latest_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY observed_at DESC LIMIT 1;",
+          "refId": "A"
+        }
+      ],
+      "title": "右后胎压 (RR)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
       "description": "对比表显动态续航、CLTC 标准续航与 SOC",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
           "custom": {
             "drawStyle": "line",
-            "fillOpacity": 12,
+            "fillOpacity": 18,
+            "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
             "showPoints": "auto",
@@ -160,18 +445,23 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 2
+        "y": 6
       },
-      "id": 2,
+      "id": 6,
       "options": {
         "legend": {
-          "displayMode": "list",
+          "calcs": [
+            "min",
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
           "placement": "bottom",
           "showLegend": true
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       },
       "targets": [
@@ -192,9 +482,13 @@
       "description": "仅供参考季节与校准趋势，不代表电池真实 SOH",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
           "custom": {
             "drawStyle": "line",
-            "fillOpacity": 12,
+            "fillOpacity": 18,
+            "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
             "showPoints": "auto",
@@ -207,18 +501,23 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 2
+        "y": 6
       },
-      "id": 3,
+      "id": 7,
       "options": {
         "legend": {
-          "displayMode": "list",
+          "calcs": [
+            "min",
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
           "placement": "bottom",
           "showLegend": true
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       },
       "targets": [
@@ -236,12 +535,16 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "实时追踪左前 / 右前 / 左后 / 右后胎压变化",
+      "description": "追踪左前 / 右前 / 左后 / 右后胎压变化",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
           "custom": {
             "drawStyle": "line",
-            "fillOpacity": 12,
+            "fillOpacity": 18,
+            "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
             "showPoints": "auto",
@@ -254,18 +557,23 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 11
+        "y": 15
       },
-      "id": 4,
+      "id": 8,
       "options": {
         "legend": {
-          "displayMode": "list",
+          "calcs": [
+            "min",
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
           "placement": "bottom",
           "showLegend": true
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       },
       "targets": [
@@ -275,7 +583,7 @@
           "refId": "A"
         }
       ],
-      "title": "四轮胎压监测 (bar)",
+      "title": "四轮胎压历史曲线 (bar)",
       "type": "timeseries"
     }
   ],
@@ -316,5 +624,5 @@
   "timezone": "browser",
   "title": "07 · 电池与胎压",
   "uid": "mimate-07-battery",
-  "version": 3
+  "version": 4
 }

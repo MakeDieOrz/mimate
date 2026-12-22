@@ -1,5 +1,6 @@
 {
   "editable": false,
+  "graphTooltip": 1,
   "links": [
     {
       "asDropdown": true,
@@ -105,7 +106,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**Footprint \u0026 Events**: Tracks visited provinces/cities using offline China admin boundaries, marks latest position on key-free OpenStreetMap, and lists vehicle inbox \u0026 OTA change events.",
+        "content": "**Footprint \u0026 Events**: Tracks visited provinces/cities using offline China admin boundaries, marks latest position on key-free OpenStreetMap, and lists vehicle inbox \u0026 OTA events.",
         "mode": "markdown"
       },
       "transparent": true,
@@ -116,9 +117,14 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Distinct provinces visited",
+      "description": "",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          }
+        }
       },
       "gridPos": {
         "h": 4,
@@ -130,6 +136,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -155,9 +162,14 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Distinct cities visited",
+      "description": "",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          }
+        }
       },
       "gridPos": {
         "h": 4,
@@ -169,6 +181,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -194,9 +207,9 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Key-free OpenStreetMap showing latest WGS-84 coordinates",
+      "description": "Key-free OpenStreetMap showing latest coordinates",
       "gridPos": {
-        "h": 10,
+        "h": 11,
         "w": 12,
         "x": 12,
         "y": 2
@@ -223,7 +236,7 @@
                 "fixed": "blue"
               },
               "size": {
-                "fixed": 9
+                "fixed": 10
               }
             },
             "location": {
@@ -235,6 +248,9 @@
             "type": "markers"
           }
         ],
+        "tooltip": {
+          "mode": "details"
+        },
         "view": {
           "id": "fit",
           "maxZoom": 16,
@@ -258,30 +274,42 @@
       },
       "description": "Sorted by total arrivals",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0
+        }
       },
       "gridPos": {
-        "h": 6,
+        "h": 7,
         "w": 12,
         "x": 0,
         "y": 6
       },
       "id": 5,
       "options": {
-        "footer": {
-          "show": false
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true
         },
-        "showHeader": true
+        "showUnfilled": true,
+        "valueMode": "color"
       },
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT province AS \"Province\", city AS \"City\", visit_count AS \"Visits\", first_visited_at AS \"First Seen\", last_visited_at AS \"Last Seen\" FROM analytics.v_footprint WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY visit_count DESC LIMIT 50;",
+          "rawSql": "SELECT city AS metric, visit_count AS value FROM analytics.v_footprint WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY visit_count DESC LIMIT 12;",
           "refId": "A"
         }
       ],
-      "title": "Top Visited Cities",
-      "type": "table"
+      "title": "Top Visited Cities (Top 12)",
+      "type": "bargauge"
     },
     {
       "datasource": {
@@ -290,16 +318,19 @@
       },
       "description": "Includes OTA updates, sentry alerts, and cloud inbox messages",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "filterable": true
+        }
       },
       "gridPos": {
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 12
+        "y": 13
       },
       "id": 6,
       "options": {
+        "cellHeight": "sm",
         "footer": {
           "show": false
         },
@@ -353,5 +384,5 @@
   "timezone": "browser",
   "title": "09 · Footprint \u0026 Events",
   "uid": "mimate-en-09-footprint",
-  "version": 3
+  "version": 4
 }

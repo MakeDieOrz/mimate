@@ -3,30 +3,50 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script src="/assets/theme.js"></script>
+  <link rel="stylesheet" href="/assets/app.css">
+  <script src="/assets/app.js" defer></script>
   <title>MiMate · 登录</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #0f172a; color: #e2e8f0; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
-    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 2rem; width: 100%; max-width: 360px; box-shadow: 0 20px 25px -5px rgba(0,0,0,.3); }
-    h1 { font-size: 1.25rem; margin: 0 0 .25rem; }
-    .sub { font-size: .85rem; color: #94a3b8; margin-bottom: 1.25rem; }
-    label { display: block; font-size: .85rem; margin-bottom: .35rem; color: #cbd5e1; }
-    input { width: 100%; box-sizing: border-box; padding: .6rem .75rem; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; margin-bottom: 1rem; }
-    button { width: 100%; padding: .65rem; border: 0; border-radius: 8px; background: #3b82f6; color: #fff; font-weight: 600; cursor: pointer; }
-    button:hover { background: #2563eb; }
-    .err { background: #7f1d1d; color: #fecaca; padding: .5rem .75rem; border-radius: 8px; font-size: .85rem; margin-bottom: 1rem; }
-  </style>
 </head>
 <body>
-  <form class="card" method="POST" action="/login">
-    <h1>MiMate 管理台</h1>
-    <div class="sub">Read-Only · Sleep-Safe · Local First</div>
-    {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
-    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-    <label for="username">用户名</label>
-    <input id="username" name="username" type="text" autocomplete="username" required>
-    <label for="password">密码</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" required>
-    <button type="submit">登录</button>
-  </form>
+  <main class="login-page">
+    <form class="login-card" method="POST" action="/login" aria-labelledby="login-title">
+      <div class="brand-row">
+        <h1 id="login-title" class="brand-title"><span class="brand-dot" aria-hidden="true"></span>MiMate 管理台</h1>
+      </div>
+      <div class="choice-row mt-sm">
+        <span class="badge badge-ok"><span aria-hidden="true">🔒</span>物理只读</span>
+        <span class="badge"><span aria-hidden="true">🌙</span>休眠保护</span>
+      </div>
+      <p class="muted mt-sm">本地私有化部署 · 零遥测上报</p>
+
+      {{if .Error}}
+      <div class="alert-error mt-md" role="alert">
+        <span aria-hidden="true">⚠️</span>
+        <span>{{.Error}}</span>
+      </div>
+      {{end}}
+
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+      <div class="field mt-md">
+        <label for="username">管理员用户名</label>
+        <input id="username" name="username" type="text" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" data-error="login-user-err" required>
+        <div id="login-user-err" class="field-error"><span role="img" aria-label="错误">❌</span> 请输入管理员用户名。</div>
+      </div>
+
+      <div class="field">
+        <label for="password">管理员密码</label>
+        <div class="input-group">
+          <input id="password" name="password" type="password" autocomplete="current-password" enterkeyhint="done" data-error="login-pass-err" required>
+          <button type="button" class="btn btn-sm" data-toggle-password="password" aria-pressed="false" aria-label="显示密码">显示</button>
+        </div>
+        <div id="login-pass-err" class="field-error"><span role="img" aria-label="错误">❌</span> 请输入管理员密码。</div>
+      </div>
+
+      <button class="btn btn-primary btn-block" type="submit">登录管理台</button>
+    </form>
+  </main>
 </body>
 </html>

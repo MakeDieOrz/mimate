@@ -1,5 +1,6 @@
 {
   "editable": false,
+  "graphTooltip": 1,
   "links": [
     {
       "asDropdown": true,
@@ -105,7 +106,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**车辆总览**：查看当前电量、续航、车位/哨兵、实时位置（OpenStreetMap 无 Key 底图）、保养耗材与家充桩状态。使用顶部快捷栏切换页面或右上角 `English` 切换语言。",
+        "content": "**车辆总览**：查看电量仪表盘、续航、车位/哨兵、实时位置（OpenStreetMap 免 Key 底图）、保养耗材进度条与家充桩状态。使用顶部快捷栏切换页面或右上角 `English` 切换语言。",
         "mode": "markdown"
       },
       "transparent": true,
@@ -119,6 +120,9 @@
       "description": "最新采集的动力电池电量百分比",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
           "max": 100,
           "min": 0,
           "thresholds": {
@@ -146,16 +150,13 @@
         }
       },
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 4,
         "x": 0,
         "y": 2
       },
       "id": 2,
       "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "orientation": "auto",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -163,7 +164,9 @@
           "fields": "",
           "values": false
         },
-        "textMode": "auto"
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "sizing": "auto"
       },
       "targets": [
         {
@@ -173,7 +176,7 @@
         }
       ],
       "title": "当前电量",
-      "type": "stat"
+      "type": "gauge"
     },
     {
       "datasource": {
@@ -183,11 +186,15 @@
       "description": "车辆根据近期能耗估算的剩余续航",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
           "unit": "lengthkm"
         }
       },
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 4,
         "x": 4,
         "y": 2
@@ -196,6 +203,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -224,11 +232,15 @@
       "description": "标准工况下的表显剩余续航",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
           "unit": "lengthkm"
         }
       },
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 4,
         "x": 8,
         "y": 2
@@ -237,6 +249,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -265,11 +278,15 @@
       "description": "车辆累计行驶总里程",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
           "unit": "lengthkm"
         }
       },
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 4,
         "x": 12,
         "y": 2
@@ -278,6 +295,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -306,11 +324,15 @@
       "description": "最新采集的车舱内外温度",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
           "unit": "celsius"
         }
       },
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 4,
         "x": 16,
         "y": 2
@@ -319,6 +341,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -346,10 +369,15 @@
       },
       "description": "地下车库识别车位及哨兵模式状态",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          }
+        }
       },
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 4,
         "x": 20,
         "y": 2
@@ -358,6 +386,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -385,10 +414,10 @@
       },
       "description": "使用免 API Key 的 OpenStreetMap 标准底图显示最新定位",
       "gridPos": {
-        "h": 8,
+        "h": 9,
         "w": 12,
         "x": 0,
-        "y": 6
+        "y": 7
       },
       "id": 8,
       "options": {
@@ -412,7 +441,7 @@
                 "fixed": "blue"
               },
               "size": {
-                "fixed": 9
+                "fixed": 10
               }
             },
             "location": {
@@ -424,6 +453,9 @@
             "type": "markers"
           }
         ],
+        "tooltip": {
+          "mode": "details"
+        },
         "view": {
           "id": "fit",
           "maxZoom": 16,
@@ -447,16 +479,19 @@
       },
       "description": "展示 MiMate 休眠保护采集状态（休眠挂起 = 暂停主动查询以省电）",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "filterable": true
+        }
       },
       "gridPos": {
         "h": 4,
         "w": 12,
         "x": 12,
-        "y": 6
+        "y": 7
       },
       "id": 9,
       "options": {
+        "cellHeight": "sm",
         "footer": {
           "show": false
         },
@@ -477,46 +512,67 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "制动液、冷却液、空调滤芯等剩余寿命百分比",
+      "description": "绿 ≥60% · 黄 ≥35% · 橙 ≥15% · 红 \u003c15%",
       "fieldConfig": {
-        "defaults": {},
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "剩余(%)"
-            },
-            "properties": [
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "max": 100,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
               {
-                "id": "unit",
-                "value": "percent"
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 15
+              },
+              {
+                "color": "yellow",
+                "value": 35
+              },
+              {
+                "color": "green",
+                "value": 60
               }
             ]
-          }
-        ]
+          },
+          "unit": "percent"
+        }
       },
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 12,
         "x": 12,
-        "y": 10
+        "y": 11
       },
       "id": 10,
       "options": {
-        "footer": {
-          "show": false
+        "displayMode": "lcd",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true
         },
-        "showHeader": true
+        "showUnfilled": true,
+        "valueMode": "color"
       },
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT name AS \"耗材项目\", remaining_pct AS \"剩余(%)\", CASE WHEN need_maintenance THEN '建议保养' WHEN need_maintenance IS FALSE THEN '正常' ELSE '-' END AS \"状态\", COALESCE(NULLIF(warning_tip, ''), '-') AS \"提示\", updated_at AS \"更新时间\" FROM analytics.v_maintenance WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY remaining_pct ASC;",
+          "rawSql": "SELECT name AS metric, remaining_pct AS value FROM analytics.v_maintenance WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY remaining_pct ASC;",
           "refId": "A"
         }
       ],
-      "title": "保养耗材寿命",
-      "type": "table"
+      "title": "保养耗材剩余寿命",
+      "type": "bargauge"
     },
     {
       "datasource": {
@@ -525,16 +581,19 @@
       },
       "description": "包含车速、挡位、车锁、空调、哨兵与采样时间",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "filterable": true
+        }
       },
       "gridPos": {
         "h": 6,
         "w": 14,
         "x": 0,
-        "y": 14
+        "y": 16
       },
       "id": 11,
       "options": {
+        "cellHeight": "sm",
         "footer": {
           "show": false
         },
@@ -557,7 +616,9 @@
       },
       "description": "账号下绑定的家用充电桩在线状态与本月/本年电量",
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "filterable": true
+        },
         "overrides": [
           {
             "matcher": {
@@ -589,10 +650,11 @@
         "h": 6,
         "w": 10,
         "x": 14,
-        "y": 14
+        "y": 16
       },
       "id": 12,
       "options": {
+        "cellHeight": "sm",
         "footer": {
           "show": false
         },
@@ -645,5 +707,5 @@
   "timezone": "browser",
   "title": "01 · 车辆总览",
   "uid": "mimate-01-overview",
-  "version": 3
+  "version": 4
 }

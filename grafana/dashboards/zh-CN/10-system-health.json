@@ -1,5 +1,6 @@
 {
   "editable": false,
+  "graphTooltip": 1,
   "links": [
     {
       "asDropdown": true,
@@ -105,7 +106,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**系统健康**：监控 MiMate 后台采集器近 24 小时的接口成功率、错误/限流/鉴权失效次数与响应延迟。若出现 `鉴权失效`，请回到 MiMate 管理台重新短信登录续期。",
+        "content": "**系统健康**：监控 MiMate 后台采集器近 24 小时的接口成功率、错误/限流/鉴权失效次数与响应延迟趋势。若出现 `鉴权失效`，请回到 MiMate 管理台「账号绑定」重新短信登录。",
         "mode": "markdown"
       },
       "transparent": true,
@@ -116,9 +117,14 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "后台采集与历史同步总调用数",
+      "description": "",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          }
+        }
       },
       "gridPos": {
         "h": 4,
@@ -130,6 +136,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -158,6 +165,9 @@
       "description": "≥98% 绿色健康",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
           "max": 100,
           "min": 0,
           "thresholds": {
@@ -188,8 +198,9 @@
       },
       "id": 3,
       "options": {
-        "colorMode": "value",
+        "colorMode": "background_solid",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -215,9 +226,12 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "包含 error、rate_limited、auth_expired",
+      "description": "",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -245,8 +259,9 @@
       },
       "id": 4,
       "options": {
-        "colorMode": "value",
+        "colorMode": "background_solid",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -272,9 +287,13 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "成功请求的平均接口耗时（毫秒）",
+      "description": "",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
           "unit": "ms"
         }
       },
@@ -288,6 +307,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -313,9 +333,88 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
+      "description": "按分钟聚合平均响应耗时（ms）与异常次数",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 18,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "auto",
+            "spanNulls": true
+          },
+          "unit": "ms"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "异常次数"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "min",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 6
+      },
+      "id": 6,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "format": "time_series",
+          "rawSql": "SELECT date_trunc('minute', started_at) AS time, ROUND(AVG(latency_ms)::numeric, 1) AS \"平均延迟(ms)\", SUM(CASE WHEN status IN ('error','rate_limited','auth_expired') THEN 1 ELSE 0 END) AS \"异常次数\" FROM analytics.v_system_health WHERE $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;",
+          "refId": "A"
+        }
+      ],
+      "title": "接口延迟与错误趋势",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
       "description": "排查限流、网络超时、Token 失效或控制审计记录",
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "filterable": true
+        },
         "overrides": [
           {
             "matcher": {
@@ -332,13 +431,14 @@
         ]
       },
       "gridPos": {
-        "h": 12,
+        "h": 11,
         "w": 24,
         "x": 0,
-        "y": 6
+        "y": 13
       },
-      "id": 6,
+      "id": 7,
       "options": {
+        "cellHeight": "sm",
         "footer": {
           "show": false
         },
@@ -372,5 +472,5 @@
   "timezone": "browser",
   "title": "10 · 系统健康",
   "uid": "mimate-10-system-health",
-  "version": 3
+  "version": 4
 }

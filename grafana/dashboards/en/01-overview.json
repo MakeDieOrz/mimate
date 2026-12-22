@@ -1,5 +1,6 @@
 {
   "editable": false,
+  "graphTooltip": 1,
   "links": [
     {
       "asDropdown": true,
@@ -105,7 +106,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**Overview**: Live battery SOC, range, parking spot/sentry, vehicle position (key-free OpenStreetMap), maintenance consumables, and home wallbox status. Use the top bar to switch dashboards or `简体中文` for Chinese.",
+        "content": "**Overview**: Live battery SOC gauge, range, parking spot/sentry, vehicle position (key-free OpenStreetMap), consumable life bars, and wallbox status. Use the top bar to navigate or `简体中文` for Chinese.",
         "mode": "markdown"
       },
       "transparent": true,
@@ -116,9 +117,12 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Latest reported battery state of charge",
+      "description": "Latest battery state of charge",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
           "max": 100,
           "min": 0,
           "thresholds": {
@@ -146,16 +150,13 @@
         }
       },
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 4,
         "x": 0,
         "y": 2
       },
       "id": 2,
       "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "orientation": "auto",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -163,7 +164,9 @@
           "fields": "",
           "values": false
         },
-        "textMode": "auto"
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "sizing": "auto"
       },
       "targets": [
         {
@@ -173,21 +176,25 @@
         }
       ],
       "title": "Battery SOC",
-      "type": "stat"
+      "type": "gauge"
     },
     {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Estimated remaining range based on recent driving",
+      "description": "Estimated remaining range",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
           "unit": "lengthkm"
         }
       },
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 4,
         "x": 4,
         "y": 2
@@ -196,6 +203,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -224,11 +232,15 @@
       "description": "Standard CLTC remaining range",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
           "unit": "lengthkm"
         }
       },
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 4,
         "x": 8,
         "y": 2
@@ -237,6 +249,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -262,14 +275,18 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Total lifetime vehicle odometer",
+      "description": "Lifetime vehicle odometer",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
           "unit": "lengthkm"
         }
       },
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 4,
         "x": 12,
         "y": 2
@@ -278,6 +295,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -303,14 +321,18 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Latest cabin and ambient temperature",
+      "description": "Cabin and ambient temperature",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
           "unit": "celsius"
         }
       },
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 4,
         "x": 16,
         "y": 2
@@ -319,6 +341,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -344,12 +367,17 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Detected parking spot and sentry mode status",
+      "description": "Parking spot and sentry mode",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          }
+        }
       },
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 4,
         "x": 20,
         "y": 2
@@ -358,6 +386,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -385,10 +414,10 @@
       },
       "description": "Key-free OpenStreetMap showing latest WGS-84 coordinates",
       "gridPos": {
-        "h": 8,
+        "h": 9,
         "w": 12,
         "x": 0,
-        "y": 6
+        "y": 7
       },
       "id": 8,
       "options": {
@@ -412,7 +441,7 @@
                 "fixed": "blue"
               },
               "size": {
-                "fixed": 9
+                "fixed": 10
               }
             },
             "location": {
@@ -424,6 +453,9 @@
             "type": "markers"
           }
         ],
+        "tooltip": {
+          "mode": "details"
+        },
         "view": {
           "id": "fit",
           "maxZoom": 16,
@@ -445,18 +477,21 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Sleep-safe collector FSM state (Suspended means polling paused to save 12V/HV battery)",
+      "description": "Sleep-safe collector FSM state",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "filterable": true
+        }
       },
       "gridPos": {
         "h": 4,
         "w": 12,
         "x": 12,
-        "y": 6
+        "y": 7
       },
       "id": 9,
       "options": {
+        "cellHeight": "sm",
         "footer": {
           "show": false
         },
@@ -477,46 +512,67 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Remaining life percentages for consumables",
+      "description": "Green \u003e=60% · Yellow \u003e=35% · Orange \u003e=15% · Red \u003c15%",
       "fieldConfig": {
-        "defaults": {},
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Remaining (%)"
-            },
-            "properties": [
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "max": 100,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
               {
-                "id": "unit",
-                "value": "percent"
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 15
+              },
+              {
+                "color": "yellow",
+                "value": 35
+              },
+              {
+                "color": "green",
+                "value": 60
               }
             ]
-          }
-        ]
+          },
+          "unit": "percent"
+        }
       },
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 12,
         "x": 12,
-        "y": 10
+        "y": 11
       },
       "id": 10,
       "options": {
-        "footer": {
-          "show": false
+        "displayMode": "lcd",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": true
         },
-        "showHeader": true
+        "showUnfilled": true,
+        "valueMode": "color"
       },
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT name AS \"Item\", remaining_pct AS \"Remaining (%)\", CASE WHEN need_maintenance THEN 'Due' WHEN need_maintenance IS FALSE THEN 'OK' ELSE '-' END AS \"Status\", COALESCE(NULLIF(warning_tip, ''), '-') AS \"Tip\", updated_at AS \"Updated At\" FROM analytics.v_maintenance WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY remaining_pct ASC;",
+          "rawSql": "SELECT name AS metric, remaining_pct AS value FROM analytics.v_maintenance WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY remaining_pct ASC;",
           "refId": "A"
         }
       ],
-      "title": "Maintenance Consumables",
-      "type": "table"
+      "title": "Maintenance Consumable Life",
+      "type": "bargauge"
     },
     {
       "datasource": {
@@ -525,16 +581,19 @@
       },
       "description": "Speed, gear, lock, AC, sentry, and observed timestamp",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "filterable": true
+        }
       },
       "gridPos": {
         "h": 6,
         "w": 14,
         "x": 0,
-        "y": 14
+        "y": 16
       },
       "id": 11,
       "options": {
+        "cellHeight": "sm",
         "footer": {
           "show": false
         },
@@ -557,7 +616,9 @@
       },
       "description": "Bound residential wallbox online status and energy totals",
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "filterable": true
+        },
         "overrides": [
           {
             "matcher": {
@@ -589,10 +650,11 @@
         "h": 6,
         "w": 10,
         "x": 14,
-        "y": 14
+        "y": 16
       },
       "id": 12,
       "options": {
+        "cellHeight": "sm",
         "footer": {
           "show": false
         },
@@ -645,5 +707,5 @@
   "timezone": "browser",
   "title": "01 · Overview",
   "uid": "mimate-en-01-overview",
-  "version": 3
+  "version": 4
 }

@@ -1,5 +1,6 @@
 {
   "editable": false,
+  "graphTooltip": 1,
   "links": [
     {
       "asDropdown": true,
@@ -105,7 +106,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**停车与静置掉电**：对比「开启哨兵模式」与「自然静置休眠」两种场景下的掉电速率（%/h），同时统计休眠占比以验证 MiMate 的休眠保护效果。",
+        "content": "**停车与静置掉电**：对比「开启哨兵模式」与「自然静置休眠」两种场景下的掉电速率（%/h），并通过仪表盘监控平均休眠占比。",
         "mode": "markdown"
       },
       "transparent": true,
@@ -116,22 +117,89 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "所选时间范围内的总停放小时数",
+      "description": "占比越高越省电（≥80% 为理想水平）",
       "fieldConfig": {
         "defaults": {
-          "unit": "h"
+          "color": {
+            "mode": "thresholds"
+          },
+          "max": 100,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 50
+              },
+              {
+                "color": "green",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "percent"
         }
       },
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 8,
         "x": 0,
         "y": 2
       },
       "id": 2,
       "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "sizing": "auto"
+      },
+      "targets": [
+        {
+          "format": "table",
+          "rawSql": "SELECT ROUND((COALESCE(AVG(sleep_ratio), 0) * 100.0)::numeric, 1) AS \"Sleep\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND sleep_ratio IS NOT NULL;",
+          "refId": "A"
+        }
+      ],
+      "title": "平均休眠占比",
+      "type": "gauge"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "mimate-pg-ro"
+      },
+      "description": "所选时间范围内的总停放小时数",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
+          "unit": "h"
+        }
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 8,
+        "y": 2
+      },
+      "id": 3,
+      "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -157,74 +225,18 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "占比越高越省电（≥80% 为理想水平）",
-      "fieldConfig": {
-        "defaults": {
-          "max": 100,
-          "min": 0,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "orange",
-                "value": null
-              },
-              {
-                "color": "yellow",
-                "value": 50
-              },
-              {
-                "color": "green",
-                "value": 80
-              }
-            ]
-          },
-          "unit": "percent"
-        }
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 8,
-        "x": 8,
-        "y": 2
-      },
-      "id": 3,
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "auto"
-      },
-      "targets": [
-        {
-          "format": "table",
-          "rawSql": "SELECT ROUND((COALESCE(AVG(sleep_ratio), 0) * 100.0)::numeric, 1) AS \"Sleep\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND sleep_ratio IS NOT NULL;",
-          "refId": "A"
-        }
-      ],
-      "title": "平均休眠占比",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "postgres",
-        "uid": "mimate-pg-ro"
-      },
       "description": "哨兵模式处于开启状态的累计时长",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
           "unit": "h"
         }
       },
       "gridPos": {
-        "h": 4,
+        "h": 5,
         "w": 8,
         "x": 16,
         "y": 2
@@ -233,6 +245,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -260,7 +273,9 @@
       },
       "description": "直观看清哨兵模式每小时多消耗多少电量",
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "filterable": true
+        },
         "overrides": [
           {
             "matcher": {
@@ -280,10 +295,11 @@
         "h": 6,
         "w": 12,
         "x": 0,
-        "y": 6
+        "y": 7
       },
       "id": 5,
       "options": {
+        "cellHeight": "sm",
         "footer": {
           "show": false
         },
@@ -307,9 +323,13 @@
       "description": "每次停车期间损失的 SOC 百分比",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
           "custom": {
             "drawStyle": "bars",
-            "fillOpacity": 12,
+            "fillOpacity": 78,
+            "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
             "showPoints": "auto",
@@ -322,18 +342,23 @@
         "h": 6,
         "w": 12,
         "x": 12,
-        "y": 6
+        "y": 7
       },
       "id": 6,
       "options": {
         "legend": {
-          "displayMode": "list",
+          "calcs": [
+            "sum",
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
           "placement": "bottom",
           "showLegend": true
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       },
       "targets": [
@@ -353,7 +378,9 @@
       },
       "description": "每段停车的起始/结束 SOC、车位与地理围栏",
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "filterable": true
+        },
         "overrides": [
           {
             "matcher": {
@@ -385,10 +412,11 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 12
+        "y": 13
       },
       "id": 7,
       "options": {
+        "cellHeight": "sm",
         "footer": {
           "show": false
         },
@@ -443,5 +471,5 @@
   "timezone": "browser",
   "title": "08 · 停车与静置掉电",
   "uid": "mimate-08-parking-drain",
-  "version": 3
+  "version": 4
 }

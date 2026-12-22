@@ -638,3 +638,48 @@ func TestAdminSettingsCSRFAndHotApply(t *testing.T) {
 		}
 	}
 }
+
+func TestEmbeddedAssetsAndStrictCSP(t *testing.T) {
+	srv, err := NewServer(Config{
+		AdminUser:     "admin",
+		AdminPassword: "strong-password-123",
+	}, query.NewMockQuerier(), nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	h := srv.Handler()
+
+	cases := []struct {
+		path string
+		want string
+	}{
+		{"/assets/app.css", "text/css"},
+		{"/assets/theme.js", "text/javascript"},
+		{"/assets/app.js", "text/javascript"},
+	}
+	for _, tc := range cases {
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if rw.Code != http.StatusOK || !strings.Contains(rw.Header().Get("Content-Type"), tc.want) {
+			t.Fatalf("asset %s failed: code=%d ct=%q", tc.path, rw.Code, rw.Header().Get("Content-Type"))
+		}
+	}
+
+	// Unknown asset path must 404.
+	rw404 := httptest.NewRecorder()
+	h.ServeHTTP(rw404, httptest.NewRequest(http.MethodGet, "/assets/secret.txt", nil))
+	if rw404.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown asset, got %d", rw404.Code)
+	}
+
+	// Strict CSP without unsafe-inline + color-scheme meta on /login.
+	rwLogin := httptest.NewRecorder()
+	h.ServeHTTP(rwLogin, httptest.NewRequest(http.MethodGet, "/login", nil))
+	csp := rwLogin.Header().Get("Content-Security-Policy")
+	if strings.Contains(csp, "unsafe-inline") || !strings.Contains(csp, "script-src 'self'") {
+		t.Fatalf("expected strict CSP without unsafe-inline, got %q", csp)
+	}
+	if !strings.Contains(rwLogin.Body.String(), `<meta name="color-scheme" content="light dark">`) {
+		t.Fatal("missing color-scheme meta tag on /login")
+	}
+}

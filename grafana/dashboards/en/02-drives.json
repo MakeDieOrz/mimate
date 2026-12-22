@@ -1,5 +1,6 @@
 {
   "editable": false,
+  "graphTooltip": 1,
   "links": [
     {
       "asDropdown": true,
@@ -105,7 +106,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**Drives**: Trip count, distance, average consumption, and assisted driving mileage within the selected time range. **Click any `ID` in the table below to open `03 · Trip Detail` with its GPS route \u0026 speed/SOC curve.**",
+        "content": "**Drives**: Trip count, distance, average consumption, and assisted driving mileage within the selected time range. **Click any `ID` below to open `03 · Trip Detail`.**",
         "mode": "markdown"
       },
       "transparent": true,
@@ -116,9 +117,14 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Trips within selected time range",
+      "description": "Trips in range",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          }
+        }
       },
       "gridPos": {
         "h": 4,
@@ -130,6 +136,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -155,9 +162,13 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Total distance driven in time range",
+      "description": "Total distance driven",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
           "unit": "lengthkm"
         }
       },
@@ -171,6 +182,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -196,9 +208,34 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Mean kWh per 100 km across recorded trips",
+      "description": "Mean kWh/100km",
       "fieldConfig": {
-        "defaults": {}
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 16
+              },
+              {
+                "color": "orange",
+                "value": 20
+              },
+              {
+                "color": "red",
+                "value": 24
+              }
+            ]
+          }
+        }
       },
       "gridPos": {
         "h": 4,
@@ -208,8 +245,9 @@
       },
       "id": 4,
       "options": {
-        "colorMode": "value",
+        "colorMode": "background_solid",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -235,9 +273,13 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Total assisted driving distance in range",
+      "description": "Total AD distance",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "fixedColor": "blue",
+            "mode": "fixed"
+          },
           "unit": "lengthkm"
         }
       },
@@ -251,6 +293,7 @@
       "options": {
         "colorMode": "value",
         "graphMode": "none",
+        "justifyMode": "center",
         "orientation": "auto",
         "reduceOptions": {
           "calcs": [
@@ -279,9 +322,13 @@
       "description": "Distance driven grouped by day",
       "fieldConfig": {
         "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
           "custom": {
             "drawStyle": "bars",
-            "fillOpacity": 12,
+            "fillOpacity": 78,
+            "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
             "showPoints": "auto",
@@ -291,7 +338,7 @@
         }
       },
       "gridPos": {
-        "h": 7,
+        "h": 8,
         "w": 24,
         "x": 0,
         "y": 6
@@ -299,13 +346,18 @@
       "id": 6,
       "options": {
         "legend": {
-          "displayMode": "list",
+          "calcs": [
+            "sum",
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
           "placement": "bottom",
           "showLegend": true
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       },
       "targets": [
@@ -323,9 +375,11 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Click any ID in the first column to jump to its trajectory and speed/SOC chart",
+      "description": "Click ID for detail; headers support column filtering",
       "fieldConfig": {
-        "defaults": {},
+        "defaults": {
+          "filterable": true
+        },
         "overrides": [
           {
             "matcher": {
@@ -380,6 +434,50 @@
                 "value": "kwatth"
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "kWh/100km"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "yellow",
+                      "value": 16
+                    },
+                    {
+                      "color": "orange",
+                      "value": 20
+                    },
+                    {
+                      "color": "red",
+                      "value": 24
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              }
+            ]
           }
         ]
       },
@@ -387,10 +485,11 @@
         "h": 11,
         "w": 24,
         "x": 0,
-        "y": 13
+        "y": 14
       },
       "id": 7,
       "options": {
+        "cellHeight": "sm",
         "footer": {
           "show": false
         },
@@ -443,5 +542,5 @@
   "timezone": "browser",
   "title": "02 · Drives",
   "uid": "mimate-en-02-drives",
-  "version": 3
+  "version": 4
 }
