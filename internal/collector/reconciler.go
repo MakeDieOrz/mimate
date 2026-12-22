@@ -33,11 +33,11 @@ type BackfillReport struct {
 // reconciliation, hardware configs, maintenance plan, AD snapshot, OTA status,
 // and parking photo metadata (no keys/URLs persisted).
 func (r *Runner) SyncHistoryOnce(ctx context.Context) error {
-	if !r.historyRunning.CompareAndSwap(false, true) {
+	if !r.syncActive.CompareAndSwap(false, true) {
 		slog.Debug("history_sync_coalesced", "module", "reconciler")
 		return nil
 	}
-	defer r.historyRunning.Store(false)
+	defer r.syncActive.Store(false)
 	accounts, err := r.store.ListActiveAccounts(ctx)
 	if err != nil {
 		return err
@@ -67,11 +67,11 @@ func (r *Runner) SyncHistoryOnce(ctx context.Context) error {
 // charging month range, and reconciles the charging ledger.
 func (r *Runner) BackfillHistory(ctx context.Context) (BackfillReport, error) {
 	var report BackfillReport
-	if !r.backfillRunning.CompareAndSwap(false, true) {
+	if !r.syncActive.CompareAndSwap(false, true) {
 		slog.Debug("history_backfill_coalesced", "module", "reconciler")
 		return report, nil
 	}
-	defer r.backfillRunning.Store(false)
+	defer r.syncActive.Store(false)
 	accounts, err := r.store.ListActiveAccounts(ctx)
 	if err != nil {
 		return report, err

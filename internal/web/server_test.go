@@ -1791,13 +1791,25 @@ func TestAdminSyncAndBackfillDeduplication(t *testing.T) {
 	if !strings.Contains(locDupSync, "正在进行中") {
 		t.Fatalf("expected overlapping sync message, got %q", locDupSync)
 	}
+	locCrossBF := postAction("/admin/backfill")
+	if !strings.Contains(locCrossBF, "正在进行中") {
+		t.Fatalf("expected backfill blocked while sync active, got %q", locCrossBF)
+	}
 	close(syncRelease)
+	// Wait briefly for sync goroutine deferred unlock before starting backfill.
+	for i := 0; i < 50 && srv.historyJobRunning.Load(); i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
 
 	_ = postAction("/admin/backfill")
 	<-bfStarted
 	locDupBF := postAction("/admin/backfill")
 	if !strings.Contains(locDupBF, "正在进行中") {
 		t.Fatalf("expected overlapping backfill message, got %q", locDupBF)
+	}
+	locCrossSync := postAction("/admin/sync")
+	if !strings.Contains(locCrossSync, "正在进行中") {
+		t.Fatalf("expected sync blocked while backfill active, got %q", locCrossSync)
 	}
 	close(bfRelease)
 

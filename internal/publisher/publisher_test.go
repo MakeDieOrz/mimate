@@ -630,3 +630,100 @@ func TestMQTTClientHandshakeTimeoutAndReconnect(t *testing.T) {
 		t.Fatalf("expected >= 2 broker connections, got %d", conns.Load())
 	}
 }
+
+func TestMQTTBridgeInitialConnectFailureAutoRecovers(t *testing.T) {
+	// Reserve and immediately release a local TCP port so initial dial fails cleanly.
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen probe: %v", err)
+	}
+	addr := probe.Addr().String()
+	_ = probe.Close()
+
+	bridge := NewMQTTBridge(
+		MQTTConfig{Broker: "tcp://" + addr, KeepAlive: 10 * time.Second},
+		DiscoveryOptions{EnableSentryControl: true},
+		nil,
+	)
+	bridge.client.handshakeTimeout = 150 * time.Millisecond
+	bridge.client.reconnectBaseDelay = 50 * time.Millisecond
+	reconnected := make(chan struct{}, 2)
+	bridge.client.onReconnect = func() { reconnected <- struct{}{} }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	connected, running, serr := bridge.StartWithRetry(ctx)
+	if connected || !running || serr == nil {
+		t.Fatalf("expected initial failure with background retry running, got connected=%v running=%v err=%v", connected, running, serr)
+	}
+	defer bridge.Close()
+
+	// Bring up a mock MQTT broker on the exact same address.
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatalf("re-bind broker %s: %v", addr, err)
+	}
+	defer ln.Close()
+
+	subCh := make(chan string, 4)
+	pubCh := make(chan string, 64)
+	go func() {
+		conn, aerr := ln.Accept()
+		if aerr != nil {
+			return
+		}
+		defer conn.Close()
+		br := bufio.NewReader(conn)
+		if h, _, rerr := readMQTTPacket(br); rerr != nil || h>>4 != 1 {
+			return
+		}
+		_, _ = conn.Write([]byte{0x20, 0x02, 0x00, 0x00})
+		for {
+			h, body, rerr := readMQTTPacket(br)
+			if rerr != nil {
+				return
+			}
+			switch h >> 4 {
+			case 8: // SUBSCRIBE
+				if len(body) >= 4 {
+					tlen := int(binary.BigEndian.Uint16(body[2:4]))
+					if 4+tlen <= len(body) {
+						subCh <- string(body[4 : 4+tlen])
+					}
+					_, _ = conn.Write([]byte{0x90, 0x03, body[0], body[1], 0x00})
+				}
+			case 3: // PUBLISH
+				if len(body) >= 2 {
+					tlen := int(binary.BigEndian.Uint16(body[:2]))
+					if 2+tlen <= len(body) {
+						pubCh <- string(body[2 : 2+tlen])
+					}
+				}
+			case 14:
+				return
+			}
+		}
+	}()
+
+	select {
+	case <-reconnected:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected MQTTBridge to auto-connect after broker came online")
+	}
+	select {
+	case topic := <-subCh:
+		if topic != "mimate/vehicles/+/sentry/set" {
+			t.Fatalf("unexpected auto-subscribed topic: %q", topic)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected opt-in sentry topic subscribed automatically after initial recovery")
+	}
+	if err := bridge.PublishDiscovery(VehicleMeta{ID: 1, Name: "Car1", Model: "YU7"}); err != nil {
+		t.Fatalf("PublishDiscovery after recovery: %v", err)
+	}
+	select {
+	case <-pubCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected discovery publish delivered after recovery")
+	}
+}

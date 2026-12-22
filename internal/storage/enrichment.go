@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -130,23 +131,145 @@ type yearSegment struct {
 	start     time.Time
 	end       time.Time
 	energyKWh float64
+	samples   []billing.PowerSample
 }
 
-func splitChargeByYear(startedAt, endedAt time.Time, durSec int, totalKWh float64, loc *time.Location) []yearSegment {
+func appendYearSample(dst []billing.PowerSample, t time.Time, p float64) []billing.PowerSample {
+	if n := len(dst); n > 0 && dst[n-1].Timestamp.Equal(t) && math.Abs(dst[n-1].PowerKW-p) <= 1e-12 {
+		return dst
+	}
+	return append(dst, billing.PowerSample{Timestamp: t, PowerKW: p})
+}
+
+func splitChargeByYear(startedAt, endedAt time.Time, durSec int, totalKWh float64, samples []billing.PowerSample, loc *time.Location) []yearSegment {
 	if loc == nil {
 		loc = cstZone
 	}
+	var sorted []billing.PowerSample
+	if len(samples) > 0 {
+		sorted = make([]billing.PowerSample, len(samples))
+		for i, s := range samples {
+			sorted[i] = billing.PowerSample{
+				Timestamp: s.Timestamp.In(loc),
+				PowerKW:   s.PowerKW,
+			}
+		}
+		sort.SliceStable(sorted, func(i, j int) bool {
+			return sorted[i].Timestamp.Before(sorted[j].Timestamp)
+		})
+	}
+
 	start := startedAt.In(loc)
 	end := endedAt.In(loc)
 	if !end.After(start) && durSec > 0 {
 		end = start.Add(time.Duration(durSec) * time.Second)
 	}
-	if !end.After(start) || start.Year() == end.Year() {
-		return []yearSegment{{year: start.Year(), start: start, end: end, energyKWh: totalKWh}}
+	if !end.After(start) && len(sorted) >= 2 {
+		start = sorted[0].Timestamp
+		end = sorted[len(sorted)-1].Timestamp
 	}
+
+	spanStart, spanEnd := start, end
+	if len(sorted) >= 2 {
+		if spanStart.IsZero() || sorted[0].Timestamp.Before(spanStart) {
+			spanStart = sorted[0].Timestamp
+		}
+		if spanEnd.IsZero() || sorted[len(sorted)-1].Timestamp.After(spanEnd) {
+			spanEnd = sorted[len(sorted)-1].Timestamp
+		}
+	}
+	if !spanEnd.After(spanStart) || spanStart.Year() == spanEnd.Year() {
+		return []yearSegment{{year: start.Year(), start: start, end: end, energyKWh: totalKWh, samples: sorted}}
+	}
+
+	// Prefer exact trapezoidal power integration split across Jan 1 00:00:00 boundaries.
+	if billing.HasUsablePowerSamples(sorted) {
+		type yearAccum struct {
+			energy  float64
+			start   time.Time
+			end     time.Time
+			samples []billing.PowerSample
+		}
+		byYear := make(map[int]*yearAccum)
+		var totalIntegrated float64
+
+		addSlice := func(yr int, aT time.Time, aP float64, bT time.Time, bP float64) {
+			if !bT.After(aT) {
+				return
+			}
+			e := ((aP + bP) / 2.0) * bT.Sub(aT).Hours()
+			acc, ok := byYear[yr]
+			if !ok {
+				acc = &yearAccum{start: aT, end: bT}
+				byYear[yr] = acc
+			} else {
+				if aT.Before(acc.start) {
+					acc.start = aT
+				}
+				if bT.After(acc.end) {
+					acc.end = bT
+				}
+			}
+			acc.energy += e
+			totalIntegrated += e
+			acc.samples = appendYearSample(acc.samples, aT, aP)
+			acc.samples = appendYearSample(acc.samples, bT, bP)
+		}
+
+		for i := 0; i < len(sorted)-1; i++ {
+			t0 := sorted[i].Timestamp
+			t1 := sorted[i+1].Timestamp
+			if !t1.After(t0) {
+				continue
+			}
+			p0 := math.Max(0, sorted[i].PowerKW)
+			p1 := math.Max(0, sorted[i+1].PowerKW)
+			if p0+p1 <= 0 {
+				continue
+			}
+			spanSec := t1.Sub(t0).Seconds()
+			curT, curP := t0, p0
+			for curT.Year() < t1.Year() {
+				boundary := time.Date(curT.Year()+1, time.January, 1, 0, 0, 0, 0, loc)
+				if !boundary.Before(t1) {
+					break
+				}
+				frac := boundary.Sub(t0).Seconds() / spanSec
+				bP := p0 + (p1-p0)*frac
+				addSlice(curT.Year(), curT, curP, boundary, bP)
+				curT, curP = boundary, bP
+			}
+			addSlice(curT.Year(), curT, curP, t1, p1)
+		}
+
+		if totalIntegrated > 1e-12 {
+			years := make([]int, 0, len(byYear))
+			for yr, acc := range byYear {
+				if acc.energy > 1e-12 {
+					years = append(years, yr)
+				}
+			}
+			sort.Ints(years)
+			if len(years) > 0 {
+				segs := make([]yearSegment, 0, len(years))
+				for _, yr := range years {
+					acc := byYear[yr]
+					segs = append(segs, yearSegment{
+						year:      yr,
+						start:     acc.start,
+						end:       acc.end,
+						energyKWh: totalKWh * (acc.energy / totalIntegrated),
+						samples:   acc.samples,
+					})
+				}
+				return segs
+			}
+		}
+	}
+
 	totalDur := end.Sub(start).Seconds()
 	if totalDur <= 0 {
-		return []yearSegment{{year: start.Year(), start: start, end: end, energyKWh: totalKWh}}
+		return []yearSegment{{year: start.Year(), start: start, end: end, energyKWh: totalKWh, samples: sorted}}
 	}
 	var segs []yearSegment
 	cur := start
@@ -194,38 +317,30 @@ func ComputeChargeCostAcrossYears(
 	if loc == nil {
 		loc = cstZone
 	}
-	segs := splitChargeByYear(startedAt, endedAt, durationSec, effectiveEnergyKWh, loc)
+	segs := splitChargeByYear(startedAt, endedAt, durationSec, effectiveEnergyKWh, samples, loc)
 	if len(segs) == 1 {
 		yr := segs[0].year
 		before, seen := cumByYear[yr]
-		if !seen {
+		if !seen && len(cumByYear) == 0 {
 			before = plan.AnnualTierBaseKWh
 		}
-		bd, ok := ComputeChargeCost(startedAt, endedAt, durationSec, effectiveEnergyKWh, samples, plan, before, loc)
-		cumByYear[yr] = before + effectiveEnergyKWh
+		bd, ok := ComputeChargeCost(segs[0].start, segs[0].end, int(segs[0].end.Sub(segs[0].start).Seconds()), segs[0].energyKWh, segs[0].samples, plan, before, loc)
+		cumByYear[yr] = before + segs[0].energyKWh
 		return bd, ok
 	}
 
 	var combined billing.CostBreakdown
 	var totalEnergy, totalCost float64
 	firstOK := false
-	for i, seg := range segs {
+	for _, seg := range segs {
+		if seg.energyKWh <= 1e-9 {
+			continue
+		}
 		before, seen := cumByYear[seg.year]
-		if !seen {
-			if i == 0 {
-				before = plan.AnnualTierBaseKWh
-			} else {
-				before = 0
-			}
+		if !seen && len(cumByYear) == 0 {
+			before = plan.AnnualTierBaseKWh
 		}
-		var segSamples []billing.PowerSample
-		for _, s := range samples {
-			st := s.Timestamp.In(loc)
-			if !st.Before(seg.start) && !st.After(seg.end) {
-				segSamples = append(segSamples, s)
-			}
-		}
-		bd, ok := ComputeChargeCost(seg.start, seg.end, int(seg.end.Sub(seg.start).Seconds()), seg.energyKWh, segSamples, plan, before, loc)
+		bd, ok := ComputeChargeCost(seg.start, seg.end, int(seg.end.Sub(seg.start).Seconds()), seg.energyKWh, seg.samples, plan, before, loc)
 		cumByYear[seg.year] = before + seg.energyKWh
 		if !ok {
 			return billing.CostBreakdown{}, false
@@ -707,7 +822,7 @@ func (r *PGRepo) RecalculateOfflineEnrichment(ctx context.Context) (EnrichmentRe
 	if len(charges) > 0 {
 		ids := make([]int64, 0, len(charges))
 		for _, c := range charges {
-			if !c.hasManual && c.energyKWh > 0 {
+			if c.energyKWh > 0 {
 				ids = append(ids, c.id)
 			}
 		}
@@ -830,12 +945,10 @@ func (r *PGRepo) RecalculateOfflineEnrichment(ctx context.Context) (EnrichmentRe
 		// Manual-cost sessions still count toward annual cumulative kWh brackets
 		// so subsequent auto-priced sessions enter the right tier without altering manual_cost.
 		if c.hasManual {
-			for i, seg := range splitChargeByYear(c.startedAt, end, c.durSec, c.energyKWh, cstZone) {
+			for _, seg := range splitChargeByYear(c.startedAt, end, c.durSec, c.energyKWh, samplesBySession[c.id], cstZone) {
 				before, seen := yearMap[seg.year]
-				if !seen {
-					if i == 0 {
-						before = plan.AnnualTierBaseKWh
-					}
+				if !seen && len(yearMap) == 0 {
+					before = plan.AnnualTierBaseKWh
 				}
 				yearMap[seg.year] = before + seg.energyKWh
 			}

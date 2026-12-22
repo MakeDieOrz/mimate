@@ -1126,9 +1126,9 @@ func TestRunnerSyncCoalescingAndNonBlockingPoll(t *testing.T) {
 	cfg.HistorySyncInterval = 50 * time.Millisecond
 	r := NewRunner(store, cloud, engine.NewSleepSafeScheduler(engine.DefaultConfig()), vault.NewAccountLocker(), cfg)
 
-	// Overlapping direct SyncHistoryOnce calls must coalesce to 1 execution.
+	// Overlapping direct SyncHistoryOnce calls AND BackfillHistory must coalesce to 1 execution.
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		_ = r.SyncHistoryOnce(context.Background())
@@ -1137,6 +1137,10 @@ func TestRunnerSyncCoalescingAndNonBlockingPoll(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		_ = r.SyncHistoryOnce(context.Background())
+	}()
+	go func() {
+		defer wg.Done()
+		_, _ = r.BackfillHistory(context.Background())
 	}()
 	time.Sleep(30 * time.Millisecond)
 
@@ -1155,6 +1159,24 @@ func TestRunnerSyncCoalescingAndNonBlockingPoll(t *testing.T) {
 	close(cloud.release)
 	wg.Wait()
 	if got := cloud.syncHits.Load(); got != 1 {
-		t.Fatalf("expected overlapping SyncHistoryOnce calls to coalesce to 1, got %d", got)
+		t.Fatalf("expected overlapping SyncHistoryOnce+BackfillHistory calls to coalesce to 1, got %d", got)
 	}
+
+	// Conversely, SyncHistoryOnce must coalesce while BackfillHistory holds syncActive.
+	bfStarted := make(chan struct{})
+	bfRelease := make(chan struct{})
+	r.syncActive.Store(true)
+	go func() {
+		close(bfStarted)
+		<-bfRelease
+		r.syncActive.Store(false)
+	}()
+	<-bfStarted
+	if err := r.SyncHistoryOnce(context.Background()); err != nil {
+		t.Fatalf("coalesced SyncHistoryOnce returned error: %v", err)
+	}
+	if got := cloud.syncHits.Load(); got != 1 {
+		t.Fatalf("expected SyncHistoryOnce to coalesce while BackfillHistory active, got %d", got)
+	}
+	close(bfRelease)
 }

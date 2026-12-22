@@ -126,8 +126,7 @@ type Server struct {
 	loginMu       sync.Mutex
 	loginAttempts map[string]loginAttemptBucket
 
-	syncRunning         atomic.Bool
-	backfillRunning     atomic.Bool
+	historyJobRunning   atomic.Bool
 	onlineEnrichRunning atomic.Bool
 
 	tileBaseURL string
@@ -1596,13 +1595,13 @@ func (s *Server) handleAdminSync(w http.ResponseWriter, r *http.Request) {
 		redirectMsg(w, r, "后台同步任务未启用")
 		return
 	}
-	if !s.syncRunning.CompareAndSwap(false, true) {
-		redirectMsg(w, r, "后台同步正在进行中，请稍候")
+	if !s.historyJobRunning.CompareAndSwap(false, true) {
+		redirectMsg(w, r, "后台同步或历史回补正在进行中，请稍候")
 		return
 	}
 	slog.Info("admin_manual_sync_triggered", "module", "web")
 	go func() {
-		defer s.syncRunning.Store(false)
+		defer s.historyJobRunning.Store(false)
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		s.onSync(sctx)
@@ -1618,13 +1617,13 @@ func (s *Server) handleAdminBackfill(w http.ResponseWriter, r *http.Request) {
 		redirectMsg(w, r, "后台完整回补任务未启用")
 		return
 	}
-	if !s.backfillRunning.CompareAndSwap(false, true) {
-		redirectMsg(w, r, "历史回补正在进行中，请稍候")
+	if !s.historyJobRunning.CompareAndSwap(false, true) {
+		redirectMsg(w, r, "后台同步或历史回补正在进行中，请稍候")
 		return
 	}
 	slog.Info("admin_manual_backfill_triggered", "module", "web")
 	go func() {
-		defer s.backfillRunning.Store(false)
+		defer s.historyJobRunning.Store(false)
 		bctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
 		s.onBackfill(bctx)

@@ -76,8 +76,7 @@ type Runner struct {
 	lastPoll    map[int64]time.Time
 	wasCharging map[int64]bool
 
-	historyRunning  atomic.Bool
-	backfillRunning atomic.Bool
+	syncActive atomic.Bool
 }
 
 // NewRunner builds a collector daemon runner.

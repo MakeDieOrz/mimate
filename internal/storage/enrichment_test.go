@@ -184,3 +184,68 @@ func TestComputeChargeCostAcrossYears(t *testing.T) {
 		t.Fatalf("unexpected year cumulative map: %+v", cumByYear)
 	}
 }
+
+func TestComputeChargeCostAcrossYearsPowerWeighted(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	// Old year (2025): 23:00-00:00 @ 7 kW -> 7 kWh @ 1.00 = 7.00
+	// New year (2026): 00:00-01:00 @ 3 kW -> 3 kWh @ 2.00 = 6.00
+	// Total = 10 kWh, 13.00 (time-proportional 5/5 would wrongly yield 15.00).
+	plan := TariffPlanRecord{
+		ID:       2,
+		Name:     "YearBoundaryTOU",
+		Currency: "CNY",
+		Periods: []TariffPeriodRecord{
+			{Label: "late_peak", DayMask: 127, StartMinute: 1380, EndMinute: 1440, PricePerKWh: 1.00}, // 23:00-24:00
+			{Label: "early_new", DayMask: 127, StartMinute: 0, EndMinute: 60, PricePerKWh: 2.00},      // 00:00-01:00
+		},
+	}
+	start := time.Date(2025, 12, 31, 23, 0, 0, 0, loc)
+	midnight := time.Date(2026, 1, 1, 0, 0, 0, 0, loc)
+	end := time.Date(2026, 1, 1, 1, 0, 0, 0, loc)
+
+	// 1. Step transition right at midnight (7 kW -> 3 kW).
+	stepSamples := []billing.PowerSample{
+		{Timestamp: start, PowerKW: 7.0},
+		{Timestamp: midnight, PowerKW: 7.0},
+		{Timestamp: midnight, PowerKW: 3.0},
+		{Timestamp: end, PowerKW: 3.0},
+	}
+	cumStep := make(map[int]float64)
+	bd, ok := ComputeChargeCostAcrossYears(start, end, 7200, 10.0, stepSamples, plan, cumStep, loc)
+	if !ok {
+		t.Fatal("expected step cross-year billing to succeed")
+	}
+	if math.Abs(cumStep[2025]-7.0) > 1e-3 || math.Abs(cumStep[2026]-3.0) > 1e-3 {
+		t.Fatalf("expected 2025=7 kWh, 2026=3 kWh, got %+v", cumStep)
+	}
+	if math.Abs(bd.TotalEnergyKWh-10.0) > 1e-3 || math.Abs(bd.TotalCost-13.0) > 1e-3 {
+		t.Fatalf("expected total 10 kWh / 13.00 CNY, got %+v", bd)
+	}
+
+	// 2. Straddling interval crossing midnight (linear interpolation splits at 00:00).
+	// Constant 10 kW over 23:30-00:30, then 0 kW? Use 23:00 (10 kW) -> 00:00 (4 kW) -> 01:00 (2 kW):
+	// 2025: avg(10,4)*1h = 7 kWh; 2026: avg(4,2)*1h = 3 kWh; total = 10 kWh, cost = 13.00.
+	rampSamples := []billing.PowerSample{
+		{Timestamp: start, PowerKW: 10.0},
+		{Timestamp: midnight, PowerKW: 4.0},
+		{Timestamp: end, PowerKW: 2.0},
+	}
+	cumRamp := make(map[int]float64)
+	bdRamp, ok := ComputeChargeCostAcrossYears(start, end, 7200, 10.0, rampSamples, plan, cumRamp, loc)
+	if !ok || math.Abs(cumRamp[2025]-7.0) > 1e-3 || math.Abs(cumRamp[2026]-3.0) > 1e-3 || math.Abs(bdRamp.TotalCost-13.0) > 1e-3 {
+		t.Fatalf("unexpected ramp cross-year billing: ok=%v cum=%+v bd=%+v", ok, cumRamp, bdRamp)
+	}
+
+	// 3. Zero power in the new year allocates all 10 kWh to 2025 and 0 to 2026.
+	zeroNewSamples := []billing.PowerSample{
+		{Timestamp: start, PowerKW: 7.0},
+		{Timestamp: midnight, PowerKW: 7.0},
+		{Timestamp: midnight, PowerKW: 0.0},
+		{Timestamp: end, PowerKW: 0.0},
+	}
+	cumZero := make(map[int]float64)
+	bdZero, ok := ComputeChargeCostAcrossYears(start, end, 7200, 10.0, zeroNewSamples, plan, cumZero, loc)
+	if !ok || math.Abs(cumZero[2025]-10.0) > 1e-3 || cumZero[2026] != 0 || math.Abs(bdZero.TotalCost-10.0) > 1e-3 {
+		t.Fatalf("unexpected zero-new-year cross-year billing: ok=%v cum=%+v bd=%+v", ok, cumZero, bdZero)
+	}
+}

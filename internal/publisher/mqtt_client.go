@@ -239,21 +239,58 @@ func (c *MQTTClient) Publish(topic string, retain bool, payload []byte) error {
 	return c.writePacket(encodeMQTTPacket(hdr, body.Bytes()))
 }
 
+// StartWithReconnect connects to the broker immediately, or starts the
+// background exponential-backoff reconnect loop if the initial connection fails.
+// It returns (false, err) with no background goroutine only if the broker config is invalid.
+func (c *MQTTClient) StartWithReconnect(parent context.Context) (connected bool, err error) {
+	if _, _, perr := parseBrokerAddr(c.cfg.Broker, c.cfg.UseTLS); perr != nil {
+		return false, perr
+	}
+	c.closed.Store(false)
+	c.ctx, c.cancel = context.WithCancel(parent)
+	if derr := c.dialOnce(c.ctx); derr != nil {
+		if c.reconnecting.CompareAndSwap(false, true) {
+			c.wg.Add(1)
+			go c.reconnectLoop()
+		}
+		return false, derr
+	}
+	c.subMu.Lock()
+	topics := append([]string(nil), c.subTopics...)
+	c.subMu.Unlock()
+	for _, topic := range topics {
+		if serr := c.sendSubscribe(topic); serr != nil {
+			c.writeMu.Lock()
+			if c.conn != nil {
+				_ = c.conn.Close()
+				c.conn = nil
+			}
+			c.writeMu.Unlock()
+			if c.reconnecting.CompareAndSwap(false, true) {
+				c.wg.Add(1)
+				go c.reconnectLoop()
+			}
+			return false, serr
+		}
+	}
+	return true, nil
+}
+
+func (c *MQTTClient) addSubscription(topic string) {
+	c.subMu.Lock()
+	defer c.subMu.Unlock()
+	for _, t := range c.subTopics {
+		if t == topic {
+			return
+		}
+	}
+	c.subTopics = append(c.subTopics, topic)
+}
+
 // Subscribe sends a QoS 0 MQTT SUBSCRIBE request for topic filter and remembers
 // it for automatic re-subscription after reconnect.
 func (c *MQTTClient) Subscribe(topic string) error {
-	c.subMu.Lock()
-	found := false
-	for _, t := range c.subTopics {
-		if t == topic {
-			found = true
-			break
-		}
-	}
-	if !found {
-		c.subTopics = append(c.subTopics, topic)
-	}
-	c.subMu.Unlock()
+	c.addSubscription(topic)
 	return c.sendSubscribe(topic)
 }
 
@@ -547,6 +584,18 @@ func (b *MQTTBridge) resetDiscovery() {
 	b.mu.Unlock()
 }
 
+func (b *MQTTBridge) registerOptInSubscriptions() {
+	if b.opts.EnableClimateControl {
+		b.client.addSubscription("mimate/vehicles/+/climate/set/+")
+	}
+	if b.opts.EnableSentryControl {
+		b.client.addSubscription("mimate/vehicles/+/sentry/set")
+	}
+	if b.opts.EnableChargingControl {
+		b.client.addSubscription("mimate/vehicles/+/charging/set/+")
+	}
+}
+
 // Start connects to the broker and subscribes ONLY to explicitly opted-in Tier 1 topics.
 func (b *MQTTBridge) Start(ctx context.Context) error {
 	b.ctx = ctx
@@ -572,6 +621,19 @@ func (b *MQTTBridge) Start(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// StartWithRetry pre-registers opt-in Tier 1 subscriptions and connects to the broker,
+// keeping the bridge running with background exponential-backoff retries when the initial
+// connection attempt fails (running=false only when the broker URL itself is invalid).
+func (b *MQTTBridge) StartWithRetry(ctx context.Context) (connected bool, running bool, err error) {
+	b.ctx = ctx
+	b.registerOptInSubscriptions()
+	if _, _, perr := parseBrokerAddr(b.client.cfg.Broker, b.client.cfg.UseTLS); perr != nil {
+		return false, false, perr
+	}
+	connected, err = b.client.StartWithReconnect(ctx)
+	return connected, true, err
 }
 
 // Close closes the underlying MQTT connection.

@@ -188,9 +188,14 @@ func (m *runtimeManager) Apply(cfg storage.RuntimeSettings) []string {
 			Password: cfg.MQTTPassword,
 			UseTLS:   cfg.MQTTTLS,
 		}, opts, cmdHandler)
-		if berr := bridge.Start(m.parentCtx); berr != nil {
-			warnings = append(warnings, fmt.Sprintf("MQTT 连接失败：%v", berr))
-			slog.Warn("mqtt_connect_failed", "module", "runtime", "err", berr.Error())
+		connected, running, berr := bridge.StartWithRetry(m.parentCtx)
+		if !running {
+			warnings = append(warnings, fmt.Sprintf("MQTT 配置无效：%v", berr))
+			slog.Warn("mqtt_config_invalid", "module", "runtime", "err", berr.Error())
+		} else if !connected {
+			nextBridge = bridge
+			warnings = append(warnings, fmt.Sprintf("MQTT 首次连接失败，后台将自动重试：%v", berr))
+			slog.Warn("mqtt_initial_connect_failed_retrying", "module", "runtime", "err", berr.Error())
 		} else {
 			nextBridge = bridge
 			slog.Info("mqtt_connected",
