@@ -6,17 +6,26 @@ import (
 	"fmt"
 	"io/fs"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mimate/mimate/migrations"
 )
 
-// OpenPool opens a PostgreSQL connection pool.
+// OpenPool opens a PostgreSQL connection pool tuned for low-memory NAS deployments.
 func OpenPool(ctx context.Context, connString string) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(connString)
 	if err != nil {
 		return nil, fmt.Errorf("storage: parse db config: %w", err)
 	}
+	if !strings.Contains(connString, "pool_max_conns") {
+		cfg.MaxConns = 8
+	}
+	cfg.MinConns = 0
+	cfg.MaxConnIdleTime = 5 * time.Minute
+	cfg.MaxConnLifetime = 30 * time.Minute
+	cfg.HealthCheckPeriod = 1 * time.Minute
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("storage: connect db: %w", err)

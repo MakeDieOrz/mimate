@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1662,5 +1663,147 @@ func TestAdminGenerateAPITokenAndDynamicBearerAuth(t *testing.T) {
 	h.ServeHTTP(rwOK, reqOK)
 	if rwOK.Code != http.StatusOK {
 		t.Fatalf("expected 200 with generated token, got %d", rwOK.Code)
+	}
+}
+
+func TestAdminLoginRateLimit(t *testing.T) {
+	srv, err := NewServer(Config{
+		AdminUser:     "admin",
+		AdminPassword: "strong-password-123",
+	}, query.NewMockQuerier(), engine.NewSleepSafeScheduler(engine.DefaultConfig()))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	h := srv.Handler()
+
+	rwLG := httptest.NewRecorder()
+	h.ServeHTTP(rwLG, httptest.NewRequest(http.MethodGet, "/login", nil))
+	loginCSRF := extractCSRF(t, rwLG.Body.String())
+	var preCookie *http.Cookie
+	for _, c := range rwLG.Result().Cookies() {
+		if c.Name == "mimate_csrf" {
+			preCookie = c
+		}
+	}
+
+	attempt := func(ip, pass string) int {
+		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{
+			"csrf_token": {loginCSRF}, "username": {"admin"}, "password": {pass},
+		}.Encode()))
+		req.RemoteAddr = ip + ":12345"
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(preCookie)
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, req)
+		return rw.Code
+	}
+
+	for i := 0; i < maxLoginFailures; i++ {
+		if code := attempt("192.0.2.10", "wrong"); code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d expected 401, got %d", i+1, code)
+		}
+	}
+	// 9th attempt from locked IP returns 429 even with correct password.
+	if code := attempt("192.0.2.10", "strong-password-123"); code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 after max failures, got %d", code)
+	}
+	// Separate IP can still log in cleanly.
+	if code := attempt("192.0.2.20", "strong-password-123"); code != http.StatusSeeOther {
+		t.Fatalf("expected separate IP login to succeed (303), got %d", code)
+	}
+}
+
+func TestAdminSyncAndBackfillDeduplication(t *testing.T) {
+	srv, err := NewServer(Config{
+		AdminUser:     "admin",
+		AdminPassword: "strong-password-123",
+	}, query.NewMockQuerier(), engine.NewSleepSafeScheduler(engine.DefaultConfig()))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	syncStarted := make(chan struct{})
+	syncRelease := make(chan struct{})
+	syncCalls := 0
+	var callsMu sync.Mutex
+	srv.SetAdminStore(newFakeAdminStore(), func(_ context.Context) {
+		callsMu.Lock()
+		syncCalls++
+		callsMu.Unlock()
+		close(syncStarted)
+		<-syncRelease
+	})
+	bfStarted := make(chan struct{})
+	bfRelease := make(chan struct{})
+	bfCalls := 0
+	srv.SetBackfillFunc(func(_ context.Context) {
+		callsMu.Lock()
+		bfCalls++
+		callsMu.Unlock()
+		close(bfStarted)
+		<-bfRelease
+	})
+	h := srv.Handler()
+
+	rwLG := httptest.NewRecorder()
+	h.ServeHTTP(rwLG, httptest.NewRequest(http.MethodGet, "/login", nil))
+	loginCSRF := extractCSRF(t, rwLG.Body.String())
+	var preCookie *http.Cookie
+	for _, c := range rwLG.Result().Cookies() {
+		if c.Name == "mimate_csrf" {
+			preCookie = c
+		}
+	}
+	reqLogin := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{
+		"csrf_token": {loginCSRF}, "username": {"admin"}, "password": {"strong-password-123"},
+	}.Encode()))
+	reqLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqLogin.AddCookie(preCookie)
+	rwLP := httptest.NewRecorder()
+	h.ServeHTTP(rwLP, reqLogin)
+	var sessCookie *http.Cookie
+	for _, c := range rwLP.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			sessCookie = c
+		}
+	}
+	rwIdx := httptest.NewRecorder()
+	reqIdx := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqIdx.AddCookie(sessCookie)
+	h.ServeHTTP(rwIdx, reqIdx)
+	csrf := extractCSRF(t, rwIdx.Body.String())
+
+	postAction := func(path string) string {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(url.Values{"csrf_token": {csrf}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(sessCookie)
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, req)
+		if rw.Code != http.StatusSeeOther {
+			t.Fatalf("%s expected 303, got %d", path, rw.Code)
+		}
+		loc, _ := url.QueryUnescape(rw.Header().Get("Location"))
+		return loc
+	}
+
+	_ = postAction("/admin/sync")
+	<-syncStarted
+	locDupSync := postAction("/admin/sync")
+	if !strings.Contains(locDupSync, "正在进行中") {
+		t.Fatalf("expected overlapping sync message, got %q", locDupSync)
+	}
+	close(syncRelease)
+
+	_ = postAction("/admin/backfill")
+	<-bfStarted
+	locDupBF := postAction("/admin/backfill")
+	if !strings.Contains(locDupBF, "正在进行中") {
+		t.Fatalf("expected overlapping backfill message, got %q", locDupBF)
+	}
+	close(bfRelease)
+
+	callsMu.Lock()
+	defer callsMu.Unlock()
+	if syncCalls != 1 || bfCalls != 1 {
+		t.Fatalf("expected single concurrent sync/backfill execution, got sync=%d backfill=%d", syncCalls, bfCalls)
 	}
 }

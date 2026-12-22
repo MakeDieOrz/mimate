@@ -241,36 +241,72 @@ func (r *PGRepo) RecalculateOfflineEnrichment(ctx context.Context) (EnrichmentRe
 		fencePlan[f.ID] = f.TariffPlanID
 	}
 
-	// 1. Enrich trips offline (trip_positions -> telemetry_samples -> cached addresses -> text district fallback).
+	// Per-run in-memory grid cell cache avoids repeated SELECT core.addresses for Home/Work trips.
+	addrCache := make(map[string]geo.ResolvedAddress, 64)
+	addrMiss := make(map[string]bool, 64)
+	cachedAddr := func(lat, lon float64) (geo.ResolvedAddress, bool) {
+		key := geo.GridKey(lat, lon)
+		if a, ok := addrCache[key]; ok {
+			return a, true
+		}
+		if addrMiss[key] {
+			return geo.ResolvedAddress{}, false
+		}
+		if a, ok := r.lookupCachedAddress(ctx, lat, lon); ok {
+			addrCache[key] = a
+			return a, true
+		}
+		addrMiss[key] = true
+		return geo.ResolvedAddress{}, false
+	}
+
+	// 1. Enrich trips offline in one LATERAL query (no N+1 trip_positions lookups).
 	tRows, err := r.pool.Query(ctx, `
-		SELECT id, vehicle_id, started_at, ended_at,
-		       COALESCE(start_city, ''), COALESCE(end_city, ''),
-		       COALESCE(start_address, ''), COALESCE(end_address, '')
-		FROM core.trips
-		WHERE ($1::boolean AND (start_geofence_id IS NULL OR end_geofence_id IS NULL))
-		   OR end_city IS NULL OR end_city = ''
-		   OR end_district IS NULL OR end_district = ''
-		   OR start_district IS NULL OR start_district = ''
-		   OR end_address IS NULL OR end_address = ''
-		   OR start_address IS NULL OR start_address = ''
-		ORDER BY started_at DESC`, len(fences) > 0)
+		SELECT t.id, t.vehicle_id, t.started_at, t.ended_at,
+		       COALESCE(t.start_city, ''), COALESCE(t.end_city, ''),
+		       COALESCE(t.start_address, ''), COALESCE(t.end_address, ''),
+		       sp.wgs84_lat, sp.wgs84_lon, ep.wgs84_lat, ep.wgs84_lon
+		FROM core.trips t
+		LEFT JOIN LATERAL (
+			SELECT wgs84_lat, wgs84_lon FROM core.trip_positions
+			WHERE trip_id = t.id ORDER BY observed_at ASC, id ASC LIMIT 1
+		) sp ON TRUE
+		LEFT JOIN LATERAL (
+			SELECT wgs84_lat, wgs84_lon FROM core.trip_positions
+			WHERE trip_id = t.id ORDER BY observed_at DESC, id DESC LIMIT 1
+		) ep ON TRUE
+		WHERE ($1::boolean AND (t.start_geofence_id IS NULL OR t.end_geofence_id IS NULL))
+		   OR t.end_city IS NULL OR t.end_city = ''
+		   OR t.end_district IS NULL OR t.end_district = ''
+		   OR t.start_district IS NULL OR t.start_district = ''
+		   OR t.end_address IS NULL OR t.end_address = ''
+		   OR t.start_address IS NULL OR t.start_address = ''
+		ORDER BY t.started_at DESC`, len(fences) > 0)
 	if err != nil {
 		return rep, err
 	}
 	type tripCandidate struct {
-		id         int64
-		vehicleID  int64
-		startedAt  time.Time
-		endedAt    *time.Time
-		startCity  string
-		endCity    string
-		startAddr  string
-		endAddr    string
+		id        int64
+		vehicleID int64
+		startedAt time.Time
+		endedAt   *time.Time
+		startCity string
+		endCity   string
+		startAddr string
+		endAddr   string
+		sLat      *float64
+		sLon      *float64
+		eLat      *float64
+		eLon      *float64
 	}
 	var trips []tripCandidate
 	for tRows.Next() {
 		var tc tripCandidate
-		if err := tRows.Scan(&tc.id, &tc.vehicleID, &tc.startedAt, &tc.endedAt, &tc.startCity, &tc.endCity, &tc.startAddr, &tc.endAddr); err != nil {
+		if err := tRows.Scan(
+			&tc.id, &tc.vehicleID, &tc.startedAt, &tc.endedAt,
+			&tc.startCity, &tc.endCity, &tc.startAddr, &tc.endAddr,
+			&tc.sLat, &tc.sLon, &tc.eLat, &tc.eLon,
+		); err != nil {
 			tRows.Close()
 			return rep, err
 		}
@@ -280,17 +316,17 @@ func (r *PGRepo) RecalculateOfflineEnrichment(ctx context.Context) (EnrichmentRe
 
 	for _, tc := range trips {
 		var sLat, sLon, eLat, eLon float64
-		hasStart := r.pool.QueryRow(ctx, `
-			SELECT wgs84_lat, wgs84_lon FROM core.trip_positions
-			WHERE trip_id = $1 ORDER BY observed_at ASC, id ASC LIMIT 1`, tc.id).Scan(&sLat, &sLon) == nil
-		if !hasStart {
+		hasStart := tc.sLat != nil && tc.sLon != nil
+		if hasStart {
+			sLat, sLon = *tc.sLat, *tc.sLon
+		} else {
 			sLat, sLon, hasStart = r.lookupNearestTelemetryCoord(ctx, tc.vehicleID, tc.startedAt, 15*time.Minute)
 		}
 
-		hasEnd := r.pool.QueryRow(ctx, `
-			SELECT wgs84_lat, wgs84_lon FROM core.trip_positions
-			WHERE trip_id = $1 ORDER BY observed_at DESC, id DESC LIMIT 1`, tc.id).Scan(&eLat, &eLon) == nil
-		if !hasEnd {
+		hasEnd := tc.eLat != nil && tc.eLon != nil
+		if hasEnd {
+			eLat, eLon = *tc.eLat, *tc.eLon
+		} else {
 			endRef := tc.startedAt
 			if tc.endedAt != nil && !tc.endedAt.IsZero() {
 				endRef = *tc.endedAt
@@ -318,7 +354,7 @@ func (r *PGRepo) RecalculateOfflineEnrichment(ctx context.Context) (EnrichmentRe
 					sCode = dist.Adcode
 				}
 			}
-			if addr, ok := r.lookupCachedAddress(ctx, sLat, sLon); ok {
+			if addr, ok := cachedAddr(sLat, sLon); ok {
 				if addr.Province != "" {
 					sProv = addr.Province
 				}
@@ -369,7 +405,7 @@ func (r *PGRepo) RecalculateOfflineEnrichment(ctx context.Context) (EnrichmentRe
 					eCode = dist.Adcode
 				}
 			}
-			if addr, ok := r.lookupCachedAddress(ctx, eLat, eLon); ok {
+			if addr, ok := cachedAddr(eLat, eLon); ok {
 				if addr.Province != "" {
 					eProv = addr.Province
 				}
@@ -573,7 +609,7 @@ func (r *PGRepo) RecalculateOfflineEnrichment(ctx context.Context) (EnrichmentRe
 			}
 			newLoc := strings.TrimSpace(c.locName)
 			if newLoc == "" {
-				if addr, ok := r.lookupCachedAddress(ctx, *lat, *lon); ok && addr.ShortName != "" {
+				if addr, ok := cachedAddr(*lat, *lon); ok && addr.ShortName != "" {
 					newLoc = addr.ShortName
 				}
 			}

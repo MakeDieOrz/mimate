@@ -98,3 +98,45 @@ func TestMCPHTTPBearerAuth(t *testing.T) {
 		t.Fatalf("expected 200 with valid bearer token, got %d", w2.Code)
 	}
 }
+
+func TestMCPHTTPDynamicTokenRotation(t *testing.T) {
+	srv := NewServer(query.NewMockQuerier())
+	current := ""
+	h := srv.HTTPHandlerFunc(func() string { return current })
+	body := `{"jsonrpc":"2.0","id":1,"method":"ping"}`
+
+	// Empty token -> 503.
+	w0 := httptest.NewRecorder()
+	h.ServeHTTP(w0, httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body)))
+	if w0.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when token empty, got %d", w0.Code)
+	}
+
+	// Rotate to tok-1.
+	current = "tok-1"
+	req1 := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	req1.Header.Set("Authorization", "Bearer tok-1")
+	w1 := httptest.NewRecorder()
+	h.ServeHTTP(w1, req1)
+	if w1.Code != http.StatusOK {
+		t.Fatalf("expected 200 with tok-1, got %d", w1.Code)
+	}
+
+	// Rotate to tok-2; tok-1 must fail immediately.
+	current = "tok-2"
+	reqOld := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	reqOld.Header.Set("Authorization", "Bearer tok-1")
+	wOld := httptest.NewRecorder()
+	h.ServeHTTP(wOld, reqOld)
+	if wOld.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 with revoked tok-1, got %d", wOld.Code)
+	}
+
+	reqNew := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	reqNew.Header.Set("Authorization", "Bearer tok-2")
+	wNew := httptest.NewRecorder()
+	h.ServeHTTP(wNew, reqNew)
+	if wNew.Code != http.StatusOK {
+		t.Fatalf("expected 200 with tok-2, got %d", wNew.Code)
+	}
+}

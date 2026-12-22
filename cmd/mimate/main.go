@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/term"
 
 	"github.com/mimate/mimate/internal/collector"
@@ -150,12 +151,14 @@ func cmdServe(ctx context.Context, args []string) error {
 	)
 
 	var q query.Querier
+	var rwPool *pgxpool.Pool
 	if *useMock {
 		q = query.NewMockQuerier()
 	} else {
 		rwDSN := os.Getenv("MIMATE_DATABASE_URL")
 		if rwDSN != "" {
-			rwPool, err := storage.OpenPool(ctx, rwDSN)
+			var err error
+			rwPool, err = storage.OpenPool(ctx, rwDSN)
 			if err != nil {
 				return err
 			}
@@ -197,81 +200,73 @@ func cmdServe(ctx context.Context, args []string) error {
 	var rt *runtimeManager
 	initialGrafanaURL := baseEnv.GrafanaURL
 	initialAPIToken := baseEnv.APIToken
-	if !*useMock {
-		rwDSN := os.Getenv("MIMATE_DATABASE_URL")
-		if rwDSN != "" {
-			if kr, kerr := vault.LoadKeyRingFromEnv("MIMATE_MASTER_KEY_FILE", "MIMATE_MASTER_KEY"); kerr == nil {
-				if rwPool, perr := storage.OpenPool(ctx, rwDSN); perr == nil {
-					defer rwPool.Close()
-					repo := storage.NewPGRepo(rwPool, kr)
-					adminStore = repo
-					xClient := xiaomi.NewClient()
-					rt = newRuntimeManager(ctx, sched, xClient, repo, baseEnv)
-					defer rt.Close()
+	if !*useMock && rwPool != nil {
+		if kr, kerr := vault.LoadKeyRingFromEnv("MIMATE_MASTER_KEY_FILE", "MIMATE_MASTER_KEY"); kerr == nil {
+			repo := storage.NewPGRepo(rwPool, kr)
+			adminStore = repo
+			xClient := xiaomi.NewClient()
+			rt = newRuntimeManager(ctx, sched, xClient, repo, baseEnv)
+			defer rt.Close()
 
-					effective := baseEnv
-					if loaded, lerr := repo.LoadRuntimeSettings(ctx, baseEnv); lerr != nil {
-						slog.Warn("settings_load_failed_using_env", "module", "boot", "err", lerr.Error())
-					} else {
-						effective = loaded
-					}
-					initialGrafanaURL = effective.GrafanaURL
-					initialAPIToken = effective.APIToken
-					for _, w := range rt.Apply(effective) {
-						slog.Warn("runtime_apply_warning", "module", "boot", "warning", w)
-					}
-
-					collectorCfg := collector.DefaultConfig()
-					collectorCfg.OnEvent = rt.OnEvent
-					collectorCfg.OnTelemetry = rt.OnTelemetry
-					collectorCfg.OnCloudExtras = rt.OnCloudExtras
-					collectorCfg.OnAuthStatus = rt.OnAuthStatus
-
-					runner := collector.NewRunner(repo, xClient, sched, vault.NewAccountLocker(), collectorCfg)
-					rt.SetRunner(runner)
-					photoProv = runner
-					stationProv = runner
-					onboarder = collector.NewOnboarder(xClient, repo, func(bctx context.Context) {
-						_, _ = runner.BackfillHistory(bctx)
-						_ = runner.PollOnce(bctx)
-					})
-					if repaired, rerr := repo.RepairGCJ02CloudHistoryOnce(ctx); rerr != nil {
-						slog.Warn("gcj02_repair_failed", "module", "boot", "err", rerr.Error())
-					} else if repaired > 0 {
-						slog.Info("gcj02_repair_done", "module", "boot", "rows", repaired)
-					}
-					if rep, eerr := repo.RecalculateOfflineEnrichment(ctx); eerr != nil {
-						slog.Warn("boot_offline_enrichment_failed", "module", "boot", "err", eerr.Error())
-					} else {
-						slog.Info("boot_offline_enrichment_done",
-							"module", "boot",
-							"trips", rep.TripsEnriched,
-							"parking", rep.ParkingEnriched,
-							"charges_geofenced", rep.ChargesGeofenced,
-							"charges_priced", rep.ChargesPriced,
-						)
-					}
-
-					onSync = func(sctx context.Context) {
-						_ = runner.SyncHistoryOnce(sctx)
-					}
-					onBackfill = func(bctx context.Context) {
-						_, _ = runner.BackfillHistory(bctx)
-					}
-					go runner.Run(ctx)
-					slog.Info("collector_started",
-						"module", "boot",
-						"quiet_hours", effective.QuietHours,
-						"safe_fallback_min", effective.SafeFallbackMinutes,
-						"idle_to_sleep_min", effective.IdleToSleepMinutes,
-						"sleep_pending_min", effective.SleepPendingMinutes,
-					)
-				} else {
-					slog.Warn("collector_disabled_db_connect_failed", "module", "boot", "err", perr.Error())
-				}
+			effective := baseEnv
+			if loaded, lerr := repo.LoadRuntimeSettings(ctx, baseEnv); lerr != nil {
+				slog.Warn("settings_load_failed_using_env", "module", "boot", "err", lerr.Error())
 			} else {
-				slog.Info("collector_disabled_missing_master_key", "module", "boot")
+				effective = loaded
 			}
+			initialGrafanaURL = effective.GrafanaURL
+			initialAPIToken = effective.APIToken
+			for _, w := range rt.Apply(effective) {
+				slog.Warn("runtime_apply_warning", "module", "boot", "warning", w)
+			}
+
+			collectorCfg := collector.DefaultConfig()
+			collectorCfg.OnEvent = rt.OnEvent
+			collectorCfg.OnTelemetry = rt.OnTelemetry
+			collectorCfg.OnCloudExtras = rt.OnCloudExtras
+			collectorCfg.OnAuthStatus = rt.OnAuthStatus
+
+			runner := collector.NewRunner(repo, xClient, sched, vault.NewAccountLocker(), collectorCfg)
+			rt.SetRunner(runner)
+			photoProv = runner
+			stationProv = runner
+			onboarder = collector.NewOnboarder(xClient, repo, func(bctx context.Context) {
+				_, _ = runner.BackfillHistory(bctx)
+				_ = runner.PollOnce(bctx)
+			})
+			if repaired, rerr := repo.RepairGCJ02CloudHistoryOnce(ctx); rerr != nil {
+				slog.Warn("gcj02_repair_failed", "module", "boot", "err", rerr.Error())
+			} else if repaired > 0 {
+				slog.Info("gcj02_repair_done", "module", "boot", "rows", repaired)
+			}
+			if rep, eerr := repo.RecalculateOfflineEnrichment(ctx); eerr != nil {
+				slog.Warn("boot_offline_enrichment_failed", "module", "boot", "err", eerr.Error())
+			} else {
+				slog.Info("boot_offline_enrichment_done",
+					"module", "boot",
+					"trips", rep.TripsEnriched,
+					"parking", rep.ParkingEnriched,
+					"charges_geofenced", rep.ChargesGeofenced,
+					"charges_priced", rep.ChargesPriced,
+				)
+			}
+
+			onSync = func(sctx context.Context) {
+				_ = runner.SyncHistoryOnce(sctx)
+			}
+			onBackfill = func(bctx context.Context) {
+				_, _ = runner.BackfillHistory(bctx)
+			}
+			go runner.Run(ctx)
+			slog.Info("collector_started",
+				"module", "boot",
+				"quiet_hours", effective.QuietHours,
+				"safe_fallback_min", effective.SafeFallbackMinutes,
+				"idle_to_sleep_min", effective.IdleToSleepMinutes,
+				"sleep_pending_min", effective.SleepPendingMinutes,
+			)
+		} else {
+			slog.Info("collector_disabled_missing_master_key", "module", "boot")
 		}
 	}
 	srv, err := web.NewServer(web.Config{
@@ -313,6 +308,10 @@ func cmdServe(ctx context.Context, args []string) error {
 		Addr:              *addr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 	go func() {
 		<-ctx.Done()

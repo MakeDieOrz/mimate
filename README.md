@@ -1,8 +1,8 @@
 # MiMate
 
-**MiMate** 是一个面向小米汽车（SU7 / YU7 等）车主的**净室（Clean-Room）开源、私有化、默认只读**车辆数据记录与分析平台。参考 **TeslaMate** 的极简架构哲学，使用 **Go 单二进制 + PostgreSQL + Grafana**，同时原生提供 **Home Assistant MQTT 自动发现**、**原生 Bark / HMAC Webhook 告警**、**CLI (`--json`)** 与 **12-Tool 只读 MCP Server**。
+**MiMate** 是一个面向小米汽车（SU7 / YU7 等）车主的**净室（Clean-Room）开源、私有化、默认只读**车辆数据记录与分析平台。参考 **TeslaMate** 的极简架构哲学，使用 **Go 单二进制 + PostgreSQL + Grafana**，同时原生提供 **Home Assistant HACS 集成 / MQTT 自动发现**、**原生 Bark / HMAC Webhook 告警**、**CLI (`--json`)** 与 **16-Tool 只读 MCP Server**。
 
-*English: MiMate is an unofficial, clean-room, open-source, read-only-by-default self-hosted data logger for Xiaomi EVs inspired by TeslaMate. Built as a single Go binary with PostgreSQL, 10 provisioned Grafana dashboards, pure-Go MQTT 3.1.1 Home Assistant discovery, native Bark & HMAC webhook alerts, `--json` CLI, and a 12-tool read-only MCP server.*
+*English: MiMate is an unofficial, clean-room, open-source, read-only-by-default self-hosted data logger for Xiaomi EVs inspired by TeslaMate. Built as a single Go binary with PostgreSQL, 11 bilingual provisioned Grafana dashboards, direct HACS integration & pure-Go MQTT 3.1.1 discovery, native Bark & HMAC webhook alerts, `--json` CLI, and a 16-tool read-only MCP server.*
 
 ---
 
@@ -17,18 +17,18 @@
     - 均内置编译期白名单、单车冷却限流、自动 `WakeHint` 与 `core.sync_runs` 审计日志。
   - **永久红线**：门锁、车窗、前后备箱、**充电枪/充电口解锁**、远程启动、鸣笛闪灯等物理安防与行车控制源码级永不实现；MCP、Grafana 与默认 `readonly` API Token 永远只读。
 - **休眠优先（Sleep-Safe First）**：解耦采集器状态机与全局调度器，支持夜间免打扰（`MIMATE_QUIET_HOURS=00:00-06:00`，静置停车态立即挂起且不影响行车与充电）及外部 `wake-hint` 触发口（如手机快捷指令连上车载蓝牙时调用）。
-- **三源充电对账 & 峰谷分段积分**：支持家充桩电表读数、公共充电已完成实付订单与车端总账幂等对账，内置跨零点峰谷分时电价积分引擎，配合全国完整 **341 项**（4 直辖市 + 333 地级行政区 + 港澳台）离线省市区足迹匹配。
+- **三源充电对账 & 峰谷/年阶梯计费**：支持家充桩电表读数、公共充电实付订单与车端总账幂等对账，内置跨零点峰谷分时与年度阶梯电价引擎，支持附近超充站识别一键创建围栏并导入电价；内置全国 341 项省市及 220+ 主要区县离线坐标/文本匹配（可选 OSM Nominatim 补全街道）。
 - **多通道告警推送（`MultiPublisher`）**：原生零依赖 **Bark** iOS 直推（支持自建 Server，`auth_expired` / `sentry_event` 默认 `timeSensitive` 穿透专注模式）与 **HMAC-SHA256 Webhook**（可接 HA / Gotify / n8n），单通道失败互不影响；管理台内置一键测试告警按钮。
 - **数据库权限隔离与安全运维**：PostgreSQL 分为 `vault`（AES-256-GCM 加密凭据，支持 `mimate vault rotate` 事务级主密钥轮换）、`core`（业务数据）、`analytics`（版本化只读视图）三个 Schema；Grafana 仅通过只读角色 `mimate_grafana_ro` 读取 `analytics.v_*`；提供零凭据 `mimate export` 与幂等 `mimate import` 配置备份恢复。
-- **零依赖纯 Go MQTT 3.1.1**：内置 TCP/TLS MQTT 客户端，自动发现并注册遥测/实时充电/保养/家充桩/哨兵计数传感器、`account_auth_ok` 鉴权状态、GPS 追踪、只读 OTA `update` 与俯视停车图 `image` 实体。
-- **10 张双语预置 Grafana 看板（中/英 i18n）**：开箱默认简体中文首页，包含电量/休眠径向仪表盘、耗材进度条、来源/智驾环形饼图、四轮胎压即时状态条、车速着色 OpenStreetMap 轨迹、共享十字准星与表格列过滤。
+- **Home Assistant 双模式接入（HACS / MQTT）**：既支持直接在 HACS / Marketplace 添加本仓库免 MQTT 轮询安装（后台一键生成热生效 API Token），也内置零依赖纯 Go MQTT 3.1.1 自动发现客户端。
+- **11 张双语预置 Grafana 看板（中/英 i18n）**：开箱默认简体中文首页，涵盖总览、行程、轨迹详情、充电与费用、充电详情、能耗与智驾、电池与胎压、停车与掉电、足迹与事件、系统健康及时间轴与 OTA。
 - **零遥测（Zero Telemetry）**：不向任何开发者服务器发送数据。
 
 ---
 
 ## 快速开始 / Quick Start (Docker Compose)
 
-> **当前版本**：`v0.13.0`（修复 Grafana 独立默认时间范围、地图 `allLayers` 自动缩放、柔和半透明色块、每日充电与按桩/地点来源占比、家充/超充对账明细；修复后台按钮与表单对齐、失败账号状态回写及删除账号功能；双架构镜像 `:0.13.0` / `:v0.13.0` / `:latest`。）
+> **当前版本**：`v1.0.0-rc.1`（1.0 预发布：完成安全审计、数据库索引与连接池调优、消除离线富化 N+1 查询、后台登录防爆破限流、热更新 API Token、并发同步防重入及 HACS 根目录结构适配；双架构镜像 `:1.0.0-rc.1` / `:v1.0.0-rc.1` / `:latest`。）
 
 1. 在 NAS Docker UI（如绿联 UGOS Pro / 群晖 Container Manager / Portainer）直接粘贴仓库的 [docker-compose.yml](docker-compose.yml)（或使用 `.env` + `docker compose pull && docker compose up -d`）：
    - 自动创建 `pgdata` 与 `grafana-data` 命名卷，无需挂载 `init-roles.sh` 或 `grafana/` 目录；
@@ -38,8 +38,8 @@
    printf 'k1:%s\n' "$(openssl rand -base64 32)"
    ```
 3. 启动后直接打开浏览器：
-   - **MiMate 管理台**：`http://<NAS_IP>:4000` → 在「账号健康状态」卡片里**直接用短信验证码免抓包登录小米账号**（自动注册虚拟设备、加密入库并后台回补历史数据）；在「系统设置」卡片按需配置 Bark、Webhook、MQTT、夜间免打扰与 Tier 1 开关（保存即热生效，敏感凭据 AES-256-GCM 加密存库）；
-   - **Grafana 看板**：`http://<NAS_IP>:3000` → 开箱即看全部 10 张预置看板。
+   - **MiMate 管理台**：`http://<NAS_IP>:4000` → 在「账号」页直接**扫码或短信验证码免抓包登录小米账号**（带虚拟设备防顶号、加密入库并后台回补历史）；在「设置」和「HA 集成」页按需配置 Bark、Webhook、MQTT、API Token、夜间免打扰与 Tier 1 开关（保存即热生效，敏感凭据 AES-256-GCM 加密存库）；
+   - **Grafana 看板**：`http://<NAS_IP>:3000` → 开箱即看全部 11 张预置看板。
 
 ---
 
@@ -75,7 +75,7 @@ make test
 
 ---
 
-## MCP 接入 / Read-Only MCP Server (12 Tools)
+## MCP 接入 / Read-Only MCP Server (16 Tools)
 
 本地 `stdio` 模式（零暴露端口，默认只读且**绝不唤醒车辆**）：
 
@@ -100,7 +100,7 @@ make test
 ./bin/mimate mcp --stdio --mock
 ```
 
-已注册 12 个只读 Tools：`list_vehicles`、`get_vehicle_status`、`query_trips`、`query_charges`、`get_efficiency_stats`、`get_parking_drain`、`get_footprint_summary`、`get_maintenance`、`list_home_chargers`、`get_ad_progress`、`query_vehicle_events`、`get_system_health`。
+已注册 16 个只读 Tools：`list_vehicles`、`get_vehicle_status`、`query_trips`、`query_charges`、`get_efficiency_stats`、`get_parking_drain`、`get_footprint_summary`、`get_maintenance`、`list_home_chargers`、`get_ad_progress`、`get_daily_ad`、`get_vehicle_care`、`get_vehicle_configs`、`get_monthly_report`、`query_vehicle_events`、`get_system_health`。
 
 ---
 

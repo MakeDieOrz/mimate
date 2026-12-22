@@ -1,7 +1,7 @@
-# MiMate v0.10.0 — TeslaMate-style minimal 3-container deployment:
+# MiMate v1.0 — TeslaMate-style minimal 3-container deployment:
 #   - postgres : internal network only; RO role mimate_grafana_ro is auto-created by mimate on startup
-#   - mimate   : non-root, read-only rootfs, cap_drop ALL, Web UI SMS login & hot-reloaded Settings
-#   - grafana  : pre-baked image with all 10 read-only dashboards & datasource provisioning
+#   - mimate   : non-root, read-only rootfs, cap_drop ALL, Web UI QR/SMS login & hot-reloaded Settings
+#   - grafana  : pre-baked image with all 11 bilingual read-only dashboards & datasource provisioning
 #
 # All optional runtime settings (Bark, Webhook, MQTT, Quiet Hours, Tier 1 switches, Grafana URL)
 # are configured in the Web Admin UI 「系统设置 (Settings)」 — encrypted in PostgreSQL, zero restart needed.

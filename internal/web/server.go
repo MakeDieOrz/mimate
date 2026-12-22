@@ -13,11 +13,13 @@ import (
 	"html/template"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mimate/mimate/internal/engine"
@@ -120,11 +122,32 @@ type Server struct {
 	mu          sync.Mutex
 	apiTokenVal string
 	sessions    map[string]sessionData
+
+	loginMu       sync.Mutex
+	loginAttempts map[string]loginAttemptBucket
+
+	syncRunning         atomic.Bool
+	backfillRunning     atomic.Bool
+	onlineEnrichRunning atomic.Bool
+
 	tileBaseURL string
 	tileClient  *http.Client
 	tileCacheMu sync.Mutex
 	tileCache   map[string]cachedTile
 }
+
+type loginAttemptBucket struct {
+	count     int
+	windowEnd time.Time
+}
+
+const (
+	maxLoginFailures = 8
+	loginRateWindow  = 5 * time.Minute
+	maxActiveSess    = 64
+	maxTileCacheSize = 128
+	maxRequestBytes  = 1 << 20
+)
 
 type cachedTile struct {
 	data      []byte
@@ -217,9 +240,19 @@ func (s *Server) apiToken() string {
 	return strings.TrimSpace(s.cfg.APIToken)
 }
 
-func (s *Server) requireAPIToken(next http.HandlerFunc) http.HandlerFunc {
+func (s *Server) wakeToken() string {
+	if wt := strings.TrimSpace(s.cfg.WakeToken); wt != "" {
+		return wt
+	}
+	return s.apiToken()
+}
+
+func (s *Server) requireTokenFunc(tokenFn func() string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		expectedToken := s.apiToken()
+		expectedToken := ""
+		if tokenFn != nil {
+			expectedToken = strings.TrimSpace(tokenFn())
+		}
 		if expectedToken == "" {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "API token not configured"})
 			return
@@ -232,6 +265,78 @@ func (s *Server) requireAPIToken(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+func (s *Server) requireAPIToken(next http.HandlerFunc) http.HandlerFunc {
+	return s.requireTokenFunc(s.apiToken, next)
+}
+
+func (s *Server) requireWakeToken(next http.HandlerFunc) http.HandlerFunc {
+	return s.requireTokenFunc(s.wakeToken, next)
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err == nil && host != "" {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
+}
+
+func (s *Server) isLoginRateLimited(ip string, now time.Time) bool {
+	if ip == "" {
+		return false
+	}
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	b, ok := s.loginAttempts[ip]
+	if !ok {
+		return false
+	}
+	if now.After(b.windowEnd) {
+		delete(s.loginAttempts, ip)
+		return false
+	}
+	return b.count >= maxLoginFailures
+}
+
+func (s *Server) recordLoginFailure(ip string, now time.Time) {
+	if ip == "" {
+		return
+	}
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	if s.loginAttempts == nil {
+		s.loginAttempts = make(map[string]loginAttemptBucket)
+	}
+	if len(s.loginAttempts) >= 256 {
+		for k, v := range s.loginAttempts {
+			if now.After(v.windowEnd) {
+				delete(s.loginAttempts, k)
+			}
+		}
+		if len(s.loginAttempts) >= 256 {
+			for k := range s.loginAttempts {
+				delete(s.loginAttempts, k)
+				break
+			}
+		}
+	}
+	b := s.loginAttempts[ip]
+	if b.windowEnd.IsZero() || now.After(b.windowEnd) {
+		b = loginAttemptBucket{count: 0, windowEnd: now.Add(loginRateWindow)}
+	}
+	b.count++
+	s.loginAttempts[ip] = b
+}
+
+func (s *Server) clearLoginFailures(ip string) {
+	if ip == "" {
+		return
+	}
+	s.loginMu.Lock()
+	delete(s.loginAttempts, ip)
+	s.loginMu.Unlock()
 }
 
 type sessionData struct {
@@ -385,8 +490,9 @@ func NewServer(cfg Config, q query.Querier, sched *engine.SleepSafeScheduler) (*
 		assetVer:    assetVer,
 		templates:   tpl,
 		mux:         http.NewServeMux(),
-		sessions:    make(map[string]sessionData),
-		tileBaseURL: "https://tile.openstreetmap.org",
+		sessions:      make(map[string]sessionData),
+		loginAttempts: make(map[string]loginAttemptBucket),
+		tileBaseURL:   "https://tile.openstreetmap.org",
 		tileClient:  &http.Client{Timeout: 10 * time.Second},
 		tileCache:   make(map[string]cachedTile),
 	}
@@ -436,6 +542,9 @@ func securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
+		if r.Body != nil && (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch) {
+			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -529,16 +638,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/events", s.requireAPIToken(s.handleEvents))
 	s.mux.HandleFunc("GET /api/v1/health", s.requireAPIToken(s.handleHealth))
 
-	// Sleep-safe wake-hint endpoint (uses dedicated WakeToken or falls back to APIToken only if configured separately).
-	wakeTok := s.cfg.WakeToken
-	if wakeTok == "" {
-		wakeTok = s.cfg.APIToken
-	}
-	s.mux.HandleFunc("POST /api/v1/vehicles/{id}/wake-hint", s.requireBearer(wakeTok, s.handleWakeHint))
+	// Sleep-safe wake-hint endpoint (uses dedicated WakeToken or falls back to dynamic APIToken).
+	s.mux.HandleFunc("POST /api/v1/vehicles/{id}/wake-hint", s.requireWakeToken(s.handleWakeHint))
 
-	// Optional Streamable HTTP MCP endpoint.
+	// Optional Streamable HTTP MCP endpoint (supports live hot-reloaded API Token).
 	if s.cfg.EnableHTTPMCP {
-		s.mux.Handle("POST /mcp", mcp.NewServer(s.querier).HTTPHandler(s.cfg.APIToken))
+		s.mux.Handle("POST /mcp", mcp.NewServer(s.querier).HTTPHandlerFunc(s.apiToken))
 	}
 }
 
@@ -572,9 +677,24 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ip := clientIP(r)
+	now := time.Now()
+	if s.isLoginRateLimited(ip, now) {
+		slog.Warn("admin_login_rate_limited", "module", "web")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_ = s.templates.ExecuteTemplate(w, "login.html", map[string]string{
+			"CSRFToken": csrfCookie.Value,
+			"AssetVer":  s.assetVer,
+			"Version":   s.cfg.Version,
+			"Error":     "登录尝试过于频繁，请 5 分钟后再试",
+		})
+		return
+	}
+
 	userOK := subtle.ConstantTimeCompare([]byte(r.FormValue("username")), []byte(s.cfg.AdminUser)) == 1
 	passOK := subtle.ConstantTimeCompare([]byte(r.FormValue("password")), []byte(s.cfg.AdminPassword)) == 1
 	if !userOK || !passOK {
+		s.recordLoginFailure(ip, now)
 		slog.Warn("admin_login_failed", "module", "web", "reason", "invalid_credentials")
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = s.templates.ExecuteTemplate(w, "login.html", map[string]string{
@@ -585,15 +705,34 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	s.clearLoginFailures(ip)
 	slog.Info("admin_login_ok", "module", "web")
 
 	sid := randomToken(32)
 	csrf := randomToken(24)
 	s.mu.Lock()
+	for k, v := range s.sessions {
+		if now.After(v.ExpiresAt) {
+			delete(s.sessions, k)
+		}
+	}
+	if len(s.sessions) >= maxActiveSess {
+		oldestKey := ""
+		var oldestExp time.Time
+		for k, v := range s.sessions {
+			if oldestKey == "" || v.ExpiresAt.Before(oldestExp) {
+				oldestKey = k
+				oldestExp = v.ExpiresAt
+			}
+		}
+		if oldestKey != "" {
+			delete(s.sessions, oldestKey)
+		}
+	}
 	s.sessions[sid] = sessionData{
 		Username:  s.cfg.AdminUser,
 		CSRFToken: csrf,
-		ExpiresAt: time.Now().Add(24 * time.Hour),
+		ExpiresAt: now.Add(24 * time.Hour),
 	}
 	s.mu.Unlock()
 
@@ -1354,14 +1493,14 @@ func (s *Server) handleAdminMapTile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.tileCacheMu.Lock()
-	if len(s.tileCache) >= 512 {
+	if len(s.tileCache) >= maxTileCacheSize {
 		// Evict expired entries first; if still full, drop an arbitrary key.
 		for k, v := range s.tileCache {
 			if now.After(v.expiresAt) {
 				delete(s.tileCache, k)
 			}
 		}
-		if len(s.tileCache) >= 512 {
+		if len(s.tileCache) >= maxTileCacheSize {
 			for k := range s.tileCache {
 				delete(s.tileCache, k)
 				break
@@ -1461,8 +1600,17 @@ func (s *Server) handleAdminSync(w http.ResponseWriter, r *http.Request) {
 		redirectMsg(w, r, "后台同步任务未启用")
 		return
 	}
+	if !s.syncRunning.CompareAndSwap(false, true) {
+		redirectMsg(w, r, "后台同步正在进行中，请稍候")
+		return
+	}
 	slog.Info("admin_manual_sync_triggered", "module", "web")
-	go s.onSync(context.Background())
+	go func() {
+		defer s.syncRunning.Store(false)
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		s.onSync(sctx)
+	}()
 	redirectMsg(w, r, "已触发一次云端历史同步（后台执行）")
 }
 
@@ -1474,8 +1622,17 @@ func (s *Server) handleAdminBackfill(w http.ResponseWriter, r *http.Request) {
 		redirectMsg(w, r, "后台完整回补任务未启用")
 		return
 	}
+	if !s.backfillRunning.CompareAndSwap(false, true) {
+		redirectMsg(w, r, "历史回补正在进行中，请稍候")
+		return
+	}
 	slog.Info("admin_manual_backfill_triggered", "module", "web")
-	go s.onBackfill(context.Background())
+	go func() {
+		defer s.backfillRunning.Store(false)
+		bctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		s.onBackfill(bctx)
+	}()
 	redirectMsg(w, r, "已触发完整历史回补（后台执行，可在「运行日志」查看进度）")
 }
 
@@ -1490,11 +1647,14 @@ func (s *Server) runEnrichmentFast(ctx context.Context) (storage.EnrichmentRepor
 		if err != nil {
 			return rep, err
 		}
-		go func() {
-			bctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			fe.EnrichAddressesOnline(bctx, 15)
-		}()
+		if s.onlineEnrichRunning.CompareAndSwap(false, true) {
+			go func() {
+				defer s.onlineEnrichRunning.Store(false)
+				bctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				fe.EnrichAddressesOnline(bctx, 15)
+			}()
+		}
 		return rep, nil
 	}
 	return s.admin.RecalculateEnrichment(ctx)

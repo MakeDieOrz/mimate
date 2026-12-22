@@ -16,7 +16,7 @@ import (
 const (
 	ProtocolVersion = "2024-11-05"
 	ServerName      = "mimate"
-	ServerVersion   = "0.17.0"
+	ServerVersion   = "1.0.0-rc.1"
 )
 
 // Server exposes strictly read-only, zero-wake MCP tools backed by query.Querier.
@@ -239,18 +239,28 @@ func (s *Server) ServeStdio(ctx context.Context, r io.Reader, w io.Writer) error
 	return scanner.Err()
 }
 
-// HTTPHandler returns a Streamable HTTP handler guarded by a required Bearer token.
+// HTTPHandler returns a Streamable HTTP handler guarded by a static Bearer token.
 func (s *Server) HTTPHandler(bearerToken string) http.Handler {
+	return s.HTTPHandlerFunc(func() string { return bearerToken })
+}
+
+// HTTPHandlerFunc returns a Streamable HTTP handler guarded by a dynamically evaluated
+// Bearer token function so token rotations take effect immediately without restart.
+func (s *Server) HTTPHandlerFunc(tokenFn func() string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
+		var bearerToken string
+		if tokenFn != nil {
+			bearerToken = strings.TrimSpace(tokenFn())
+		}
 		if bearerToken == "" {
 			http.Error(w, "MCP HTTP endpoint disabled (no token configured)", http.StatusServiceUnavailable)
 			return
 		}
-		auth := r.Header.Get("Authorization")
+		auth := strings.TrimSpace(r.Header.Get("Authorization"))
 		expected := "Bearer " + bearerToken
 		if subtle.ConstantTimeCompare([]byte(auth), []byte(expected)) != 1 {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)

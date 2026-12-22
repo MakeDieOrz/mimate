@@ -34,6 +34,9 @@ jobs:
       - name: Static build check
         run: CGO_ENABLED=0 go build -trimpath -o /tmp/mimate ./cmd/mimate
 
+      - name: Validate HACS Python syntax
+        run: python3 -m py_compile custom_components/mimate/*.py
+
   docker:
     name: Build & Push GHCR Image
     needs: test
