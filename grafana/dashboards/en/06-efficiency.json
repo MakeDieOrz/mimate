@@ -7,7 +7,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🚗 Overview",
+      "title": "Overview",
       "type": "link",
       "url": "/d/mimate-en-01-overview?var-vehicle_id=${vehicle_id}"
     },
@@ -16,7 +16,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🛣️ Drives",
+      "title": "Drives",
       "type": "link",
       "url": "/d/mimate-en-02-drives?var-vehicle_id=${vehicle_id}"
     },
@@ -25,7 +25,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⚡ Charging",
+      "title": "Charging",
       "type": "link",
       "url": "/d/mimate-en-04-charging?var-vehicle_id=${vehicle_id}"
     },
@@ -34,7 +34,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "📊 Efficiency",
+      "title": "Efficiency",
       "type": "link",
       "url": "/d/mimate-en-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
@@ -43,7 +43,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🔋 Battery",
+      "title": "Battery",
       "type": "link",
       "url": "/d/mimate-en-07-battery?var-vehicle_id=${vehicle_id}"
     },
@@ -52,7 +52,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🌙 Drain",
+      "title": "Drain",
       "type": "link",
       "url": "/d/mimate-en-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
@@ -61,7 +61,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🗺️ Footprint",
+      "title": "Footprint",
       "type": "link",
       "url": "/d/mimate-en-09-footprint?var-vehicle_id=${vehicle_id}"
     },
@@ -70,7 +70,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⏱️ Timeline/OTA",
+      "title": "Timeline/OTA",
       "type": "link",
       "url": "/d/mimate-en-11-timeline-ota?var-vehicle_id=${vehicle_id}"
     },
@@ -79,7 +79,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🩺 Health",
+      "title": "Health",
       "type": "link",
       "url": "/d/mimate-en-10-system-health"
     },
@@ -88,9 +88,27 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 中文",
+      "title": "中文",
       "type": "link",
       "url": "/d/mimate-06-efficiency?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "cog",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "Admin",
+      "type": "link",
+      "url": "http://127.0.0.1:4000"
+    },
+    {
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "GitHub",
+      "type": "link",
+      "url": "https://github.com/MakeDieOrz/mimate"
     }
   ],
   "panels": [
@@ -112,7 +130,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Lower values indicate higher efficiency",
+      "description": "Distance-weighted monthly kWh/100km",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -124,7 +142,8 @@
             "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
-            "showPoints": "never",
+            "pointSize": 4,
+            "showPoints": "auto",
             "spanNulls": true
           },
           "unit": " kWh/100km"
@@ -134,7 +153,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 3
+        "y": 1
       },
       "id": 5,
       "options": {
@@ -168,7 +187,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Official monthly stats when available, otherwise trip average",
+      "description": "Official monthly stats when available, otherwise energy-weighted trip share",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -249,7 +268,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 3
+        "y": 1
       },
       "id": 10,
       "options": {
@@ -282,7 +301,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Dual Y-axis: kWh/100km (left) \u0026 drive share % (right)",
+      "description": "Dual Y-axis: weighted kWh/100km (left) \u0026 drive share % (right)",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -353,7 +372,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 11
+        "y": 9
       },
       "id": 12,
       "options": {
@@ -374,7 +393,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT speed_band AS \"Speed Band\", ROUND(AVG(avg_consumption)::numeric, 1) AS \"kWh/100km\", ROUND(AVG(driving_energy_pct)::numeric, 1) AS \"Drive (%)\" FROM analytics.v_efficiency_correlation WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND speed_band IS NOT NULL GROUP BY speed_band_order, speed_band ORDER BY speed_band_order;",
+          "rawSql": "SELECT speed_band AS \"Speed Band\", ROUND((COALESCE((SUM(energy_used_kwh) FILTER (WHERE distance_km \u003e 0 AND energy_used_kwh \u003e 0) / NULLIF(SUM(distance_km) FILTER (WHERE distance_km \u003e 0 AND energy_used_kwh \u003e 0), 0)) * 100.0, AVG(avg_consumption)))::numeric, 1) AS \"kWh/100km\", ROUND(AVG(driving_energy_pct)::numeric, 1) AS \"Drive (%)\" FROM analytics.v_efficiency_correlation WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND speed_band IS NOT NULL GROUP BY speed_band_order, speed_band ORDER BY speed_band_order;",
           "refId": "A"
         }
       ],
@@ -386,7 +405,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Dual Y-axis: kWh/100km (left) \u0026 HVAC share % (right)",
+      "description": "Dual Y-axis: weighted kWh/100km (left) \u0026 HVAC share % (right)",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -457,7 +476,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 11
+        "y": 9
       },
       "id": 13,
       "options": {
@@ -478,7 +497,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT temp_band AS \"Outside Temp\", ROUND(AVG(avg_consumption)::numeric, 1) AS \"kWh/100km\", ROUND(AVG(temp_ctrl_energy_pct)::numeric, 1) AS \"HVAC (%)\" FROM analytics.v_efficiency_correlation WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND temp_band IS NOT NULL GROUP BY temp_band_order, temp_band ORDER BY temp_band_order;",
+          "rawSql": "SELECT temp_band AS \"Outside Temp\", ROUND((COALESCE((SUM(energy_used_kwh) FILTER (WHERE distance_km \u003e 0 AND energy_used_kwh \u003e 0) / NULLIF(SUM(distance_km) FILTER (WHERE distance_km \u003e 0 AND energy_used_kwh \u003e 0), 0)) * 100.0, AVG(avg_consumption)))::numeric, 1) AS \"kWh/100km\", ROUND(AVG(temp_ctrl_energy_pct)::numeric, 1) AS \"HVAC (%)\" FROM analytics.v_efficiency_correlation WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND temp_band IS NOT NULL GROUP BY temp_band_order, temp_band ORDER BY temp_band_order;",
           "refId": "A"
         }
       ],
@@ -491,11 +510,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 19
+        "y": 17
       },
       "id": 602,
       "panels": [],
-      "title": "🧭 Assisted Driving Statistics",
+      "title": "Assisted Driving Statistics",
       "type": "row"
     },
     {
@@ -518,7 +537,7 @@
         "h": 4,
         "w": 8,
         "x": 0,
-        "y": 20
+        "y": 18
       },
       "id": 2,
       "options": {
@@ -567,7 +586,7 @@
         "h": 4,
         "w": 8,
         "x": 8,
-        "y": 20
+        "y": 18
       },
       "id": 3,
       "options": {
@@ -616,7 +635,7 @@
         "h": 4,
         "w": 8,
         "x": 16,
-        "y": 20
+        "y": 18
       },
       "id": 4,
       "options": {
@@ -663,6 +682,7 @@
             "gradientMode": "none",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
+            "pointSize": 4,
             "showPoints": "never",
             "spanNulls": true
           },
@@ -745,7 +765,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 24
+        "y": 22
       },
       "id": 9,
       "options": {
@@ -771,7 +791,7 @@
           "refId": "A"
         }
       ],
-      "title": "Daily Assisted vs Manual Driving \u0026 AD Ratio (30d)",
+      "title": "Daily AD vs Manual Driving \u0026 Ratio",
       "type": "timeseries"
     },
     {
@@ -779,7 +799,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Official total vs assisted driving distance per month",
+      "description": "Monthly total vs assisted driving distance",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -797,7 +817,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 33
+        "y": 31
       },
       "id": 6,
       "options": {
@@ -905,7 +925,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 33
+        "y": 31
       },
       "id": 7,
       "options": {
@@ -1011,7 +1031,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 41
+        "y": 39
       },
       "id": 11,
       "options": {
@@ -1024,11 +1044,11 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT stat_date AS \"Date\", ROUND(total_mileage_km::numeric, 1) AS \"Total (km)\", ROUND(ad_mileage_km::numeric, 1) AS \"AD (km)\", ROUND(human_mileage_km::numeric, 1) AS \"Manual (km)\", ROUND(ad_mileage_pct::numeric, 1) AS \"AD Ratio (%)\" FROM analytics.v_daily_ad WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY stat_date DESC LIMIT 35;",
+          "rawSql": "SELECT stat_date AS \"Date\", ROUND(total_mileage_km::numeric, 1) AS \"Total (km)\", ROUND(ad_mileage_km::numeric, 1) AS \"AD (km)\", ROUND(human_mileage_km::numeric, 1) AS \"Manual (km)\", ROUND(ad_mileage_pct::numeric, 1) AS \"AD Ratio (%)\" FROM analytics.v_daily_ad WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(day_ts) ORDER BY stat_date DESC LIMIT 90;",
           "refId": "A"
         }
       ],
-      "title": "Daily Assisted Driving (30d)",
+      "title": "Daily Assisted Driving",
       "type": "table"
     },
     {
@@ -1049,7 +1069,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 41
+        "y": 39
       },
       "id": 8,
       "options": {

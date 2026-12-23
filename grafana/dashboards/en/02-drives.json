@@ -7,7 +7,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🚗 Overview",
+      "title": "Overview",
       "type": "link",
       "url": "/d/mimate-en-01-overview?var-vehicle_id=${vehicle_id}"
     },
@@ -16,7 +16,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🛣️ Drives",
+      "title": "Drives",
       "type": "link",
       "url": "/d/mimate-en-02-drives?var-vehicle_id=${vehicle_id}"
     },
@@ -25,7 +25,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⚡ Charging",
+      "title": "Charging",
       "type": "link",
       "url": "/d/mimate-en-04-charging?var-vehicle_id=${vehicle_id}"
     },
@@ -34,7 +34,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "📊 Efficiency",
+      "title": "Efficiency",
       "type": "link",
       "url": "/d/mimate-en-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
@@ -43,7 +43,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🔋 Battery",
+      "title": "Battery",
       "type": "link",
       "url": "/d/mimate-en-07-battery?var-vehicle_id=${vehicle_id}"
     },
@@ -52,7 +52,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🌙 Drain",
+      "title": "Drain",
       "type": "link",
       "url": "/d/mimate-en-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
@@ -61,7 +61,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🗺️ Footprint",
+      "title": "Footprint",
       "type": "link",
       "url": "/d/mimate-en-09-footprint?var-vehicle_id=${vehicle_id}"
     },
@@ -70,7 +70,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⏱️ Timeline/OTA",
+      "title": "Timeline/OTA",
       "type": "link",
       "url": "/d/mimate-en-11-timeline-ota?var-vehicle_id=${vehicle_id}"
     },
@@ -79,7 +79,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🩺 Health",
+      "title": "Health",
       "type": "link",
       "url": "/d/mimate-en-10-system-health"
     },
@@ -88,9 +88,27 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 中文",
+      "title": "中文",
       "type": "link",
       "url": "/d/mimate-02-drives?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "cog",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "Admin",
+      "type": "link",
+      "url": "http://127.0.0.1:4000"
+    },
+    {
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "GitHub",
+      "type": "link",
+      "url": "https://github.com/MakeDieOrz/mimate"
     }
   ],
   "panels": [
@@ -126,7 +144,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 3
+        "y": 1
       },
       "id": 2,
       "options": {
@@ -176,7 +194,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 3
+        "y": 1
       },
       "id": 3,
       "options": {
@@ -211,7 +229,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Mean kWh/100km",
+      "description": "Distance-weighted kWh/100km",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -246,7 +264,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 3
+        "y": 1
       },
       "id": 4,
       "options": {
@@ -269,7 +287,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT ROUND(AVG(avg_consumption)::numeric, 2) AS \"Avg\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND avg_consumption IS NOT NULL;",
+          "rawSql": "SELECT ROUND((COALESCE((SUM(energy_used_kwh) FILTER (WHERE distance_km \u003e 0 AND energy_used_kwh \u003e 0) / NULLIF(SUM(distance_km) FILTER (WHERE distance_km \u003e 0 AND energy_used_kwh \u003e 0), 0)) * 100.0, AVG(avg_consumption) FILTER (WHERE avg_consumption IS NOT NULL)))::numeric, 2) AS \"Avg\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at);",
           "refId": "A"
         }
       ],
@@ -296,7 +314,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 3
+        "y": 1
       },
       "id": 5,
       "options": {
@@ -331,7 +349,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "",
+      "description": "Daily distance (left) and distance-weighted kWh/100km (right)",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -343,6 +361,7 @@
             "gradientMode": "none",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
+            "pointSize": 4,
             "showPoints": "never",
             "spanNulls": true
           },
@@ -413,7 +432,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 7
+        "y": 5
       },
       "id": 6,
       "options": {
@@ -435,7 +454,7 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS \"Distance (km)\", ROUND(AVG(avg_consumption) FILTER (WHERE avg_consumption IS NOT NULL)::numeric, 1) AS \"Avg kWh/100km\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;",
+          "rawSql": "SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS \"Distance (km)\", ROUND((COALESCE((SUM(energy_used_kwh) FILTER (WHERE distance_km \u003e 0 AND energy_used_kwh \u003e 0) / NULLIF(SUM(distance_km) FILTER (WHERE distance_km \u003e 0 AND energy_used_kwh \u003e 0), 0)) * 100.0, AVG(avg_consumption) FILTER (WHERE avg_consumption IS NOT NULL)))::numeric, 1) AS \"Avg kWh/100km\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;",
           "refId": "A"
         }
       ],
@@ -448,7 +467,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 15
+        "y": 13
       },
       "id": 202,
       "panels": [],
@@ -568,7 +587,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 16
+        "y": 14
       },
       "id": 8,
       "options": {
@@ -597,7 +616,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "",
+      "description": "Mon-Sun total distance and distance-weighted kWh/100km",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -664,7 +683,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 16
+        "y": 14
       },
       "id": 9,
       "options": {
@@ -685,7 +704,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT CASE dow_num WHEN 1 THEN 'Mon' WHEN 2 THEN 'Tue' WHEN 3 THEN 'Wed' WHEN 4 THEN 'Thu' WHEN 5 THEN 'Fri' WHEN 6 THEN 'Sat' ELSE 'Sun' END AS \"Day\", ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS \"Distance (km)\", ROUND(COALESCE(AVG(avg_consumption), 0)::numeric, 1) AS \"kWh/100km\" FROM analytics.v_drive_time_stats WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY dow_num ORDER BY dow_num;",
+          "rawSql": "WITH dows AS (SELECT generate_series(1, 7) AS dow_num), agg AS (SELECT dow_num, ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS dist_km, ROUND((COALESCE((SUM(energy_used_kwh) FILTER (WHERE distance_km \u003e 0 AND energy_used_kwh \u003e 0) / NULLIF(SUM(distance_km) FILTER (WHERE distance_km \u003e 0 AND energy_used_kwh \u003e 0), 0)) * 100.0, AVG(avg_consumption) FILTER (WHERE avg_consumption IS NOT NULL)))::numeric, 1) AS avg_cons FROM analytics.v_drive_time_stats WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY dow_num) SELECT CASE dows.dow_num WHEN 1 THEN 'Mon' WHEN 2 THEN 'Tue' WHEN 3 THEN 'Wed' WHEN 4 THEN 'Thu' WHEN 5 THEN 'Fri' WHEN 6 THEN 'Sat' ELSE 'Sun' END AS \"Day\", COALESCE(agg.dist_km, 0) AS \"Distance (km)\", agg.avg_cons AS \"kWh/100km\" FROM dows LEFT JOIN agg ON agg.dow_num = dows.dow_num ORDER BY dows.dow_num;",
           "refId": "A"
         }
       ],
@@ -798,7 +817,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 24
+        "y": 22
       },
       "id": 10,
       "options": {
@@ -811,7 +830,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", started_at AS \"Started At\", distance_km AS \"Distance (km)\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\", avg_consumption AS \"kWh/100km\", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_city, ''), '-') AS \"Start\", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_city, ''), '-') AS \"End\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND distance_km IS NOT NULL ORDER BY distance_km DESC LIMIT 10;",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"Started At\", distance_km AS \"Distance (km)\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\", avg_consumption AS \"kWh/100km\", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_district, ''), NULLIF(start_city, ''), '-') AS \"Start\", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_district, ''), NULLIF(end_city, ''), '-') AS \"End\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND distance_km IS NOT NULL ORDER BY distance_km DESC LIMIT 10;",
           "refId": "A"
         }
       ],
@@ -824,11 +843,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 31
+        "y": 29
       },
       "id": 203,
       "panels": [],
-      "title": "📋 Recent Drives Log",
+      "title": "Recent Drives Log",
       "type": "row"
     },
     {
@@ -973,7 +992,7 @@
         "h": 11,
         "w": 24,
         "x": 0,
-        "y": 32
+        "y": 30
       },
       "id": 7,
       "options": {

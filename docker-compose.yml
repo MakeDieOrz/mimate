@@ -82,6 +82,8 @@ services:
       GRAFANA_DB_USER: ${GRAFANA_DB_USER:-mimate_grafana_ro}
       GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-mimate}
+      # Grafana 顶部「管理后台」链接跳转地址（通过反向代理或 LAN 访问时请同步修改）。
+      MIMATE_ADMIN_URL: ${MIMATE_ADMIN_URL:-http://127.0.0.1:4000}
     volumes:
       - grafana-data:/var/lib/grafana
     depends_on:

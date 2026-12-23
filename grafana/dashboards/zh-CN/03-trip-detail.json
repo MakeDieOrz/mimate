@@ -7,7 +7,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🚗 总览",
+      "title": "总览",
       "type": "link",
       "url": "/d/mimate-01-overview?var-vehicle_id=${vehicle_id}"
     },
@@ -16,7 +16,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🛣️ 行程",
+      "title": "行程",
       "type": "link",
       "url": "/d/mimate-02-drives?var-vehicle_id=${vehicle_id}"
     },
@@ -25,7 +25,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⚡ 充电",
+      "title": "充电",
       "type": "link",
       "url": "/d/mimate-04-charging?var-vehicle_id=${vehicle_id}"
     },
@@ -34,7 +34,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "📊 能耗",
+      "title": "能耗",
       "type": "link",
       "url": "/d/mimate-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
@@ -43,7 +43,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🔋 电池",
+      "title": "电池",
       "type": "link",
       "url": "/d/mimate-07-battery?var-vehicle_id=${vehicle_id}"
     },
@@ -52,7 +52,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🌙 掉电",
+      "title": "掉电",
       "type": "link",
       "url": "/d/mimate-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
@@ -61,7 +61,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🗺️ 足迹",
+      "title": "足迹",
       "type": "link",
       "url": "/d/mimate-09-footprint?var-vehicle_id=${vehicle_id}"
     },
@@ -70,7 +70,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⏱️ 时间/OTA",
+      "title": "时间/OTA",
       "type": "link",
       "url": "/d/mimate-11-timeline-ota?var-vehicle_id=${vehicle_id}"
     },
@@ -79,7 +79,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🩺 健康",
+      "title": "健康",
       "type": "link",
       "url": "/d/mimate-10-system-health"
     },
@@ -88,9 +88,27 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 EN",
+      "title": "EN",
       "type": "link",
       "url": "/d/mimate-en-03-trip-detail?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "cog",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "管理后台",
+      "type": "link",
+      "url": "http://127.0.0.1:4000"
+    },
+    {
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "GitHub",
+      "type": "link",
+      "url": "https://github.com/MakeDieOrz/mimate"
     }
   ],
   "panels": [
@@ -163,7 +181,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 2
+        "y": 0
       },
       "id": 3,
       "options": {
@@ -233,7 +251,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 2
+        "y": 0
       },
       "id": 4,
       "options": {
@@ -283,7 +301,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 2
+        "y": 0
       },
       "id": 5,
       "options": {
@@ -319,11 +337,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 6
+        "y": 4
       },
       "id": 301,
       "panels": [],
-      "title": "🗺️ 轨迹、能耗构成与驾驶评分",
+      "title": "轨迹、能耗构成与驾驶评分",
       "type": "row"
     },
     {
@@ -336,7 +354,7 @@
         "h": 12,
         "w": 12,
         "x": 0,
-        "y": 7
+        "y": 5
       },
       "id": 7,
       "options": {
@@ -363,7 +381,7 @@
                 },
                 "opacity": 0.85,
                 "size": {
-                  "fixed": 3
+                  "fixed": 4
                 }
               }
             },
@@ -380,12 +398,11 @@
               "showLegend": false,
               "style": {
                 "color": {
-                  "field": "车速(km/h)",
-                  "fixed": "green"
+                  "fixed": "blue"
                 },
-                "opacity": 0.9,
+                "opacity": 0.45,
                 "size": {
-                  "fixed": 6
+                  "fixed": 3
                 },
                 "symbol": {
                   "fixed": "img/icons/marker/circle.svg",
@@ -398,7 +415,7 @@
               "longitude": "longitude",
               "mode": "coords"
             },
-            "name": "轨迹点(车速)",
+            "name": "轨迹点",
             "type": "markers"
           }
         ],
@@ -505,7 +522,7 @@
         "h": 6,
         "w": 12,
         "x": 12,
-        "y": 7
+        "y": 5
       },
       "id": 9,
       "options": {
@@ -578,7 +595,7 @@
         "h": 6,
         "w": 12,
         "x": 12,
-        "y": 13
+        "y": 11
       },
       "id": 10,
       "options": {
@@ -610,11 +627,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 19
+        "y": 17
       },
       "id": 302,
       "panels": [],
-      "title": "📋 行程摘要与实时曲线",
+      "title": "行程摘要与实时曲线",
       "type": "row"
     },
     {
@@ -709,7 +726,7 @@
         "h": 4,
         "w": 24,
         "x": 0,
-        "y": 20
+        "y": 18
       },
       "id": 6,
       "options": {
@@ -746,7 +763,8 @@
             "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
-            "showPoints": "never",
+            "pointSize": 4,
+            "showPoints": "auto",
             "spanNulls": true
           },
           "unit": "velocitykmh"
@@ -782,7 +800,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 24
+        "y": 22
       },
       "id": 8,
       "options": {

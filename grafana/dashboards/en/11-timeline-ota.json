@@ -7,7 +7,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🚗 Overview",
+      "title": "Overview",
       "type": "link",
       "url": "/d/mimate-en-01-overview?var-vehicle_id=${vehicle_id}"
     },
@@ -16,7 +16,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🛣️ Drives",
+      "title": "Drives",
       "type": "link",
       "url": "/d/mimate-en-02-drives?var-vehicle_id=${vehicle_id}"
     },
@@ -25,7 +25,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⚡ Charging",
+      "title": "Charging",
       "type": "link",
       "url": "/d/mimate-en-04-charging?var-vehicle_id=${vehicle_id}"
     },
@@ -34,7 +34,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "📊 Efficiency",
+      "title": "Efficiency",
       "type": "link",
       "url": "/d/mimate-en-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
@@ -43,7 +43,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🔋 Battery",
+      "title": "Battery",
       "type": "link",
       "url": "/d/mimate-en-07-battery?var-vehicle_id=${vehicle_id}"
     },
@@ -52,7 +52,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🌙 Drain",
+      "title": "Drain",
       "type": "link",
       "url": "/d/mimate-en-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
@@ -61,7 +61,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🗺️ Footprint",
+      "title": "Footprint",
       "type": "link",
       "url": "/d/mimate-en-09-footprint?var-vehicle_id=${vehicle_id}"
     },
@@ -70,7 +70,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⏱️ Timeline/OTA",
+      "title": "Timeline/OTA",
       "type": "link",
       "url": "/d/mimate-en-11-timeline-ota?var-vehicle_id=${vehicle_id}"
     },
@@ -79,7 +79,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🩺 Health",
+      "title": "Health",
       "type": "link",
       "url": "/d/mimate-en-10-system-health"
     },
@@ -88,9 +88,27 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 中文",
+      "title": "中文",
       "type": "link",
       "url": "/d/mimate-11-timeline-ota?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "cog",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "Admin",
+      "type": "link",
+      "url": "http://127.0.0.1:4000"
+    },
+    {
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "GitHub",
+      "type": "link",
+      "url": "https://github.com/MakeDieOrz/mimate"
     }
   ],
   "panels": [
@@ -175,7 +193,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 3
+        "y": 1
       },
       "id": 2,
       "options": {
@@ -194,7 +212,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT started_at AS time, collector_state AS \"State\" FROM analytics.v_state_timeline WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at;",
+          "rawSql": "SELECT GREATEST(started_at, $__timeFrom()) AS time, collector_state AS \"State\" FROM analytics.v_state_timeline WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND started_at \u003c= $__timeTo() AND ended_at \u003e= $__timeFrom() ORDER BY started_at;",
           "refId": "A"
         }
       ],
@@ -235,7 +253,7 @@
             "properties": [
               {
                 "id": "custom.width",
-                "value": 85
+                "value": 72
               }
             ]
           },
@@ -293,7 +311,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 9
+        "y": 7
       },
       "id": 3,
       "options": {
@@ -306,7 +324,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT started_at AS \"Started At\", CASE event_type WHEN 'drive' THEN '🚗 Drive' ELSE '⚡ Charge' END AS \"Type\", detail_id AS \"ID\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\", ROUND(distance_km::numeric, 1) AS \"Distance (km)\", ROUND(energy_kwh::numeric, 2) AS \"Energy (kWh)\", ROUND(cost_rmb::numeric, 2) AS \"Cost (CNY)\", summary AS \"Route / Place\" FROM analytics.v_timeline WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 60;",
+          "rawSql": "SELECT started_at AS \"Started At\", CASE event_type WHEN 'drive' THEN 'Drive' ELSE 'Charge' END AS \"Type\", detail_id AS \"ID\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\", ROUND(distance_km::numeric, 1) AS \"Distance (km)\", ROUND(energy_kwh::numeric, 2) AS \"Energy (kWh)\", ROUND(cost_rmb::numeric, 2) AS \"Cost (CNY)\", summary AS \"Route / Place\" FROM analytics.v_timeline WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 60;",
           "refId": "A"
         }
       ],
@@ -319,7 +337,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 19
+        "y": 17
       },
       "id": 1102,
       "panels": [],
@@ -345,7 +363,7 @@
         "h": 4,
         "w": 8,
         "x": 0,
-        "y": 20
+        "y": 18
       },
       "id": 4,
       "options": {
@@ -394,7 +412,7 @@
         "h": 4,
         "w": 8,
         "x": 8,
-        "y": 20
+        "y": 18
       },
       "id": 5,
       "options": {
@@ -444,7 +462,7 @@
         "h": 4,
         "w": 8,
         "x": 16,
-        "y": 20
+        "y": 18
       },
       "id": 6,
       "options": {
@@ -550,7 +568,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 24
+        "y": 22
       },
       "id": 7,
       "options": {
@@ -571,7 +589,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT version AS \"Version\", ROUND(COALESCE(avg_kwh_per_100km, 0)::numeric, 1) AS \"kWh/100km\", ROUND(COALESCE(ad_ratio_pct, 0)::numeric, 1) AS \"AD (%)\" FROM analytics.v_software_updates WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY detected_at ASC;",
+          "rawSql": "SELECT version AS \"Version\", ROUND(avg_kwh_per_100km::numeric, 1) AS \"kWh/100km\", ROUND(COALESCE(ad_ratio_pct, 0)::numeric, 1) AS \"AD (%)\" FROM analytics.v_software_updates WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY detected_at ASC;",
           "refId": "A"
         }
       ],
@@ -658,7 +676,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 24
+        "y": 22
       },
       "id": 8,
       "options": {
@@ -684,7 +702,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 32
+        "y": 30
       },
       "id": 1103,
       "panels": [],
@@ -708,7 +726,8 @@
             "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
-            "showPoints": "never",
+            "pointSize": 4,
+            "showPoints": "auto",
             "spanNulls": true
           },
           "unit": " km"
@@ -718,7 +737,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 33
+        "y": 31
       },
       "id": 9,
       "options": {

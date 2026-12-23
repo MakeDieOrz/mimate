@@ -7,7 +7,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🚗 总览",
+      "title": "总览",
       "type": "link",
       "url": "/d/mimate-01-overview?var-vehicle_id=${vehicle_id}"
     },
@@ -16,7 +16,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🛣️ 行程",
+      "title": "行程",
       "type": "link",
       "url": "/d/mimate-02-drives?var-vehicle_id=${vehicle_id}"
     },
@@ -25,7 +25,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⚡ 充电",
+      "title": "充电",
       "type": "link",
       "url": "/d/mimate-04-charging?var-vehicle_id=${vehicle_id}"
     },
@@ -34,7 +34,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "📊 能耗",
+      "title": "能耗",
       "type": "link",
       "url": "/d/mimate-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
@@ -43,7 +43,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🔋 电池",
+      "title": "电池",
       "type": "link",
       "url": "/d/mimate-07-battery?var-vehicle_id=${vehicle_id}"
     },
@@ -52,7 +52,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🌙 掉电",
+      "title": "掉电",
       "type": "link",
       "url": "/d/mimate-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
@@ -61,7 +61,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🗺️ 足迹",
+      "title": "足迹",
       "type": "link",
       "url": "/d/mimate-09-footprint?var-vehicle_id=${vehicle_id}"
     },
@@ -70,7 +70,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⏱️ 时间/OTA",
+      "title": "时间/OTA",
       "type": "link",
       "url": "/d/mimate-11-timeline-ota?var-vehicle_id=${vehicle_id}"
     },
@@ -79,7 +79,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🩺 健康",
+      "title": "健康",
       "type": "link",
       "url": "/d/mimate-10-system-health"
     },
@@ -88,9 +88,27 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 EN",
+      "title": "EN",
       "type": "link",
       "url": "/d/mimate-en-02-drives?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "cog",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "管理后台",
+      "type": "link",
+      "url": "http://127.0.0.1:4000"
+    },
+    {
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "GitHub",
+      "type": "link",
+      "url": "https://github.com/MakeDieOrz/mimate"
     }
   ],
   "panels": [
@@ -126,7 +144,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 3
+        "y": 1
       },
       "id": 2,
       "options": {
@@ -176,7 +194,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 3
+        "y": 1
       },
       "id": 3,
       "options": {
@@ -211,7 +229,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "有效行程的平均百公里电耗",
+      "description": "按里程加权的百公里电耗",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -246,7 +264,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 3
+        "y": 1
       },
       "id": 4,
       "options": {
@@ -269,7 +287,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT ROUND(AVG(avg_consumption)::numeric, 2) AS \"Avg\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND avg_consumption IS NOT NULL;",
+          "rawSql": "SELECT ROUND((COALESCE((SUM(energy_used_kwh) FILTER (WHERE distance_km \u003e 0 AND energy_used_kwh \u003e 0) / NULLIF(SUM(distance_km) FILTER (WHERE distance_km \u003e 0 AND energy_used_kwh \u003e 0), 0)) * 100.0, AVG(avg_consumption) FILTER (WHERE avg_consumption IS NOT NULL)))::numeric, 2) AS \"Avg\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at);",
           "refId": "A"
         }
       ],
@@ -296,7 +314,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 3
+        "y": 1
       },
       "id": 5,
       "options": {
@@ -331,7 +349,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "",
+      "description": "左轴日行驶里程，右轴按里程加权的百公里电耗",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -343,6 +361,7 @@
             "gradientMode": "none",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
+            "pointSize": 4,
             "showPoints": "never",
             "spanNulls": true
           },
@@ -413,7 +432,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 7
+        "y": 5
       },
       "id": 6,
       "options": {
@@ -435,7 +454,7 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS \"日里程(km)\", ROUND(AVG(avg_consumption) FILTER (WHERE avg_consumption IS NOT NULL)::numeric, 1) AS \"日均电耗\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;",
+          "rawSql": "SELECT date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai' AS time, ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS \"日里程(km)\", ROUND((COALESCE((SUM(energy_used_kwh) FILTER (WHERE distance_km \u003e 0 AND energy_used_kwh \u003e 0) / NULLIF(SUM(distance_km) FILTER (WHERE distance_km \u003e 0 AND energy_used_kwh \u003e 0), 0)) * 100.0, AVG(avg_consumption) FILTER (WHERE avg_consumption IS NOT NULL)))::numeric, 1) AS \"日均电耗\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY 1 ORDER BY 1;",
           "refId": "A"
         }
       ],
@@ -448,7 +467,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 15
+        "y": 13
       },
       "id": 202,
       "panels": [],
@@ -568,7 +587,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 16
+        "y": 14
       },
       "id": 8,
       "options": {
@@ -597,7 +616,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "",
+      "description": "按周一至周日汇总里程与里程加权电耗",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -664,7 +683,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 16
+        "y": 14
       },
       "id": 9,
       "options": {
@@ -685,7 +704,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT CASE dow_num WHEN 1 THEN '周一' WHEN 2 THEN '周二' WHEN 3 THEN '周三' WHEN 4 THEN '周四' WHEN 5 THEN '周五' WHEN 6 THEN '周六' ELSE '周日' END AS \"星期\", ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS \"里程(km)\", ROUND(COALESCE(AVG(avg_consumption), 0)::numeric, 1) AS \"电耗\" FROM analytics.v_drive_time_stats WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY dow_num ORDER BY dow_num;",
+          "rawSql": "WITH dows AS (SELECT generate_series(1, 7) AS dow_num), agg AS (SELECT dow_num, ROUND(COALESCE(SUM(distance_km), 0)::numeric, 1) AS dist_km, ROUND((COALESCE((SUM(energy_used_kwh) FILTER (WHERE distance_km \u003e 0 AND energy_used_kwh \u003e 0) / NULLIF(SUM(distance_km) FILTER (WHERE distance_km \u003e 0 AND energy_used_kwh \u003e 0), 0)) * 100.0, AVG(avg_consumption) FILTER (WHERE avg_consumption IS NOT NULL)))::numeric, 1) AS avg_cons FROM analytics.v_drive_time_stats WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) GROUP BY dow_num) SELECT CASE dows.dow_num WHEN 1 THEN '周一' WHEN 2 THEN '周二' WHEN 3 THEN '周三' WHEN 4 THEN '周四' WHEN 5 THEN '周五' WHEN 6 THEN '周六' ELSE '周日' END AS \"星期\", COALESCE(agg.dist_km, 0) AS \"里程(km)\", agg.avg_cons AS \"电耗\" FROM dows LEFT JOIN agg ON agg.dow_num = dows.dow_num ORDER BY dows.dow_num;",
           "refId": "A"
         }
       ],
@@ -798,7 +817,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 24
+        "y": 22
       },
       "id": 10,
       "options": {
@@ -811,7 +830,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", started_at AS \"开始时间\", distance_km AS \"里程(km)\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"时长\", avg_consumption AS \"电耗(kWh/100km)\", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_city, ''), '-') AS \"起点\", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_city, ''), '-') AS \"终点\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND distance_km IS NOT NULL ORDER BY distance_km DESC LIMIT 10;",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"开始时间\", distance_km AS \"里程(km)\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"时长\", avg_consumption AS \"电耗(kWh/100km)\", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_district, ''), NULLIF(start_city, ''), '-') AS \"起点\", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_district, ''), NULLIF(end_city, ''), '-') AS \"终点\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND distance_km IS NOT NULL ORDER BY distance_km DESC LIMIT 10;",
           "refId": "A"
         }
       ],
@@ -824,11 +843,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 31
+        "y": 29
       },
       "id": 203,
       "panels": [],
-      "title": "📋 最近行程明细",
+      "title": "最近行程明细",
       "type": "row"
     },
     {
@@ -973,7 +992,7 @@
         "h": 11,
         "w": 24,
         "x": 0,
-        "y": 32
+        "y": 30
       },
       "id": 7,
       "options": {

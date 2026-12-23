@@ -46,8 +46,8 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 			uids[d.UID] = p
 			loaded[p] = d
 
-			if len(d.Links) != 10 {
-				t.Fatalf("expected 10 single-row navigation links in %s, got %d", p, len(d.Links))
+			if len(d.Links) != 12 {
+				t.Fatalf("expected 12 navigation links (9 dashboards + lang + Admin + GitHub) in %s, got %d", p, len(d.Links))
 			}
 
 			rawStr := string(raw)
@@ -100,6 +100,31 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 				}
 				if spec.Slug == "09-footprint" && !strings.Contains(rawStr, "v_footprint_heatmap") {
 					t.Fatalf("09-footprint in %s must query analytics.v_footprint_heatmap", p)
+				}
+				if spec.Slug == "09-footprint" && panel["id"] == float64(5) {
+					if !strings.Contains(rawStr, "GROUP BY city") {
+						t.Fatalf("09-footprint city chart in %s must aggregate with GROUP BY city", p)
+					}
+				}
+				if spec.Slug == "09-footprint" && panel["id"] == float64(6) {
+					if !strings.Contains(rawStr, "vehicle_id IS NULL OR") {
+						t.Fatalf("09-footprint events table in %s must include account-level messages (vehicle_id IS NULL)", p)
+					}
+				}
+				if spec.Slug == "02-drives" && panel["id"] == float64(4) {
+					if !strings.Contains(rawStr, "SUM(energy_used_kwh)") {
+						t.Fatalf("02-drives avg consumption in %s must be distance-weighted using energy_used_kwh", p)
+					}
+				}
+				if spec.Slug == "08-parking-drain" && panel["id"] == float64(5) {
+					if !strings.Contains(rawStr, "SUM(soc_lost_pct)") {
+						t.Fatalf("08-parking-drain drain table in %s must be duration-weighted using SUM(soc_lost_pct)", p)
+					}
+				}
+				if spec.Slug == "11-timeline-ota" && panel["id"] == float64(2) {
+					if !strings.Contains(rawStr, "GREATEST(started_at, $__timeFrom())") {
+						t.Fatalf("11-timeline-ota state timeline in %s must clamp overlapping intervals with GREATEST(started_at, $__timeFrom())", p)
+					}
 				}
 				if spec.Slug == "01-overview" && !strings.Contains(rawStr, "v_service_reminders") {
 					t.Fatalf("01-overview in %s must query analytics.v_service_reminders", p)
@@ -199,13 +224,74 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 			if strings.Contains(strings.ToLower(string(raw)), "carto") {
 				t.Fatalf("dashboard %s must not reference CARTO basemap", p)
 			}
+
+			// Verify 2D grid bounds, no overlapping panels, and no split KPI row (y=0 vs y=2).
+			type rect struct {
+				id, x, y, w, h int
+			}
+			var rects []rect
+			hasY0Stat := false
+			hasY2Stat := false
+			for _, panel := range d.Panels {
+				gp, ok := panel["gridPos"].(map[string]interface{})
+				if !ok {
+					t.Fatalf("panel %v missing gridPos in %s", panel["id"], p)
+				}
+				x := int(gp["x"].(float64))
+				y := int(gp["y"].(float64))
+				w := int(gp["w"].(float64))
+				h := int(gp["h"].(float64))
+				id := int(panel["id"].(float64))
+				if x < 0 || y < 0 || w <= 0 || h <= 0 || x+w > 24 {
+					t.Fatalf("invalid gridPos (%d,%d,%d,%d) for panel %d in %s", x, y, w, h, id, p)
+				}
+				if panel["type"] == "stat" || panel["type"] == "gauge" {
+					if y == 0 {
+						hasY0Stat = true
+					}
+					if y == 2 {
+						hasY2Stat = true
+					}
+				}
+				cur := rect{id: id, x: x, y: y, w: w, h: h}
+				for _, prev := range rects {
+					xOverlap := cur.x < prev.x+prev.w && prev.x < cur.x+cur.w
+					yOverlap := cur.y < prev.y+prev.h && prev.y < cur.y+cur.h
+					if xOverlap && yOverlap {
+						t.Fatalf("overlapping panels %d (%d,%d,%d,%d) and %d (%d,%d,%d,%d) in %s",
+							prev.id, prev.x, prev.y, prev.w, prev.h,
+							cur.id, cur.x, cur.y, cur.w, cur.h, p)
+					}
+				}
+				rects = append(rects, cur)
+			}
+			if hasY0Stat && hasY2Stat {
+				t.Fatalf("dashboard %s has misaligned KPI row split between y=0 and y=2", p)
+			}
 		}
 	}
 
-	// Verify every /d/<uid> link and dataLink points to an existing dashboard UID.
+	// Verify every /d/<uid> link and external Admin/GitHub link.
 	for p, d := range loaded {
+		hasAdmin := false
+		hasGitHub := false
 		for _, lnk := range d.Links {
-			if u, ok := lnk["url"].(string); ok && u != "" {
+			u, _ := lnk["url"].(string)
+			switch u {
+			case defaultAdminURL:
+				hasAdmin = true
+				if lnk["targetBlank"] != true {
+					t.Fatalf("Admin link in %s must set targetBlank=true", p)
+				}
+				continue
+			case githubRepoURL:
+				hasGitHub = true
+				if lnk["targetBlank"] != true {
+					t.Fatalf("GitHub link in %s must set targetBlank=true", p)
+				}
+				continue
+			}
+			if u != "" {
 				m := linkTargetRe.FindStringSubmatch(u)
 				if len(m) != 2 {
 					t.Fatalf("unexpected link URL %q in %s", u, p)
@@ -213,7 +299,13 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 				if _, exists := uids[m[1]]; !exists {
 					t.Fatalf("link in %s points to unknown dashboard UID %q", p, m[1])
 				}
+				if strings.Contains(p, "10-system-health.json") && lnk["icon"] == "globe" && strings.Contains(u, "vehicle_id") {
+					t.Fatalf("10-system-health language switch link in %s must not pass vehicle_id: %s", p, u)
+				}
 			}
+		}
+		if !hasAdmin || !hasGitHub {
+			t.Fatalf("dashboard %s must include both Admin (%s) and GitHub (%s) links", p, defaultAdminURL, githubRepoURL)
 		}
 		raw, _ := os.ReadFile(p)
 		for _, m := range linkTargetRe.FindAllStringSubmatch(string(raw), -1) {
@@ -256,5 +348,17 @@ func TestGrafanaDashboardsOutsideDataVolume(t *testing.T) {
 	}
 	if strings.Contains(prov, "disableDeletion: true") {
 		t.Fatal("dashboards.yaml should set disableDeletion: false for clean upgrades")
+	}
+
+	if !strings.Contains(df, "/etc/grafana/dashboards-dist") || !strings.Contains(df, "mimate-grafana-entrypoint.sh") {
+		t.Fatal("Dockerfile.grafana must copy /etc/grafana/dashboards-dist and configure mimate-grafana-entrypoint.sh")
+	}
+	epBytes, err := os.ReadFile(filepath.Join("..", "..", "grafana", "entrypoint.sh"))
+	if err != nil {
+		t.Fatalf("read grafana/entrypoint.sh: %v", err)
+	}
+	ep := string(epBytes)
+	if !strings.Contains(ep, "MIMATE_ADMIN_URL") || !strings.Contains(ep, "exec /run.sh") {
+		t.Fatal("grafana/entrypoint.sh must rewrite MIMATE_ADMIN_URL and exec /run.sh")
 	}
 }

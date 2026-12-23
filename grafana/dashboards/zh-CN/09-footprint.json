@@ -7,7 +7,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🚗 总览",
+      "title": "总览",
       "type": "link",
       "url": "/d/mimate-01-overview?var-vehicle_id=${vehicle_id}"
     },
@@ -16,7 +16,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🛣️ 行程",
+      "title": "行程",
       "type": "link",
       "url": "/d/mimate-02-drives?var-vehicle_id=${vehicle_id}"
     },
@@ -25,7 +25,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⚡ 充电",
+      "title": "充电",
       "type": "link",
       "url": "/d/mimate-04-charging?var-vehicle_id=${vehicle_id}"
     },
@@ -34,7 +34,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "📊 能耗",
+      "title": "能耗",
       "type": "link",
       "url": "/d/mimate-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
@@ -43,7 +43,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🔋 电池",
+      "title": "电池",
       "type": "link",
       "url": "/d/mimate-07-battery?var-vehicle_id=${vehicle_id}"
     },
@@ -52,7 +52,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🌙 掉电",
+      "title": "掉电",
       "type": "link",
       "url": "/d/mimate-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
@@ -61,7 +61,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🗺️ 足迹",
+      "title": "足迹",
       "type": "link",
       "url": "/d/mimate-09-footprint?var-vehicle_id=${vehicle_id}"
     },
@@ -70,7 +70,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⏱️ 时间/OTA",
+      "title": "时间/OTA",
       "type": "link",
       "url": "/d/mimate-11-timeline-ota?var-vehicle_id=${vehicle_id}"
     },
@@ -79,7 +79,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🩺 健康",
+      "title": "健康",
       "type": "link",
       "url": "/d/mimate-10-system-health"
     },
@@ -88,9 +88,27 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 EN",
+      "title": "EN",
       "type": "link",
       "url": "/d/mimate-en-09-footprint?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "cog",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "管理后台",
+      "type": "link",
+      "url": "http://127.0.0.1:4000"
+    },
+    {
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "GitHub",
+      "type": "link",
+      "url": "https://github.com/MakeDieOrz/mimate"
     }
   ],
   "panels": [
@@ -162,7 +180,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 2
+        "y": 0
       },
       "id": 3,
       "options": {
@@ -211,7 +229,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 2
+        "y": 0
       },
       "id": 7,
       "options": {
@@ -260,7 +278,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 2
+        "y": 0
       },
       "id": 8,
       "options": {
@@ -296,11 +314,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 6
+        "y": 4
       },
       "id": 901,
       "panels": [],
-      "title": "🗺️ 全历史行驶足迹热力图与常去地点",
+      "title": "行驶足迹热力图与常去地点",
       "type": "row"
     },
     {
@@ -313,7 +331,7 @@
         "h": 11,
         "w": 24,
         "x": 0,
-        "y": 7
+        "y": 5
       },
       "id": 11,
       "options": {
@@ -406,7 +424,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 18
+        "y": 16
       },
       "id": 9,
       "options": {
@@ -452,7 +470,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 18
+        "y": 16
       },
       "id": 10,
       "options": {
@@ -498,7 +516,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 27
+        "y": 25
       },
       "id": 5,
       "options": {
@@ -515,7 +533,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT city AS \"城市\", visit_count AS \"到访次数\" FROM analytics.v_footprint WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY visit_count DESC LIMIT 12;",
+          "rawSql": "SELECT city AS \"城市\", SUM(visit_count) AS \"到访次数\" FROM analytics.v_footprint WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) GROUP BY city ORDER BY 2 DESC LIMIT 12;",
           "refId": "A"
         }
       ],
@@ -532,7 +550,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 27
+        "y": 25
       },
       "id": 4,
       "options": {
@@ -605,11 +623,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 35
+        "y": 33
       },
       "id": 902,
       "panels": [],
-      "title": "🔔 车辆消息与通知",
+      "title": "车辆消息与通知",
       "type": "row"
     },
     {
@@ -617,7 +635,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "包括 OTA 升级提醒、哨兵告警及云端通知（已过滤 HTML 标签）",
+      "description": "OTA 升级提醒、哨兵告警及账号级消息（已过滤 HTML 标签）",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -680,7 +698,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 36
+        "y": 34
       },
       "id": 6,
       "options": {
@@ -693,7 +711,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT occurred_at AS \"发生时间\", CASE source WHEN 'ota' THEN 'OTA 升级' WHEN 'inbox' THEN '消息中心' WHEN 'sentry' THEN '哨兵告警' ELSE COALESCE(source, '-') END AS \"来源\", CASE category WHEN 'ota_update' THEN '版本更新' WHEN 'vehicle_safety' THEN '车辆安全' WHEN 'charge_status' THEN '充电状态' WHEN 'vehicle_notification' THEN '车况通知' ELSE COALESCE(category, '-') END AS \"分类\", title AS \"标题\", BTRIM(regexp_replace(regexp_replace(regexp_replace(COALESCE(content, ''), '\u003c(br\\s*/?|/li|/p)\u003e', ' · ', 'gi'), '\u003c[^\u003e]+\u003e', '', 'g'), '\\s+', ' ', 'g'), ' ·') AS \"详情\" FROM analytics.v_vehicle_events WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY occurred_at DESC LIMIT 50;",
+          "rawSql": "SELECT occurred_at AS \"发生时间\", CASE source WHEN 'ota' THEN 'OTA 升级' WHEN 'inbox' THEN '消息中心' WHEN 'sentry' THEN '哨兵告警' ELSE COALESCE(source, '-') END AS \"来源\", CASE category WHEN 'ota_update' THEN '版本更新' WHEN 'vehicle_safety' THEN '车辆安全' WHEN 'charge_status' THEN '充电状态' WHEN 'vehicle_notification' THEN '车况通知' ELSE COALESCE(category, '-') END AS \"分类\", title AS \"标题\", BTRIM(regexp_replace(regexp_replace(regexp_replace(COALESCE(content, ''), '\u003c(br\\s*/?|/li|/p)\u003e', ' · ', 'gi'), '\u003c[^\u003e]+\u003e', '', 'g'), '\\s+', ' ', 'g'), ' ·') AS \"详情\" FROM analytics.v_vehicle_events WHERE (vehicle_id IS NULL OR (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END)) ORDER BY occurred_at DESC LIMIT 50;",
           "refId": "A"
         }
       ],

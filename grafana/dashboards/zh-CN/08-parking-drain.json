@@ -7,7 +7,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🚗 总览",
+      "title": "总览",
       "type": "link",
       "url": "/d/mimate-01-overview?var-vehicle_id=${vehicle_id}"
     },
@@ -16,7 +16,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🛣️ 行程",
+      "title": "行程",
       "type": "link",
       "url": "/d/mimate-02-drives?var-vehicle_id=${vehicle_id}"
     },
@@ -25,7 +25,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⚡ 充电",
+      "title": "充电",
       "type": "link",
       "url": "/d/mimate-04-charging?var-vehicle_id=${vehicle_id}"
     },
@@ -34,7 +34,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "📊 能耗",
+      "title": "能耗",
       "type": "link",
       "url": "/d/mimate-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
@@ -43,7 +43,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🔋 电池",
+      "title": "电池",
       "type": "link",
       "url": "/d/mimate-07-battery?var-vehicle_id=${vehicle_id}"
     },
@@ -52,7 +52,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🌙 掉电",
+      "title": "掉电",
       "type": "link",
       "url": "/d/mimate-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
@@ -61,7 +61,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🗺️ 足迹",
+      "title": "足迹",
       "type": "link",
       "url": "/d/mimate-09-footprint?var-vehicle_id=${vehicle_id}"
     },
@@ -70,7 +70,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⏱️ 时间/OTA",
+      "title": "时间/OTA",
       "type": "link",
       "url": "/d/mimate-11-timeline-ota?var-vehicle_id=${vehicle_id}"
     },
@@ -79,7 +79,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🩺 健康",
+      "title": "健康",
       "type": "link",
       "url": "/d/mimate-10-system-health"
     },
@@ -88,9 +88,27 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 EN",
+      "title": "EN",
       "type": "link",
       "url": "/d/mimate-en-08-parking-drain?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "cog",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "管理后台",
+      "type": "link",
+      "url": "http://127.0.0.1:4000"
+    },
+    {
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "GitHub",
+      "type": "link",
+      "url": "https://github.com/MakeDieOrz/mimate"
     }
   ],
   "panels": [
@@ -99,7 +117,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "",
+      "description": "按停车时长加权的休眠时间占比",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -149,7 +167,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT ROUND((COALESCE(AVG(sleep_ratio), 0) * 100.0)::numeric, 1) AS \"Sleep\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND sleep_ratio IS NOT NULL;",
+          "rawSql": "SELECT ROUND((COALESCE(SUM(sleep_ratio * GREATEST(duration_sec, 0)) / NULLIF(SUM(GREATEST(duration_sec, 0)), 0), AVG(sleep_ratio)) * 100.0)::numeric, 1) AS \"Sleep\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND sleep_ratio IS NOT NULL;",
           "refId": "A"
         }
       ],
@@ -176,7 +194,7 @@
         "h": 5,
         "w": 8,
         "x": 8,
-        "y": 2
+        "y": 0
       },
       "id": 3,
       "options": {
@@ -226,7 +244,7 @@
         "h": 5,
         "w": 8,
         "x": 16,
-        "y": 2
+        "y": 0
       },
       "id": 4,
       "options": {
@@ -262,11 +280,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 7
+        "y": 5
       },
       "id": 801,
       "panels": [],
-      "title": "🌙 静置掉电与哨兵趋势",
+      "title": "静置掉电与哨兵趋势",
       "type": "row"
     },
     {
@@ -274,7 +292,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "",
+      "description": "掉电速率按总停车时长加权计算",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -301,7 +319,7 @@
         "h": 6,
         "w": 12,
         "x": 0,
-        "y": 8
+        "y": 6
       },
       "id": 5,
       "options": {
@@ -314,7 +332,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT CASE WHEN sentry_enabled THEN '哨兵开启' ELSE '自然静置' END AS \"模式\", COUNT(*) AS \"次数\", ROUND((COALESCE(SUM(duration_sec), 0) / 3600.0)::numeric, 2) AS \"总时长(h)\", ROUND(COALESCE(AVG(soc_lost_pct / NULLIF(duration_sec / 3600.0, 0)), 0)::numeric, 3) AS \"平均掉电(%/h)\", ROUND(COALESCE(SUM(energy_lost_kwh), 0)::numeric, 2) AS \"累计损电(kWh)\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND soc_lost_pct IS NOT NULL GROUP BY sentry_enabled ORDER BY sentry_enabled DESC;",
+          "rawSql": "SELECT CASE WHEN sentry_enabled THEN '哨兵开启' ELSE '自然静置' END AS \"模式\", COUNT(*) AS \"次数\", ROUND((COALESCE(SUM(duration_sec), 0) / 3600.0)::numeric, 2) AS \"总时长(h)\", ROUND((SUM(soc_lost_pct) / NULLIF(SUM(duration_sec) / 3600.0, 0))::numeric, 3) AS \"平均掉电(%/h)\", ROUND(COALESCE(SUM(energy_lost_kwh), 0)::numeric, 2) AS \"累计损电(kWh)\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND soc_lost_pct IS NOT NULL AND duration_sec \u003e 0 GROUP BY sentry_enabled ORDER BY sentry_enabled DESC;",
           "refId": "A"
         }
       ],
@@ -338,6 +356,7 @@
             "gradientMode": "none",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
+            "pointSize": 4,
             "showPoints": "never",
             "spanNulls": true
           },
@@ -348,7 +367,7 @@
         "h": 6,
         "w": 12,
         "x": 12,
-        "y": 8
+        "y": 6
       },
       "id": 6,
       "options": {
@@ -394,6 +413,7 @@
             "gradientMode": "none",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
+            "pointSize": 4,
             "showPoints": "never",
             "spanNulls": true
           }
@@ -403,7 +423,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 14
+        "y": 12
       },
       "id": 8,
       "options": {
@@ -438,11 +458,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 21
+        "y": 19
       },
       "id": 802,
       "panels": [],
-      "title": "📋 停车会话明细",
+      "title": "停车会话明细",
       "type": "row"
     },
     {
@@ -501,7 +521,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 22
+        "y": 20
       },
       "id": 7,
       "options": {

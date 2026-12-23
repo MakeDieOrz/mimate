@@ -1747,4 +1747,23 @@
     color: var(--text-muted);
     letter-spacing: 0;
   }
+
+  .login-links {
+    display: flex;
+    justify-content: center;
+    gap: 1.25rem;
+    margin-top: 0.85rem;
+    font-size: 0.82rem;
+  }
+
+  .login-links a {
+    color: var(--text-muted);
+    text-decoration: none;
+  }
+
+  .login-links a:hover,
+  .login-links a:focus-visible {
+    color: var(--brand);
+    text-decoration: underline;
+  }
 }

@@ -7,7 +7,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🚗 总览",
+      "title": "总览",
       "type": "link",
       "url": "/d/mimate-01-overview?var-vehicle_id=${vehicle_id}"
     },
@@ -16,7 +16,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🛣️ 行程",
+      "title": "行程",
       "type": "link",
       "url": "/d/mimate-02-drives?var-vehicle_id=${vehicle_id}"
     },
@@ -25,7 +25,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⚡ 充电",
+      "title": "充电",
       "type": "link",
       "url": "/d/mimate-04-charging?var-vehicle_id=${vehicle_id}"
     },
@@ -34,7 +34,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "📊 能耗",
+      "title": "能耗",
       "type": "link",
       "url": "/d/mimate-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
@@ -43,7 +43,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🔋 电池",
+      "title": "电池",
       "type": "link",
       "url": "/d/mimate-07-battery?var-vehicle_id=${vehicle_id}"
     },
@@ -52,7 +52,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🌙 掉电",
+      "title": "掉电",
       "type": "link",
       "url": "/d/mimate-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
@@ -61,7 +61,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🗺️ 足迹",
+      "title": "足迹",
       "type": "link",
       "url": "/d/mimate-09-footprint?var-vehicle_id=${vehicle_id}"
     },
@@ -70,7 +70,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⏱️ 时间/OTA",
+      "title": "时间/OTA",
       "type": "link",
       "url": "/d/mimate-11-timeline-ota?var-vehicle_id=${vehicle_id}"
     },
@@ -79,7 +79,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🩺 健康",
+      "title": "健康",
       "type": "link",
       "url": "/d/mimate-10-system-health"
     },
@@ -88,9 +88,27 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 EN",
+      "title": "EN",
       "type": "link",
       "url": "/d/mimate-en-04-charging?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "cog",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "管理后台",
+      "type": "link",
+      "url": "http://127.0.0.1:4000"
+    },
+    {
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "GitHub",
+      "type": "link",
+      "url": "https://github.com/MakeDieOrz/mimate"
     }
   ],
   "panels": [
@@ -163,7 +181,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 2
+        "y": 0
       },
       "id": 3,
       "options": {
@@ -213,7 +231,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 2
+        "y": 0
       },
       "id": 4,
       "options": {
@@ -263,7 +281,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 2
+        "y": 0
       },
       "id": 5,
       "options": {
@@ -299,11 +317,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 6
+        "y": 4
       },
       "id": 401,
       "panels": [],
-      "title": "⚡ 充电趋势、来源与时段分布",
+      "title": "充电趋势、来源与时段分布",
       "type": "row"
     },
     {
@@ -323,6 +341,7 @@
             "gradientMode": "none",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
+            "pointSize": 4,
             "showPoints": "never",
             "spanNulls": true
           },
@@ -393,7 +412,7 @@
         "h": 8,
         "w": 14,
         "x": 0,
-        "y": 7
+        "y": 5
       },
       "id": 6,
       "options": {
@@ -440,7 +459,7 @@
         "h": 8,
         "w": 10,
         "x": 14,
-        "y": 7
+        "y": 5
       },
       "id": 7,
       "options": {
@@ -591,7 +610,7 @@
         "h": 8,
         "w": 14,
         "x": 0,
-        "y": 15
+        "y": 13
       },
       "id": 9,
       "options": {
@@ -689,7 +708,7 @@
         "h": 8,
         "w": 10,
         "x": 14,
-        "y": 15
+        "y": 13
       },
       "id": 10,
       "options": {
@@ -715,11 +734,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 23
+        "y": 21
       },
       "id": 402,
       "panels": [],
-      "title": "📋 充电明细",
+      "title": "充电明细",
       "type": "row"
     },
     {
@@ -844,7 +863,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 24
+        "y": 22
       },
       "id": 8,
       "options": {
@@ -857,7 +876,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", started_at AS \"开始时间\", ended_at AS \"结束时间\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"时长\", COALESCE(NULLIF(charge_type, ''), '-') AS \"类型\", effective_energy_kwh AS \"有效电量(kWh)\", energy_input_kwh AS \"输入电量(kWh)\", charge_loss_pct AS \"损耗(%)\", effective_cost AS \"费用(¥)\", COALESCE(NULLIF(geofence_name, ''), NULLIF(location_name, ''), '-') AS \"充电桩/地点\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"地理围栏\", CASE energy_source_priority WHEN 'meter' THEN '家充桩电表 (最高)' WHEN 'cloud_bill' THEN '官方超充账单 (高)' WHEN 'bill' THEN '官方账单 (高)' WHEN 'vehicle_counter' THEN '车端累计 (中)' WHEN 'power_integral' THEN '功率积分 (估算)' WHEN 'soc_delta' THEN 'SOC 估算 (备选)' ELSE COALESCE(energy_source_priority, '未知') END AS \"对账依据\" FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"开始时间\", ended_at AS \"结束时间\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"时长\", COALESCE(NULLIF(charge_type, ''), '-') AS \"类型\", effective_energy_kwh AS \"有效电量(kWh)\", energy_input_kwh AS \"输入电量(kWh)\", charge_loss_pct AS \"损耗(%)\", effective_cost AS \"费用(¥)\", COALESCE(NULLIF(location_name, ''), NULLIF(geofence_name, ''), '-') AS \"充电桩/地点\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"地理围栏\", CASE energy_source_priority WHEN 'meter' THEN '家充桩电表 (最高)' WHEN 'cloud_bill' THEN '官方超充账单 (高)' WHEN 'bill' THEN '官方账单 (高)' WHEN 'vehicle_counter' THEN '车端累计 (中)' WHEN 'power_integral' THEN '功率积分 (估算)' WHEN 'soc_delta' THEN 'SOC 估算 (备选)' ELSE COALESCE(energy_source_priority, '未知') END AS \"对账依据\" FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;",
           "refId": "A"
         }
       ],

@@ -19,6 +19,7 @@
       </div>
       <div class="header-actions">
         <a class="btn btn-sm" href="{{.GrafanaURL}}" target="_blank" rel="noopener">Grafana ↗</a>
+        <a class="btn btn-sm" href="https://github.com/MakeDieOrz/mimate" target="_blank" rel="noopener">GitHub ↗</a>
         {{if .HasNotifier}}
         <form method="POST" action="/admin/notify-test">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">

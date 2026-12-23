@@ -41,6 +41,10 @@
       </div>
 
       <button class="btn btn-primary btn-block" type="submit">登录</button>
+      <div class="login-links">
+        {{if .GrafanaURL}}<a href="{{.GrafanaURL}}" target="_blank" rel="noopener">Grafana ↗</a>{{end}}
+        <a href="https://github.com/MakeDieOrz/mimate" target="_blank" rel="noopener">GitHub ↗</a>
+      </div>
     </form>
   </main>
 </body>

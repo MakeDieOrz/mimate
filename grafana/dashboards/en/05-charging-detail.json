@@ -7,7 +7,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🚗 Overview",
+      "title": "Overview",
       "type": "link",
       "url": "/d/mimate-en-01-overview?var-vehicle_id=${vehicle_id}"
     },
@@ -16,7 +16,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🛣️ Drives",
+      "title": "Drives",
       "type": "link",
       "url": "/d/mimate-en-02-drives?var-vehicle_id=${vehicle_id}"
     },
@@ -25,7 +25,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⚡ Charging",
+      "title": "Charging",
       "type": "link",
       "url": "/d/mimate-en-04-charging?var-vehicle_id=${vehicle_id}"
     },
@@ -34,7 +34,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "📊 Efficiency",
+      "title": "Efficiency",
       "type": "link",
       "url": "/d/mimate-en-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
@@ -43,7 +43,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🔋 Battery",
+      "title": "Battery",
       "type": "link",
       "url": "/d/mimate-en-07-battery?var-vehicle_id=${vehicle_id}"
     },
@@ -52,7 +52,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🌙 Drain",
+      "title": "Drain",
       "type": "link",
       "url": "/d/mimate-en-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
@@ -61,7 +61,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🗺️ Footprint",
+      "title": "Footprint",
       "type": "link",
       "url": "/d/mimate-en-09-footprint?var-vehicle_id=${vehicle_id}"
     },
@@ -70,7 +70,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⏱️ Timeline/OTA",
+      "title": "Timeline/OTA",
       "type": "link",
       "url": "/d/mimate-en-11-timeline-ota?var-vehicle_id=${vehicle_id}"
     },
@@ -79,7 +79,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🩺 Health",
+      "title": "Health",
       "type": "link",
       "url": "/d/mimate-en-10-system-health"
     },
@@ -88,9 +88,27 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 中文",
+      "title": "中文",
       "type": "link",
       "url": "/d/mimate-05-charging-detail?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "cog",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "Admin",
+      "type": "link",
+      "url": "http://127.0.0.1:4000"
+    },
+    {
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "GitHub",
+      "type": "link",
+      "url": "https://github.com/MakeDieOrz/mimate"
     }
   ],
   "panels": [
@@ -164,7 +182,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 2
+        "y": 0
       },
       "id": 3,
       "options": {
@@ -213,7 +231,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 2
+        "y": 0
       },
       "id": 4,
       "options": {
@@ -263,7 +281,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 2
+        "y": 0
       },
       "id": 5,
       "options": {
@@ -298,7 +316,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Effective energy, type, input/meter energy, loss %, cost, and TOU breakdown",
+      "description": "Effective energy, type, start/end SOC, input/meter energy, loss %, cost, and TOU breakdown",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -385,7 +403,7 @@
         "h": 5,
         "w": 24,
         "x": 0,
-        "y": 6
+        "y": 4
       },
       "id": 6,
       "options": {
@@ -398,7 +416,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", started_at AS \"Started At\", ended_at AS \"Ended At\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\", COALESCE(NULLIF(charge_type, ''), '-') AS \"Type\", effective_energy_kwh AS \"Effective (kWh)\", energy_input_kwh AS \"Input (kWh)\", energy_meter_kwh AS \"Meter (kWh)\", charge_loss_pct AS \"Loss (%)\", CASE energy_source_priority WHEN 'meter' THEN 'Wallbox Meter (Highest)' WHEN 'cloud_bill' THEN 'Public Bill (High)' WHEN 'bill' THEN 'Official Bill (High)' WHEN 'vehicle_counter' THEN 'Vehicle Counter (Med)' WHEN 'power_integral' THEN 'Power Integral (Est.)' WHEN 'soc_delta' THEN 'SOC Delta (Fallback)' ELSE COALESCE(energy_source_priority, 'Unknown') END AS \"Source\", effective_cost AS \"Cost (CNY)\", COALESCE(NULLIF(location_name, ''), '-') AS \"Charger/Station\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"Geofence\", COALESCE(cost_breakdown::text, '-') AS \"TOU Breakdown\" FROM analytics.v_charges WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN id = '${session_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"Started At\", ended_at AS \"Ended At\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\", COALESCE(NULLIF(charge_type, ''), '-') AS \"Type\", start_soc AS \"Start SOC\", end_soc AS \"End SOC\", effective_energy_kwh AS \"Effective (kWh)\", energy_input_kwh AS \"Input (kWh)\", energy_meter_kwh AS \"Meter (kWh)\", charge_loss_pct AS \"Loss (%)\", CASE energy_source_priority WHEN 'meter' THEN 'Wallbox Meter (Highest)' WHEN 'cloud_bill' THEN 'Public Bill (High)' WHEN 'bill' THEN 'Official Bill (High)' WHEN 'vehicle_counter' THEN 'Vehicle Counter (Med)' WHEN 'power_integral' THEN 'Power Integral (Est.)' WHEN 'soc_delta' THEN 'SOC Delta (Fallback)' ELSE COALESCE(energy_source_priority, 'Unknown') END AS \"Source\", effective_cost AS \"Cost (CNY)\", COALESCE(NULLIF(location_name, ''), '-') AS \"Charger/Station\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"Geofence\", COALESCE(cost_breakdown::text, '-') AS \"TOU Breakdown\" FROM analytics.v_charges WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN id = '${session_id:raw}'::bigint ELSE id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END);",
           "refId": "A"
         }
       ],
@@ -437,7 +455,7 @@
         "h": 6,
         "w": 12,
         "x": 0,
-        "y": 11
+        "y": 9
       },
       "id": 7,
       "options": {
@@ -513,7 +531,7 @@
         "h": 6,
         "w": 12,
         "x": 12,
-        "y": 11
+        "y": 9
       },
       "id": 8,
       "options": {
@@ -550,7 +568,8 @@
             "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
-            "showPoints": "never",
+            "pointSize": 4,
+            "showPoints": "auto",
             "spanNulls": true
           },
           "unit": "kwatt"
@@ -586,7 +605,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 17
+        "y": 15
       },
       "id": 9,
       "options": {
@@ -632,7 +651,8 @@
             "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
-            "showPoints": "never",
+            "pointSize": 4,
+            "showPoints": "auto",
             "spanNulls": true
           },
           "unit": "volt"
@@ -660,7 +680,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 17
+        "y": 15
       },
       "id": 10,
       "options": {

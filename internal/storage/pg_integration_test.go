@@ -357,4 +357,75 @@ func TestPostgresIntegrationAuditSuite(t *testing.T) {
 	if maxPwr == nil || *maxPwr != 11.0 || cStartSOC == nil || *cStartSOC != 50.0 || cEndSOC == nil || *cEndSOC != 65.0 {
 		t.Fatalf("unexpected merged charging metadata: maxPwr=%v startSOC=%v endSOC=%v", maxPwr, cStartSOC, cEndSOC)
 	}
+
+	// 8. Migration 0016 analytics audit fixes: weighted consumption when one trip lacks energy data,
+	// energy_used_kwh exposed in v_efficiency_correlation, and RO SELECT across every analytics view.
+	t2Start := time.Date(2026, 7, 1, 8, 0, 0, 0, time.UTC)
+	if _, _, err := repo2.UpsertTrip(ctx, vehID, provider.TripRecord{
+		ExternalID:  "INT_TRIP_EFF_1",
+		StartedAt:   t2Start,
+		EndedAt:     t2Start.Add(30 * time.Minute),
+		DistanceKM:  20.0,
+		DurationSec: 1800,
+	}, &provider.TripDetail{
+		TotalPowerKWh:                f64(4.0),
+		EnergyConsumptionKWhPer100KM: f64(20.0),
+		AvgSpeedKMH:                  f64(40.0),
+	}); err != nil {
+		t.Fatalf("UpsertTrip eff1: %v", err)
+	}
+	if _, _, err := repo2.UpsertTrip(ctx, vehID, provider.TripRecord{
+		ExternalID:  "INT_TRIP_EFF_NO_ENERGY",
+		StartedAt:   t2Start.Add(2 * time.Hour),
+		EndedAt:     t2Start.Add(3 * time.Hour),
+		DistanceKM:  30.0,
+		DurationSec: 3600,
+		// EnergyUsedKWh intentionally 0/missing; must NOT dilute monthly avg_kwh_per_100km.
+	}, nil); err != nil {
+		t.Fatalf("UpsertTrip eff2: %v", err)
+	}
+	var julAvg *float64
+	if err := pool.QueryRow(ctx, `SELECT avg_kwh_per_100km FROM analytics.v_efficiency WHERE vehicle_id = $1 AND month_label = '2026-07'`, vehID).Scan(&julAvg); err != nil {
+		t.Fatalf("query july v_efficiency: %v", err)
+	}
+	if julAvg == nil || math.Abs(*julAvg-20.0) > 1e-6 {
+		t.Fatalf("expected weighted avg_kwh_per_100km=20.0 (not diluted by zero-energy trip), got %v", julAvg)
+	}
+	if roDSN != "" {
+		roPool, err := OpenPool(ctx, roDSN)
+		if err != nil {
+			t.Fatalf("re-open roPool for all views check: %v", err)
+		}
+		defer roPool.Close()
+		var corrEnergy *float64
+		if err := roPool.QueryRow(ctx, `SELECT energy_used_kwh FROM analytics.v_efficiency_correlation WHERE vehicle_id = $1 LIMIT 1`, vehID).Scan(&corrEnergy); err != nil {
+			t.Fatalf("ro query v_efficiency_correlation.energy_used_kwh: %v", err)
+		}
+		if corrEnergy == nil || math.Abs(*corrEnergy-4.0) > 1e-6 {
+			t.Fatalf("expected v_efficiency_correlation.energy_used_kwh=4.0, got %v", corrEnergy)
+		}
+		rows, err := roPool.Query(ctx, `SELECT table_name FROM information_schema.views WHERE table_schema = 'analytics' ORDER BY table_name`)
+		if err != nil {
+			t.Fatalf("list analytics views: %v", err)
+		}
+		var views []string
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				rows.Close()
+				t.Fatalf("scan view name: %v", err)
+			}
+			views = append(views, name)
+		}
+		rows.Close()
+		if len(views) < 10 {
+			t.Fatalf("expected at least 10 analytics views, got %d (%v)", len(views), views)
+		}
+		for _, v := range views {
+			var cnt int
+			if err := roPool.QueryRow(ctx, fmt.Sprintf(`SELECT COUNT(*) FROM analytics.%s`, v)).Scan(&cnt); err != nil {
+				t.Fatalf("ro role failed SELECT on analytics.%s: %v", v, err)
+			}
+		}
+	}
 }

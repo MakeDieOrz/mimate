@@ -7,7 +7,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🚗 Overview",
+      "title": "Overview",
       "type": "link",
       "url": "/d/mimate-en-01-overview?var-vehicle_id=${vehicle_id}"
     },
@@ -16,7 +16,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🛣️ Drives",
+      "title": "Drives",
       "type": "link",
       "url": "/d/mimate-en-02-drives?var-vehicle_id=${vehicle_id}"
     },
@@ -25,7 +25,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⚡ Charging",
+      "title": "Charging",
       "type": "link",
       "url": "/d/mimate-en-04-charging?var-vehicle_id=${vehicle_id}"
     },
@@ -34,7 +34,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "📊 Efficiency",
+      "title": "Efficiency",
       "type": "link",
       "url": "/d/mimate-en-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
@@ -43,7 +43,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🔋 Battery",
+      "title": "Battery",
       "type": "link",
       "url": "/d/mimate-en-07-battery?var-vehicle_id=${vehicle_id}"
     },
@@ -52,7 +52,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🌙 Drain",
+      "title": "Drain",
       "type": "link",
       "url": "/d/mimate-en-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
@@ -61,7 +61,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🗺️ Footprint",
+      "title": "Footprint",
       "type": "link",
       "url": "/d/mimate-en-09-footprint?var-vehicle_id=${vehicle_id}"
     },
@@ -70,7 +70,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⏱️ Timeline/OTA",
+      "title": "Timeline/OTA",
       "type": "link",
       "url": "/d/mimate-en-11-timeline-ota?var-vehicle_id=${vehicle_id}"
     },
@@ -79,7 +79,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🩺 Health",
+      "title": "Health",
       "type": "link",
       "url": "/d/mimate-en-10-system-health"
     },
@@ -88,9 +88,27 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 中文",
+      "title": "中文",
       "type": "link",
       "url": "/d/mimate-08-parking-drain?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "cog",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "Admin",
+      "type": "link",
+      "url": "http://127.0.0.1:4000"
+    },
+    {
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "GitHub",
+      "type": "link",
+      "url": "https://github.com/MakeDieOrz/mimate"
     }
   ],
   "panels": [
@@ -99,7 +117,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "",
+      "description": "Duration-weighted sleep ratio",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -149,7 +167,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT ROUND((COALESCE(AVG(sleep_ratio), 0) * 100.0)::numeric, 1) AS \"Sleep\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND sleep_ratio IS NOT NULL;",
+          "rawSql": "SELECT ROUND((COALESCE(SUM(sleep_ratio * GREATEST(duration_sec, 0)) / NULLIF(SUM(GREATEST(duration_sec, 0)), 0), AVG(sleep_ratio)) * 100.0)::numeric, 1) AS \"Sleep\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND sleep_ratio IS NOT NULL;",
           "refId": "A"
         }
       ],
@@ -176,7 +194,7 @@
         "h": 5,
         "w": 8,
         "x": 8,
-        "y": 2
+        "y": 0
       },
       "id": 3,
       "options": {
@@ -226,7 +244,7 @@
         "h": 5,
         "w": 8,
         "x": 16,
-        "y": 2
+        "y": 0
       },
       "id": 4,
       "options": {
@@ -262,11 +280,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 7
+        "y": 5
       },
       "id": 801,
       "panels": [],
-      "title": "🌙 Standby Drain \u0026 Sentry Trends",
+      "title": "Standby Drain \u0026 Sentry Trends",
       "type": "row"
     },
     {
@@ -274,7 +292,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "",
+      "description": "Drain rate weighted by total parked hours",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -301,7 +319,7 @@
         "h": 6,
         "w": 12,
         "x": 0,
-        "y": 8
+        "y": 6
       },
       "id": 5,
       "options": {
@@ -314,7 +332,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT CASE WHEN sentry_enabled THEN 'Sentry ON' ELSE 'Natural Standby' END AS \"Mode\", COUNT(*) AS \"Sessions\", ROUND((COALESCE(SUM(duration_sec), 0) / 3600.0)::numeric, 2) AS \"Total Hours\", ROUND(COALESCE(AVG(soc_lost_pct / NULLIF(duration_sec / 3600.0, 0)), 0)::numeric, 3) AS \"Avg Drain (%/h)\", ROUND(COALESCE(SUM(energy_lost_kwh), 0)::numeric, 2) AS \"Total kWh Lost\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND soc_lost_pct IS NOT NULL GROUP BY sentry_enabled ORDER BY sentry_enabled DESC;",
+          "rawSql": "SELECT CASE WHEN sentry_enabled THEN 'Sentry ON' ELSE 'Natural Standby' END AS \"Mode\", COUNT(*) AS \"Sessions\", ROUND((COALESCE(SUM(duration_sec), 0) / 3600.0)::numeric, 2) AS \"Total Hours\", ROUND((SUM(soc_lost_pct) / NULLIF(SUM(duration_sec) / 3600.0, 0))::numeric, 3) AS \"Avg Drain (%/h)\", ROUND(COALESCE(SUM(energy_lost_kwh), 0)::numeric, 2) AS \"Total kWh Lost\" FROM analytics.v_vampire_drain WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND soc_lost_pct IS NOT NULL AND duration_sec \u003e 0 GROUP BY sentry_enabled ORDER BY sentry_enabled DESC;",
           "refId": "A"
         }
       ],
@@ -338,6 +356,7 @@
             "gradientMode": "none",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
+            "pointSize": 4,
             "showPoints": "never",
             "spanNulls": true
           },
@@ -348,7 +367,7 @@
         "h": 6,
         "w": 12,
         "x": 12,
-        "y": 8
+        "y": 6
       },
       "id": 6,
       "options": {
@@ -394,6 +413,7 @@
             "gradientMode": "none",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
+            "pointSize": 4,
             "showPoints": "never",
             "spanNulls": true
           }
@@ -403,7 +423,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 14
+        "y": 12
       },
       "id": 8,
       "options": {
@@ -438,11 +458,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 21
+        "y": 19
       },
       "id": 802,
       "panels": [],
-      "title": "📋 Parking Sessions Log",
+      "title": "Parking Sessions Log",
       "type": "row"
     },
     {
@@ -501,7 +521,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 22
+        "y": 20
       },
       "id": 7,
       "options": {

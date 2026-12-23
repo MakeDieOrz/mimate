@@ -1914,3 +1914,66 @@ func TestAPITokenClearAndWakeTokenStrictSeparation(t *testing.T) {
 		}
 	}
 }
+
+func TestNavigationLinksOnLoginAndAdminIndex(t *testing.T) {
+	const customGrafana = "https://grafana.example.com"
+	const githubURL = "https://github.com/MakeDieOrz/mimate"
+
+	srv, err := NewServer(Config{
+		AdminUser:     "admin",
+		AdminPassword: "strong-password-123",
+		GrafanaURL:    customGrafana,
+	}, query.NewMockQuerier(), engine.NewSleepSafeScheduler(engine.DefaultConfig()))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	h := srv.Handler()
+
+	// Login page must include both GrafanaURL and GitHub repo links.
+	rwLG := httptest.NewRecorder()
+	h.ServeHTTP(rwLG, httptest.NewRequest(http.MethodGet, "/login", nil))
+	if rwLG.Code != http.StatusOK {
+		t.Fatalf("GET /login expected 200, got %d", rwLG.Code)
+	}
+	loginHTML := rwLG.Body.String()
+	for _, want := range []string{customGrafana, githubURL} {
+		if !strings.Contains(loginHTML, want) {
+			t.Fatalf("login page missing link %q", want)
+		}
+	}
+	loginCSRF := extractCSRF(t, loginHTML)
+	var preCookie *http.Cookie
+	for _, c := range rwLG.Result().Cookies() {
+		if c.Name == "mimate_csrf" {
+			preCookie = c
+		}
+	}
+
+	reqLogin := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(url.Values{
+		"csrf_token": {loginCSRF}, "username": {"admin"}, "password": {"strong-password-123"},
+	}.Encode()))
+	reqLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqLogin.AddCookie(preCookie)
+	rwLP := httptest.NewRecorder()
+	h.ServeHTTP(rwLP, reqLogin)
+	var sessCookie *http.Cookie
+	for _, c := range rwLP.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			sessCookie = c
+		}
+	}
+
+	reqIdx := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqIdx.AddCookie(sessCookie)
+	rwIdx := httptest.NewRecorder()
+	h.ServeHTTP(rwIdx, reqIdx)
+	if rwIdx.Code != http.StatusOK {
+		t.Fatalf("GET / expected 200, got %d", rwIdx.Code)
+	}
+	idxHTML := rwIdx.Body.String()
+	for _, want := range []string{customGrafana, githubURL} {
+		if !strings.Contains(idxHTML, want) {
+			t.Fatalf("admin index page missing link %q", want)
+		}
+	}
+}

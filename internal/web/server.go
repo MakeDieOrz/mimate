@@ -655,13 +655,19 @@ func (s *Server) routes() {
 	}
 }
 
+func (s *Server) renderLogin(w http.ResponseWriter, csrf, errMsg string) {
+	_ = s.templates.ExecuteTemplate(w, "login.html", map[string]string{
+		"CSRFToken":  csrf,
+		"AssetVer":   s.assetVer,
+		"Version":    s.cfg.Version,
+		"GrafanaURL": s.grafanaURL(),
+		"Error":      errMsg,
+	})
+}
+
 func (s *Server) handleLoginGet(w http.ResponseWriter, r *http.Request) {
 	csrf := s.ensurePreAuthCSRF(w, r)
-	_ = s.templates.ExecuteTemplate(w, "login.html", map[string]string{
-		"CSRFToken": csrf,
-		"AssetVer":  s.assetVer,
-		"Version":   s.cfg.Version,
-	})
+	s.renderLogin(w, csrf, "")
 }
 
 func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
@@ -676,12 +682,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.cfg.AdminPassword == "" {
-		_ = s.templates.ExecuteTemplate(w, "login.html", map[string]string{
-			"CSRFToken": csrfCookie.Value,
-			"AssetVer":  s.assetVer,
-			"Version":   s.cfg.Version,
-			"Error":     "管理员密码未配置，请先设置 MIMATE_ADMIN_PASSWORD 环境变量",
-		})
+		s.renderLogin(w, csrfCookie.Value, "管理员密码未配置，请先设置 MIMATE_ADMIN_PASSWORD 环境变量")
 		return
 	}
 
@@ -690,12 +691,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	if s.isLoginRateLimited(ip, now) {
 		slog.Warn("admin_login_rate_limited", "module", "web")
 		w.WriteHeader(http.StatusTooManyRequests)
-		_ = s.templates.ExecuteTemplate(w, "login.html", map[string]string{
-			"CSRFToken": csrfCookie.Value,
-			"AssetVer":  s.assetVer,
-			"Version":   s.cfg.Version,
-			"Error":     "登录尝试过于频繁，请 5 分钟后再试",
-		})
+		s.renderLogin(w, csrfCookie.Value, "登录尝试过于频繁，请 5 分钟后再试")
 		return
 	}
 
@@ -705,12 +701,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 		s.recordLoginFailure(ip, now)
 		slog.Warn("admin_login_failed", "module", "web", "reason", "invalid_credentials")
 		w.WriteHeader(http.StatusUnauthorized)
-		_ = s.templates.ExecuteTemplate(w, "login.html", map[string]string{
-			"CSRFToken": csrfCookie.Value,
-			"AssetVer":  s.assetVer,
-			"Version":   s.cfg.Version,
-			"Error":     "用户名或密码错误",
-		})
+		s.renderLogin(w, csrfCookie.Value, "用户名或密码错误")
 		return
 	}
 	s.clearLoginFailures(ip)

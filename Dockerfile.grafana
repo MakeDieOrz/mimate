@@ -12,3 +12,7 @@ ENV GF_USERS_DEFAULT_LANGUAGE=zh-Hans \
 
 COPY --chown=472:472 grafana/provisioning /etc/grafana/provisioning
 COPY --chown=472:472 grafana/dashboards /etc/grafana/dashboards
+COPY --chown=472:472 grafana/dashboards /etc/grafana/dashboards-dist
+COPY --chmod=0755 grafana/entrypoint.sh /usr/local/bin/mimate-grafana-entrypoint.sh
+
+ENTRYPOINT ["/usr/local/bin/mimate-grafana-entrypoint.sh"]

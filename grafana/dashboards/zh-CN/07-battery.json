@@ -7,7 +7,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🚗 总览",
+      "title": "总览",
       "type": "link",
       "url": "/d/mimate-01-overview?var-vehicle_id=${vehicle_id}"
     },
@@ -16,7 +16,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🛣️ 行程",
+      "title": "行程",
       "type": "link",
       "url": "/d/mimate-02-drives?var-vehicle_id=${vehicle_id}"
     },
@@ -25,7 +25,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⚡ 充电",
+      "title": "充电",
       "type": "link",
       "url": "/d/mimate-04-charging?var-vehicle_id=${vehicle_id}"
     },
@@ -34,7 +34,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "📊 能耗",
+      "title": "能耗",
       "type": "link",
       "url": "/d/mimate-06-efficiency?var-vehicle_id=${vehicle_id}"
     },
@@ -43,7 +43,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🔋 电池",
+      "title": "电池",
       "type": "link",
       "url": "/d/mimate-07-battery?var-vehicle_id=${vehicle_id}"
     },
@@ -52,7 +52,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🌙 掉电",
+      "title": "掉电",
       "type": "link",
       "url": "/d/mimate-08-parking-drain?var-vehicle_id=${vehicle_id}"
     },
@@ -61,7 +61,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🗺️ 足迹",
+      "title": "足迹",
       "type": "link",
       "url": "/d/mimate-09-footprint?var-vehicle_id=${vehicle_id}"
     },
@@ -70,7 +70,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "⏱️ 时间/OTA",
+      "title": "时间/OTA",
       "type": "link",
       "url": "/d/mimate-11-timeline-ota?var-vehicle_id=${vehicle_id}"
     },
@@ -79,7 +79,7 @@
       "includeVars": false,
       "keepTime": false,
       "targetBlank": false,
-      "title": "🩺 健康",
+      "title": "健康",
       "type": "link",
       "url": "/d/mimate-10-system-health"
     },
@@ -88,38 +88,41 @@
       "includeVars": false,
       "keepTime": true,
       "targetBlank": false,
-      "title": "🌐 EN",
+      "title": "EN",
       "type": "link",
       "url": "/d/mimate-en-07-battery?var-vehicle_id=${vehicle_id}"
+    },
+    {
+      "icon": "cog",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "管理后台",
+      "type": "link",
+      "url": "http://127.0.0.1:4000"
+    },
+    {
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": false,
+      "targetBlank": true,
+      "title": "GitHub",
+      "type": "link",
+      "url": "https://github.com/MakeDieOrz/mimate"
     }
   ],
   "panels": [
-    {
-      "gridPos": {
-        "h": 2,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "id": 1,
-      "options": {
-        "content": "注：由表显续航推算的满电续航受温度与驾驶习惯影响，不等同于电池真实 SOH。",
-        "mode": "markdown"
-      },
-      "transparent": true,
-      "type": "text"
-    },
     {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 2
+        "y": 0
       },
       "id": 701,
       "panels": [],
-      "title": "🔋 续航与电量趋势",
+      "title": "续航与电量趋势",
       "type": "row"
     },
     {
@@ -139,7 +142,8 @@
             "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
-            "showPoints": "never",
+            "pointSize": 4,
+            "showPoints": "auto",
             "spanNulls": true
           },
           "unit": " km"
@@ -175,7 +179,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 3
+        "y": 1
       },
       "id": 6,
       "options": {
@@ -209,7 +213,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "仅供参考季节与校准趋势，不代表电池真实 SOH",
+      "description": "按当前续航和 SOC 换算，受温度与驾控影响，不等同于电池真实 SOH",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -221,7 +225,8 @@
             "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
-            "showPoints": "never",
+            "pointSize": 4,
+            "showPoints": "auto",
             "spanNulls": true
           },
           "unit": " km"
@@ -231,7 +236,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 3
+        "y": 1
       },
       "id": 7,
       "options": {
@@ -253,7 +258,7 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT observed_at AS time, (range_km / NULLIF(soc_percent / 100.0, 0)) AS \"估算满电续航(km)\" FROM analytics.v_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(observed_at) AND soc_percent \u003e= 20 AND range_km \u003e 0 ORDER BY observed_at;",
+          "rawSql": "SELECT observed_at AS time, (range_km / NULLIF(soc_percent / 100.0, 0)) AS \"动态满电估算(km)\", (CASE WHEN standard_range_km \u003e 0 THEN standard_range_km / NULLIF(soc_percent / 100.0, 0) END) AS \"CLTC满电估算(km)\" FROM analytics.v_states WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(observed_at) AND soc_percent \u003e= 20 AND range_km \u003e 0 ORDER BY observed_at;",
           "refId": "A"
         }
       ],
@@ -266,11 +271,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 12
+        "y": 10
       },
       "id": 702,
       "panels": [],
-      "title": "🛞 四轮胎压监测",
+      "title": "四轮胎压监测",
       "type": "row"
     },
     {
@@ -317,7 +322,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 13
+        "y": 11
       },
       "id": 2,
       "options": {
@@ -391,7 +396,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 13
+        "y": 11
       },
       "id": 3,
       "options": {
@@ -465,7 +470,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 13
+        "y": 11
       },
       "id": 4,
       "options": {
@@ -539,7 +544,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 13
+        "y": 11
       },
       "id": 5,
       "options": {
@@ -586,7 +591,8 @@
             "gradientMode": "opacity",
             "lineInterpolation": "smooth",
             "lineWidth": 2,
-            "showPoints": "never",
+            "pointSize": 4,
+            "showPoints": "auto",
             "spanNulls": true
           },
           "unit": "pressurebar"
@@ -662,7 +668,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 17
+        "y": 15
       },
       "id": 8,
       "options": {
