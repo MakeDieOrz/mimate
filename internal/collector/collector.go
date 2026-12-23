@@ -470,7 +470,7 @@ func (r *Runner) ListVehicleParkingPhotos(ctx context.Context, vehicleID int64) 
 func (r *Runner) FetchDecryptedParkingPhoto(ctx context.Context, vehicleID int64, pictureType string) ([]byte, error) {
 	want := strings.ToUpper(strings.TrimSpace(pictureType))
 	switch want {
-	case "OVERHEAD", "FRONT", "BACK", "LEFT", "RIGHT":
+	case "OVERHEAD", "FRONT", "REAR", "BACK", "LEFT", "RIGHT":
 	default:
 		return nil, errors.New("collector: unsupported parking photo type")
 	}

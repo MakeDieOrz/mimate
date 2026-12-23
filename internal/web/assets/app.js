@@ -1541,6 +1541,7 @@
         const labelMap = {
           OVERHEAD: "俯视图",
           FRONT: "前视",
+          REAR: "后视",
           BACK: "后视",
           LEFT: "左视",
           RIGHT: "右视",

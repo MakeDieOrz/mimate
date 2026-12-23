@@ -1181,3 +1181,33 @@ func TestRunnerSyncCoalescingAndNonBlockingPoll(t *testing.T) {
 	}
 	close(bfRelease)
 }
+
+func TestFetchDecryptedParkingPhotoRear(t *testing.T) {
+	store := newMemStore()
+	acctID, err := store.UpsertAccountWithCredentials(context.Background(),
+		storage.AccountRecord{Label: "test", LoginMode: "shared", DeviceID: "dev1"},
+		provider.AccountCredentials{PassToken: "pt", UserID: "u1", DeviceID: "dev1"},
+		&provider.ServiceSession{ServiceToken: "tok", CUserID: "cu"},
+	)
+	if err != nil {
+		t.Fatalf("UpsertAccountWithCredentials: %v", err)
+	}
+	vehID, err := store.UpsertVehicle(context.Background(), acctID, provider.Vehicle{VID: "V1", Name: "Car1"})
+	if err != nil {
+		t.Fatalf("UpsertVehicle: %v", err)
+	}
+	cloud := &fakeCloud{
+		vehicles: []provider.Vehicle{{VID: "V1", Name: "Car1"}},
+		photos: []provider.ParkingPhoto{
+			{PictureType: "REAR", ObjectName: "rear_1.jpg", Timestamp: time.Now(), OriginFileSize: 100},
+		},
+	}
+	r := NewRunner(store, cloud, engine.NewSleepSafeScheduler(engine.DefaultConfig()), vault.NewAccountLocker(), Config{})
+	got, err := r.FetchDecryptedParkingPhoto(context.Background(), vehID, "REAR")
+	if err != nil {
+		t.Fatalf("FetchDecryptedParkingPhoto(REAR) failed: %v", err)
+	}
+	if len(got) == 0 {
+		t.Fatal("expected non-empty decrypted REAR photo bytes")
+	}
+}

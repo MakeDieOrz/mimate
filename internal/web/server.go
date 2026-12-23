@@ -2413,7 +2413,7 @@ func (s *Server) handleAdminParkingPhotoImage(w http.ResponseWriter, r *http.Req
 	}
 	picType := strings.ToUpper(strings.TrimSpace(r.PathValue("type")))
 	switch picType {
-	case "OVERHEAD", "FRONT", "BACK", "LEFT", "RIGHT":
+	case "OVERHEAD", "FRONT", "REAR", "BACK", "LEFT", "RIGHT":
 	default:
 		http.Error(w, "invalid picture type", http.StatusBadRequest)
 		return

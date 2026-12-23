@@ -1045,11 +1045,12 @@ type fakePhotoProvider struct{}
 func (fakePhotoProvider) ListVehicleParkingPhotos(_ context.Context, _ int64) ([]provider.ParkingPhoto, error) {
 	return []provider.ParkingPhoto{
 		{PictureType: "OVERHEAD", ObjectName: "obj-1", OriginFileSize: 12345, Timestamp: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)},
+		{PictureType: "REAR", ObjectName: "obj-2", OriginFileSize: 23456, Timestamp: time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)},
 	}, nil
 }
 
 func (fakePhotoProvider) FetchDecryptedParkingPhoto(_ context.Context, _ int64, picType string) ([]byte, error) {
-	if picType == "OVERHEAD" {
+	if picType == "OVERHEAD" || picType == "REAR" {
 		return []byte{0xFF, 0xD8, 0xFF, 0xE0}, nil
 	}
 	return nil, errors.New("not found")
@@ -1135,12 +1136,14 @@ func TestV17APIsPhotosReportAndHATabs(t *testing.T) {
 		t.Fatalf("secret or signed URL leaked in parking photo list: %s", rwList.Body.String())
 	}
 
-	reqImg := httptest.NewRequest(http.MethodGet, "/admin/vehicles/1/parking-photos/OVERHEAD", nil)
-	reqImg.AddCookie(sessCookie)
-	rwImg := httptest.NewRecorder()
-	h.ServeHTTP(rwImg, reqImg)
-	if rwImg.Code != http.StatusOK || rwImg.Header().Get("Content-Type") != "image/jpeg" || !strings.Contains(rwImg.Header().Get("Cache-Control"), "no-store") {
-		t.Fatalf("parking photo image failed: code=%d ct=%q cc=%q", rwImg.Code, rwImg.Header().Get("Content-Type"), rwImg.Header().Get("Cache-Control"))
+	for _, picType := range []string{"OVERHEAD", "REAR"} {
+		reqImg := httptest.NewRequest(http.MethodGet, "/admin/vehicles/1/parking-photos/"+picType, nil)
+		reqImg.AddCookie(sessCookie)
+		rwImg := httptest.NewRecorder()
+		h.ServeHTTP(rwImg, reqImg)
+		if rwImg.Code != http.StatusOK || rwImg.Header().Get("Content-Type") != "image/jpeg" || !strings.Contains(rwImg.Header().Get("Cache-Control"), "no-store") {
+			t.Fatalf("parking photo %s failed: code=%d ct=%q cc=%q", picType, rwImg.Code, rwImg.Header().Get("Content-Type"), rwImg.Header().Get("Cache-Control"))
+		}
 	}
 }
 

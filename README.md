@@ -4,7 +4,7 @@
 
 *MiMate is an unofficial, self-hosted, read-only-by-default data logger and analytics dashboard for Xiaomi EVs (Go + PostgreSQL 16 + Grafana), with Home Assistant integration, Bark/Webhook alerts, CLI, and a 16-tool read-only MCP server.*
 
-> 当前版本：`v1.0.0-rc.5`（预发布，双架构镜像 `linux/amd64` / `linux/arm64`：`ghcr.io/makedieorz/mimate:v1.0.0-rc.5` 与 `ghcr.io/makedieorz/mimate-grafana:v1.0.0-rc.5`）
+> 当前版本：`v1.0.0-rc.6`（预发布，双架构镜像 `linux/amd64` / `linux/arm64`：`ghcr.io/makedieorz/mimate:v1.0.0-rc.6` 与 `ghcr.io/makedieorz/mimate-grafana:v1.0.0-rc.6`）
 
 ---
 
