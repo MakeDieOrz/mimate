@@ -40,6 +40,9 @@ type RuntimeSettings struct {
 	// Read-only REST API / HACS integration / MCP Bearer token
 	APIToken string // secret (never rendered in HTML)
 
+	// Independent Wake-Hint Bearer token (never falls back to APIToken)
+	WakeToken string // secret (never rendered in HTML)
+
 	// Bark iOS push alerts
 	BarkURL           string // secret: contains device key (never rendered in HTML)
 	BarkGroup         string
@@ -58,6 +61,7 @@ type RuntimeSettings struct {
 	HasWebhookSecret bool
 	HasMQTTPassword  bool
 	HasAPIToken      bool
+	HasWakeToken     bool
 }
 
 // RuntimeSettingsUpdate carries a settings update plus explicit clear flags
@@ -68,6 +72,7 @@ type RuntimeSettingsUpdate struct {
 	ClearWebhookSecret bool
 	ClearMQTTPassword  bool
 	ClearAPIToken      bool
+	ClearWakeToken     bool
 }
 
 // Redacted returns a copy with all secret values removed while preserving Has* flags.
@@ -76,10 +81,12 @@ func (s RuntimeSettings) Redacted() RuntimeSettings {
 	s.HasWebhookSecret = s.HasWebhookSecret || strings.TrimSpace(s.WebhookSecret) != ""
 	s.HasMQTTPassword = s.HasMQTTPassword || strings.TrimSpace(s.MQTTPassword) != ""
 	s.HasAPIToken = s.HasAPIToken || strings.TrimSpace(s.APIToken) != ""
+	s.HasWakeToken = s.HasWakeToken || strings.TrimSpace(s.WakeToken) != ""
 	s.BarkURL = ""
 	s.WebhookSecret = ""
 	s.MQTTPassword = ""
 	s.APIToken = ""
+	s.WakeToken = ""
 	return s
 }
 
@@ -141,7 +148,7 @@ func RuntimeSettingsFromEnv() RuntimeSettings {
 		GeocodingEnabled:      geocodingEnabled,
 		NominatimURL:          nominatimURL,
 		QuietHours:            strings.TrimSpace(os.Getenv("MIMATE_QUIET_HOURS")),
-		SafeFallbackMinutes:   envIntDefault("MIMATE_SAFE_FALLBACK_MINUTES", 0, true),
+		SafeFallbackMinutes:   envIntDefault("MIMATE_SAFE_FALLBACK_MINUTES", 5, true),
 		IdleToSleepMinutes:    envIntDefault("MIMATE_IDLE_TO_SLEEP_MINUTES", 5, false),
 		SleepPendingMinutes:   envIntDefault("MIMATE_SLEEP_PENDING_MINUTES", 12, false),
 		MQTTBroker:            firstNonEmptyEnv("MQTT_BROKER", "MQTT_HOST"),
@@ -161,11 +168,13 @@ func RuntimeSettingsFromEnv() RuntimeSettings {
 		WebhookSecret:         os.Getenv("MIMATE_WEBHOOK_SECRET"),
 		WebhookAllowedHosts:   strings.TrimSpace(os.Getenv("MIMATE_WEBHOOK_ALLOWED_HOSTS")),
 		APIToken:              strings.TrimSpace(os.Getenv("MIMATE_API_TOKEN")),
+		WakeToken:             strings.TrimSpace(os.Getenv("MIMATE_WAKE_TOKEN")),
 	}
 	s.HasBarkURL = s.BarkURL != ""
 	s.HasWebhookSecret = s.WebhookSecret != ""
 	s.HasMQTTPassword = s.MQTTPassword != ""
 	s.HasAPIToken = s.APIToken != ""
+	s.HasWakeToken = s.WakeToken != ""
 	return s
 }
 
@@ -186,6 +195,7 @@ const (
 	secretKeyWebhookSecret = "webhook_secret"
 	secretKeyMQTTPassword  = "mqtt_password"
 	secretKeyAPIToken      = "api_token"
+	secretKeyWakeToken     = "wake_token"
 	secretClearedPrefix    = "secret_cleared:"
 )
 
@@ -285,11 +295,17 @@ func MergeRuntimeSettings(base RuntimeSettings, plain, secrets map[string]string
 	} else if v, ok := secrets[secretKeyAPIToken]; ok {
 		out.APIToken = strings.TrimSpace(v)
 	}
+	if plain[secretClearedPrefix+secretKeyWakeToken] == "1" {
+		out.WakeToken = ""
+	} else if v, ok := secrets[secretKeyWakeToken]; ok {
+		out.WakeToken = strings.TrimSpace(v)
+	}
 
 	out.HasBarkURL = strings.TrimSpace(out.BarkURL) != ""
 	out.HasWebhookSecret = strings.TrimSpace(out.WebhookSecret) != ""
 	out.HasMQTTPassword = strings.TrimSpace(out.MQTTPassword) != ""
 	out.HasAPIToken = strings.TrimSpace(out.APIToken) != ""
+	out.HasWakeToken = strings.TrimSpace(out.WakeToken) != ""
 	return out
 }
 
@@ -410,6 +426,7 @@ func (r *PGRepo) SaveRuntimeSettings(ctx context.Context, upd RuntimeSettingsUpd
 		{key: secretKeyWebhookSecret, val: s.WebhookSecret, clear: upd.ClearWebhookSecret},
 		{key: secretKeyMQTTPassword, val: s.MQTTPassword, clear: upd.ClearMQTTPassword},
 		{key: secretKeyAPIToken, val: strings.TrimSpace(s.APIToken), clear: upd.ClearAPIToken},
+		{key: secretKeyWakeToken, val: strings.TrimSpace(s.WakeToken), clear: upd.ClearWakeToken},
 	}
 
 	for _, su := range secretUpdates {

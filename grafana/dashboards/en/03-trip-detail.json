@@ -734,7 +734,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Live-polled drives only",
+      "description": "Live telemetry speed \u0026 SOC matched to this trip window",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -804,7 +804,7 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT observed_at AS time, speed_kmh AS \"Speed (km/h)\", soc_percent AS \"SOC (%)\" FROM analytics.v_drive_positions WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN trip_id = '${trip_id:raw}'::bigint ELSE trip_id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) AND (speed_kmh IS NOT NULL OR soc_percent IS NOT NULL) ORDER BY observed_at;",
+          "rawSql": "SELECT observed_at AS time, speed_kmh AS \"Speed (km/h)\", soc_percent AS \"SOC (%)\" FROM analytics.v_drive_telemetry WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN trip_id = '${trip_id:raw}'::bigint ELSE trip_id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) ORDER BY observed_at;",
           "refId": "A"
         }
       ],

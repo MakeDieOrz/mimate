@@ -7,6 +7,7 @@ import (
 
 func TestFSMDrivingToSuspendedAndWakeHint(t *testing.T) {
 	cfg := DefaultConfig()
+	cfg.SafeFallbackPollEvery = 0
 	cfg.IdleToSleepPending = 5 * time.Minute
 	cfg.SleepPendingWindow = 10 * time.Minute
 	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
@@ -166,5 +167,66 @@ func TestSchedulerUpdateConfigHotReload(t *testing.T) {
 	sched.UpdateConfig(ConfigFromValues("", 30, 5, 12))
 	if !sched.ShouldAllow(1, JobTelemetryLive, quietTime.Add(4*time.Minute)) {
 		t.Fatal("expected polling allowed after disabling quiet hours via UpdateConfig")
+	}
+}
+
+func TestFSMDefaultFallbackAndMinuteQuietHours(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	cfg := DefaultConfig()
+	if cfg.SafeFallbackPollEvery != 5*time.Minute {
+		t.Fatalf("expected default SafeFallbackPollEvery=5m, got %v", cfg.SafeFallbackPollEvery)
+	}
+	cfg.Location = loc
+
+	// Suspended vehicle allows fallback probe after 5m, wakes to Driving when gear=D, stays Suspended when parked.
+	base := time.Date(2026, 12, 23, 9, 0, 0, 0, loc)
+	f := NewFSM(cfg, base)
+	f.CollectorState = StateSuspended
+	f.Activity = ActivityParked
+	f.LastPollAt = base
+	if _, ok := f.NextPollDelay(base.Add(4 * time.Minute)); ok {
+		t.Fatal("fallback probe must wait full 5m interval")
+	}
+	if _, ok := f.NextPollDelay(base.Add(5 * time.Minute)); !ok {
+		t.Fatal("fallback probe should fire after 5m when outside quiet hours")
+	}
+	if st := f.Evaluate(base.Add(5*time.Minute), Observation{Gear: "P"}); st != StateSuspended {
+		t.Fatalf("expected parked observation during fallback to stay Suspended, got %s", st)
+	}
+	if st := f.Evaluate(base.Add(10*time.Minute), Observation{Gear: "D"}); st != StateDriving {
+		t.Fatalf("expected Driving observation during fallback to resume Driving, got %s", st)
+	}
+
+	// Minute-precision quiet hours: 23:30-06:30 and same-hour 00:15-00:45.
+	sm, em, ok := ParseQuietHoursMinutes("23:30-06:30")
+	if !ok || sm != 23*60+30 || em != 6*60+30 {
+		t.Fatalf("unexpected ParseQuietHoursMinutes(23:30-06:30): %d-%d ok=%v", sm, em, ok)
+	}
+	qCfg := ConfigFromValues("23:30-06:30", 5, 5, 12)
+	qf := NewFSM(qCfg, base)
+	qf.CollectorState = StateSuspended
+	qf.LastPollAt = time.Date(2026, 12, 23, 22, 0, 0, 0, loc)
+	if _, allow := qf.NextPollDelay(time.Date(2026, 12, 23, 23, 29, 0, 0, loc)); !allow {
+		t.Fatal("23:29 must be outside 23:30-06:30 quiet window")
+	}
+	if _, allow := qf.NextPollDelay(time.Date(2026, 12, 23, 23, 30, 0, 0, loc)); allow {
+		t.Fatal("23:30 must be inside 23:30-06:30 quiet window")
+	}
+	if _, allow := qf.NextPollDelay(time.Date(2026, 12, 24, 6, 29, 0, 0, loc)); allow {
+		t.Fatal("06:29 must be inside 23:30-06:30 quiet window")
+	}
+	if _, allow := qf.NextPollDelay(time.Date(2026, 12, 24, 6, 30, 0, 0, loc)); !allow {
+		t.Fatal("06:30 must be outside 23:30-06:30 quiet window")
+	}
+
+	sameHour := ConfigFromValues("00:15-00:45", 5, 5, 12)
+	sf := NewFSM(sameHour, base)
+	sf.CollectorState = StateSuspended
+	sf.LastPollAt = time.Date(2026, 12, 22, 23, 0, 0, 0, loc)
+	if _, allow := sf.NextPollDelay(time.Date(2026, 12, 23, 0, 20, 0, 0, loc)); allow {
+		t.Fatal("00:20 must be inside same-hour quiet window 00:15-00:45")
+	}
+	if _, allow := sf.NextPollDelay(time.Date(2026, 12, 23, 0, 50, 0, 0, loc)); !allow {
+		t.Fatal("00:50 must be outside same-hour quiet window 00:15-00:45")
 	}
 }

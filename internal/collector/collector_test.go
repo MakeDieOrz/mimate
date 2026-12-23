@@ -602,6 +602,7 @@ func TestCollectorSleepSafeFSMAndParkingSentryDrain(t *testing.T) {
 
 	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
 	cfg := engine.DefaultConfig()
+	cfg.SafeFallbackPollEvery = 0
 	cfg.DrivingInterval = 10 * time.Second
 	cfg.IdleInterval = 10 * time.Second
 	cfg.IdleToSleepPending = 60 * time.Second

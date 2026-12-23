@@ -1105,10 +1105,115 @@ func (r *PGRepo) UpsertPublicChargeOrder(ctx context.Context, accountID int64, o
 	return err
 }
 
+// MergeTelemetryChargingSessions folds live `source='telemetry'` charging sessions
+// into overlapping official `source='cloud_history'` sessions so power/voltage/current
+// curves, SOC bounds, and peak power stay attached to the canonical record without duplicates.
+func (r *PGRepo) MergeTelemetryChargingSessions(ctx context.Context, vehicleID int64) (int, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT t.id,
+		       (SELECT c.id
+		        FROM core.charging_sessions c
+		        WHERE c.vehicle_id = t.vehicle_id
+		          AND c.source = 'cloud_history'
+		          AND t.started_at <= COALESCE(c.ended_at, c.started_at + GREATEST(COALESCE(c.duration_sec, 0), 0) * interval '1 second') + interval '15 minutes'
+		          AND COALESCE(t.ended_at, t.started_at + GREATEST(COALESCE(t.duration_sec, 0), 0) * interval '1 second') >= c.started_at - interval '15 minutes'
+		        ORDER BY ABS(EXTRACT(EPOCH FROM (c.started_at - t.started_at))) ASC, c.id ASC
+		        LIMIT 1) AS cloud_id
+		FROM core.charging_sessions t
+		WHERE t.source = 'telemetry'
+		  AND t.external_id IS NULL
+		  AND ($1::bigint = 0 OR t.vehicle_id = $1::bigint)
+		ORDER BY t.started_at ASC, t.id ASC`, vehicleID)
+	if err != nil {
+		return 0, err
+	}
+	type mergePair struct {
+		telID   int64
+		cloudID int64
+	}
+	var pairs []mergePair
+	for rows.Next() {
+		var telID int64
+		var cloudID *int64
+		if err := rows.Scan(&telID, &cloudID); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		if cloudID != nil && *cloudID > 0 && *cloudID != telID {
+			pairs = append(pairs, mergePair{telID: telID, cloudID: *cloudID})
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+
+	merged := 0
+	for _, p := range pairs {
+		tx, err := r.pool.Begin(ctx)
+		if err != nil {
+			return merged, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE core.charging_samples SET session_id = $2::bigint WHERE session_id = $1::bigint`, p.telID, p.cloudID); err != nil {
+			_ = tx.Rollback(ctx)
+			return merged, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE core.home_charger_sessions SET reconciled_charge_id = $2::bigint WHERE reconciled_charge_id = $1::bigint`, p.telID, p.cloudID); err != nil {
+			_ = tx.Rollback(ctx)
+			return merged, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE core.public_charge_orders SET reconciled_charge_id = $2::bigint WHERE reconciled_charge_id = $1::bigint`, p.telID, p.cloudID); err != nil {
+			_ = tx.Rollback(ctx)
+			return merged, err
+		}
+		tag, err := tx.Exec(ctx, `
+			UPDATE core.charging_sessions c
+			SET start_soc        = COALESCE(c.start_soc, t.start_soc),
+			    end_soc          = COALESCE(c.end_soc, t.end_soc),
+			    start_range_km   = COALESCE(c.start_range_km, t.start_range_km),
+			    end_range_km     = COALESCE(c.end_range_km, t.end_range_km),
+			    max_power_kw     = NULLIF(GREATEST(COALESCE(c.max_power_kw, 0), COALESCE(t.max_power_kw, 0)), 0),
+			    wgs84_lat        = COALESCE(c.wgs84_lat, t.wgs84_lat),
+			    wgs84_lon        = COALESCE(c.wgs84_lon, t.wgs84_lon),
+			    geofence_id      = COALESCE(c.geofence_id, t.geofence_id),
+			    manual_cost      = COALESCE(c.manual_cost, t.manual_cost),
+			    points_used      = c.points_used OR t.points_used,
+			    energy_meter_kwh = COALESCE(c.energy_meter_kwh, t.energy_meter_kwh),
+			    quality          = 'reconciled',
+			    reconciled_at    = now()
+			FROM core.charging_sessions t
+			WHERE c.id = $2::bigint AND t.id = $1::bigint`, p.telID, p.cloudID)
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return merged, err
+		}
+		if tag.RowsAffected() == 0 {
+			_ = tx.Rollback(ctx)
+			continue
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM core.charging_sessions WHERE id = $1::bigint`, p.telID); err != nil {
+			_ = tx.Rollback(ctx)
+			return merged, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return merged, err
+		}
+		merged++
+	}
+	if merged > 0 {
+		slog.Info("charging_sessions_merged", "module", "storage", "vehicle_id", vehicleID, "merged", merged)
+	}
+	return merged, nil
+}
+
 // ReconcileChargingLedger promotes charging_sessions energy/cost priority using
 // authoritative wallbox meter readings and completed public charge orders.
 func (r *PGRepo) ReconcileChargingLedger(ctx context.Context, vehicleID, accountID int64) (int, error) {
-	reconciled := 0
+	reconciled, merr := r.MergeTelemetryChargingSessions(ctx, vehicleID)
+	if merr != nil {
+		slog.Warn("merge_telemetry_charges_failed", "module", "storage", "vehicle_id", vehicleID, "err", merr.Error())
+		reconciled = 0
+	}
 
 	// 1. Reconcile home wallbox meter sessions (within widened plug-in/out overlap window ± 30 minutes).
 	rows, err := r.pool.Query(ctx, `

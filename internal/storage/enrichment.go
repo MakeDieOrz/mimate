@@ -457,12 +457,68 @@ func (r *PGRepo) lookupNearestTelemetryCoord(ctx context.Context, vehicleID int6
 	return lat, lon, err == nil
 }
 
+func (r *PGRepo) backfillTripsFromTelemetry(ctx context.Context) error {
+	_, err := r.pool.Exec(ctx, `
+		UPDATE core.trips t
+		SET start_soc     = COALESCE(t.start_soc, first_s.soc_percent),
+		    end_soc       = COALESCE(t.end_soc, last_s.soc_percent),
+		    max_speed_kmh = COALESCE(t.max_speed_kmh, agg.max_speed_kmh)
+		FROM (
+		    SELECT tr.id AS trip_id, MAX(s.speed_kmh) AS max_speed_kmh
+		    FROM core.trips tr
+		    JOIN core.telemetry_samples s
+		      ON s.vehicle_id = tr.vehicle_id
+		     AND s.observed_at BETWEEN tr.started_at - interval '2 minutes'
+		                           AND COALESCE(tr.ended_at, tr.started_at + GREATEST(COALESCE(tr.duration_sec, 0), 0) * interval '1 second') + interval '2 minutes'
+		    GROUP BY tr.id
+		) agg
+		LEFT JOIN LATERAL (
+		    SELECT s.soc_percent
+		    FROM core.trips tr2
+		    JOIN core.telemetry_samples s
+		      ON s.vehicle_id = tr2.vehicle_id
+		     AND s.soc_percent IS NOT NULL
+		     AND s.observed_at BETWEEN tr2.started_at - interval '2 minutes'
+		                           AND COALESCE(tr2.ended_at, tr2.started_at + GREATEST(COALESCE(tr2.duration_sec, 0), 0) * interval '1 second') + interval '2 minutes'
+		    WHERE tr2.id = agg.trip_id
+		    ORDER BY s.observed_at ASC, s.id ASC
+		    LIMIT 1
+		) first_s ON TRUE
+		LEFT JOIN LATERAL (
+		    SELECT s.soc_percent
+		    FROM core.trips tr3
+		    JOIN core.telemetry_samples s
+		      ON s.vehicle_id = tr3.vehicle_id
+		     AND s.soc_percent IS NOT NULL
+		     AND s.observed_at BETWEEN tr3.started_at - interval '2 minutes'
+		                           AND COALESCE(tr3.ended_at, tr3.started_at + GREATEST(COALESCE(tr3.duration_sec, 0), 0) * interval '1 second') + interval '2 minutes'
+		    WHERE tr3.id = agg.trip_id
+		    ORDER BY s.observed_at DESC, s.id DESC
+		    LIMIT 1
+		) last_s ON TRUE
+		WHERE t.id = agg.trip_id
+		  AND (
+		      (t.start_soc IS NULL AND first_s.soc_percent IS NOT NULL) OR
+		      (t.end_soc IS NULL AND last_s.soc_percent IS NOT NULL) OR
+		      (t.max_speed_kmh IS NULL AND agg.max_speed_kmh IS NOT NULL)
+		  )`)
+	return err
+}
+
 // RecalculateOfflineEnrichment performs Phase 1 enrichment using zero outbound network calls:
 // geofences, offline China province/city/district lookup (coords + text fallback), cached
 // core.addresses, and piecewise TOU/annual-tier billing. Safe to run synchronously on boot or HTTP requests.
 func (r *PGRepo) RecalculateOfflineEnrichment(ctx context.Context) (EnrichmentReport, error) {
 	_, _ = r.RepairGCJ02CloudHistoryOnce(ctx)
 	var rep EnrichmentReport
+	if _, merr := r.MergeTelemetryChargingSessions(ctx, 0); merr != nil {
+		slog.Warn("offline_merge_telemetry_charges_failed", "module", "storage", "err", merr.Error())
+		rep.Errors++
+	}
+	if terr := r.backfillTripsFromTelemetry(ctx); terr != nil {
+		slog.Warn("offline_trip_telemetry_backfill_failed", "module", "storage", "err", terr.Error())
+		rep.Errors++
+	}
 	fences, err := r.ListGeofences(ctx)
 	if err != nil {
 		return rep, err

@@ -28,7 +28,7 @@
 
 ## 快速开始 / Quick Start (Docker Compose)
 
-> **当前版本**：`v1.0.0-rc.3`（1.0 预发布：在 `rc.2` 全量审计修复基础上，补齐跨年充电按实际功率梯形积分拆分、MQTT 启动首次连接失败后台自动重连与重订阅、以及历史同步与深度回填统一互斥锁；双架构镜像 `:1.0.0-rc.3` / `:v1.0.0-rc.3` / `:latest`。）
+> **当前版本**：`v1.0.0-rc.4`（1.0 预发布：默认 5 分钟非免打扰时段休眠探测避免睡死、免打扰精确到分钟、设置页补全 `BarkIcon` 与热更新 `WakeToken`、新增 `analytics.v_drive_telemetry` 打通行车车速/SOC 曲线及回填、实时与云端充电记录自动合并保留功率/电压/电流曲线；双架构镜像 `:1.0.0-rc.4` / `:v1.0.0-rc.4` / `:latest`。）
 
 1. 在 NAS Docker UI（如绿联 UGOS Pro / 群晖 Container Manager / Portainer）直接粘贴仓库的 [docker-compose.yml](docker-compose.yml)（或使用 `.env` + `docker compose pull && docker compose up -d`）：
    - 自动创建 `pgdata` 与 `grafana-data` 命名卷，无需挂载 `init-roles.sh` 或 `grafana/` 目录；

@@ -200,6 +200,7 @@ func cmdServe(ctx context.Context, args []string) error {
 	var rt *runtimeManager
 	initialGrafanaURL := baseEnv.GrafanaURL
 	initialAPIToken := baseEnv.APIToken
+	initialWakeToken := baseEnv.WakeToken
 	if !*useMock && rwPool != nil {
 		if kr, kerr := vault.LoadKeyRingFromEnv("MIMATE_MASTER_KEY_FILE", "MIMATE_MASTER_KEY"); kerr == nil {
 			repo := storage.NewPGRepo(rwPool, kr)
@@ -216,6 +217,7 @@ func cmdServe(ctx context.Context, args []string) error {
 			}
 			initialGrafanaURL = effective.GrafanaURL
 			initialAPIToken = effective.APIToken
+			initialWakeToken = effective.WakeToken
 			for _, w := range rt.Apply(effective) {
 				slog.Warn("runtime_apply_warning", "module", "boot", "warning", w)
 			}
@@ -273,7 +275,7 @@ func cmdServe(ctx context.Context, args []string) error {
 		AdminUser:     envOr("MIMATE_ADMIN_USER", "admin"),
 		AdminPassword: os.Getenv("MIMATE_ADMIN_PASSWORD"),
 		APIToken:      initialAPIToken,
-		WakeToken:     os.Getenv("MIMATE_WAKE_TOKEN"),
+		WakeToken:     initialWakeToken,
 		EnableHTTPMCP: strings.EqualFold(os.Getenv("MIMATE_ENABLE_HTTP_MCP"), "true"),
 		GrafanaURL:    initialGrafanaURL,
 		Version:       Version,

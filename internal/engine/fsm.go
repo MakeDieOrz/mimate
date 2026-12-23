@@ -57,6 +57,8 @@ type Config struct {
 	QuietHoursEnabled     bool
 	QuietStartHour        int // e.g. 23
 	QuietEndHour          int // e.g. 7
+	QuietStartMinute      int // minutes from local midnight [0..1439]
+	QuietEndMinute        int // minutes from local midnight [0..1439]
 	SafeFallbackPollEvery time.Duration
 	Location              *time.Location
 }
@@ -74,13 +76,15 @@ func DefaultConfig() Config {
 		QuietHoursEnabled:     false,
 		QuietStartHour:        23,
 		QuietEndHour:          7,
-		SafeFallbackPollEvery: 0, // 0 disables automatic wakeup probes while Suspended
+		QuietStartMinute:      23 * 60,
+		QuietEndMinute:        7 * 60,
+		SafeFallbackPollEvery: 5 * time.Minute, // 0 disables automatic wakeup probes while Suspended
 		Location:              time.FixedZone("CST", 8*3600),
 	}
 }
 
-// ParseQuietHours parses "HH:MM-HH:MM" or "HH-HH" into start/end hours [0..23].
-func ParseQuietHours(spec string) (startHour, endHour int, ok bool) {
+// ParseQuietHoursMinutes parses "HH:MM-HH:MM" or "HH-HH" into minutes from midnight [0..1439].
+func ParseQuietHoursMinutes(spec string) (startMin, endMin int, ok bool) {
 	spec = strings.TrimSpace(spec)
 	if spec == "" {
 		return 0, 0, false
@@ -89,33 +93,49 @@ func ParseQuietHours(spec string) (startHour, endHour int, ok bool) {
 	if !found {
 		return 0, 0, false
 	}
-	parseHour := func(s string) (int, bool) {
+	parseMin := func(s string) (int, bool) {
 		s = strings.TrimSpace(s)
-		if hStr, _, hasColon := strings.Cut(s, ":"); hasColon {
-			s = hStr
-		}
-		h, err := strconv.Atoi(s)
+		hStr, mStr, hasColon := strings.Cut(s, ":")
+		h, err := strconv.Atoi(strings.TrimSpace(hStr))
 		if err != nil || h < 0 || h > 23 {
 			return 0, false
 		}
-		return h, true
+		m := 0
+		if hasColon {
+			m, err = strconv.Atoi(strings.TrimSpace(mStr))
+			if err != nil || m < 0 || m > 59 {
+				return 0, false
+			}
+		}
+		return h*60 + m, true
 	}
-	sh, ok1 := parseHour(left)
-	eh, ok2 := parseHour(right)
-	if !ok1 || !ok2 || sh == eh {
+	sm, ok1 := parseMin(left)
+	em, ok2 := parseMin(right)
+	if !ok1 || !ok2 || sm == em {
 		return 0, 0, false
 	}
-	return sh, eh, true
+	return sm, em, true
+}
+
+// ParseQuietHours parses "HH:MM-HH:MM" or "HH-HH" into start/end hours [0..23].
+func ParseQuietHours(spec string) (startHour, endHour int, ok bool) {
+	sm, em, valid := ParseQuietHoursMinutes(spec)
+	if !valid {
+		return 0, 0, false
+	}
+	return sm / 60, em / 60, true
 }
 
 // ConfigFromValues builds an FSM Config from DefaultConfig() overridden by typed
 // runtime settings values (always using FixedZone CST for scratch container safety).
 func ConfigFromValues(quietHours string, safeFallbackMin, idleToSleepMin, sleepPendingMin int) Config {
 	cfg := DefaultConfig()
-	if sh, eh, ok := ParseQuietHours(quietHours); ok {
+	if sm, em, ok := ParseQuietHoursMinutes(quietHours); ok {
 		cfg.QuietHoursEnabled = true
-		cfg.QuietStartHour = sh
-		cfg.QuietEndHour = eh
+		cfg.QuietStartMinute = sm
+		cfg.QuietEndMinute = em
+		cfg.QuietStartHour = sm / 60
+		cfg.QuietEndHour = em / 60
 	}
 	if safeFallbackMin >= 0 {
 		cfg.SafeFallbackPollEvery = time.Duration(safeFallbackMin) * time.Minute
@@ -327,12 +347,20 @@ func (f *FSM) inQuietHours(now time.Time) bool {
 	if loc == nil {
 		loc = time.Local
 	}
-	h := now.In(loc).Hour()
-	start, end := f.cfg.QuietStartHour, f.cfg.QuietEndHour
-	if start < end {
-		return h >= start && h < end
+	t := now.In(loc)
+	curMin := t.Hour()*60 + t.Minute()
+	startMin, endMin := f.cfg.QuietStartMinute, f.cfg.QuietEndMinute
+	if startMin == 0 && endMin == 0 {
+		startMin = f.cfg.QuietStartHour * 60
+		endMin = f.cfg.QuietEndHour * 60
 	}
-	return h >= start || h < end
+	if startMin == endMin {
+		return false
+	}
+	if startMin < endMin {
+		return curMin >= startMin && curMin < endMin
+	}
+	return curMin >= startMin || curMin < endMin
 }
 
 func isDrivingGear(gear string) bool {

@@ -772,10 +772,12 @@
                     <input id="cfg-quiet-end" name="quiet_end" type="time" aria-label="免打扰结束时间">
                     <button type="button" class="btn btn-sm" id="cfg-quiet-clear">清空</button>
                   </div>
+                  <p class="field-hint">精确到分钟，如 23:30 至 06:30，仅挂起停车态，不影响行车与充电。</p>
                 </div>
                 <div class="field">
                   <label for="cfg-fallback">休眠探测间隔（分钟）</label>
                   <input id="cfg-fallback" name="safe_fallback_minutes" type="number" min="0" value="{{.Settings.SafeFallbackMinutes}}">
+                  <p class="field-hint">默认 5 分钟；设为 0 则挂起后永不自动探测。默认频率：行驶 15s / 充电 45s / 静置 60s / 云端同步 30min。</p>
                 </div>
                 <div class="field">
                   <label for="cfg-idle">静置观察（分钟）</label>
@@ -806,6 +808,10 @@
                 <div class="field">
                   <label for="cfg-bark-sound">Bark 铃声</label>
                   <input id="cfg-bark-sound" name="bark_sound" type="text" value="{{.Settings.BarkSound}}">
+                </div>
+                <div class="field form-grid-wide">
+                  <label for="cfg-bark-icon">Bark 图标 URL</label>
+                  <input id="cfg-bark-icon" name="bark_icon" type="url" value="{{.Settings.BarkIcon}}" placeholder="可选，如 https://example.com/icon.png">
                 </div>
                 <div class="field">
                   <label for="cfg-bark-ts">重要事件</label>
@@ -868,6 +874,14 @@
                     <button type="button" class="btn btn-sm" data-toggle-password="cfg-api-token" aria-pressed="false" aria-label="显示 API Token">显示</button>
                   </div>
                   <label class="check-label"><input type="checkbox" name="clear_api_token">清空 Token</label>
+                </div>
+                <div class="field">
+                  <label for="cfg-wake-token">Wake Token（快捷指令唤醒） {{if .Settings.HasWakeToken}}<span class="badge badge-ok">已配置</span>{{end}}</label>
+                  <div class="input-group">
+                    <input id="cfg-wake-token" name="wake_token" type="password" value="" autocomplete="new-password" placeholder="留空保持原值，或在「HA 集成」页一键生成">
+                    <button type="button" class="btn btn-sm" data-toggle-password="cfg-wake-token" aria-pressed="false" aria-label="显示 Wake Token">显示</button>
+                  </div>
+                  <label class="check-label"><input type="checkbox" name="clear_wake_token">清空 Wake Token</label>
                 </div>
               </div>
             </fieldset>
@@ -992,6 +1006,28 @@
                 <div class="input-group">
                   <input id="generated-api-token" type="text" readonly value="{{.GeneratedAPIToken}}" aria-label="新生成的 API Token">
                   <button type="button" class="btn btn-sm" data-copy-target="generated-api-token">复制</button>
+                </div>
+                <p class="field-hint">仅展示这一次，刷新页面后将隐藏；可在「设置」里随时替换或清空。</p>
+              </div>
+              {{end}}
+            </div>
+            <div class="subcard">
+              <h3>快捷指令自动唤醒（Wake Hint）</h3>
+              <p class="field-hint">手机连上车载蓝牙时调用 <code>POST /api/v1/vehicles/&lt;id&gt;/wake-hint</code>（使用独立 Wake Token，不会复用只读 API Token）。</p>
+              <div class="inline-row mt-xs">
+                <span class="badge {{if .HasWakeToken}}badge-ok{{else}}badge-muted{{end}}">{{if .HasWakeToken}}Wake Token 已配置{{else}}Wake Token 未配置{{end}}</span>
+                {{if .HasSettings}}
+                <form method="POST" action="/admin/wake-token/generate">
+                  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+                  <button type="submit" class="btn btn-sm">{{if .HasWakeToken}}重新生成 Wake Token{{else}}生成随机 Wake Token{{end}}</button>
+                </form>
+                {{end}}
+              </div>
+              {{if .GeneratedWakeToken}}
+              <div class="mt-xs">
+                <div class="input-group">
+                  <input id="generated-wake-token" type="text" readonly value="{{.GeneratedWakeToken}}" aria-label="新生成的 Wake Token">
+                  <button type="button" class="btn btn-sm" data-copy-target="generated-wake-token">复制</button>
                 </div>
                 <p class="field-hint">仅展示这一次，刷新页面后将隐藏；可在「设置」里随时替换或清空。</p>
               </div>

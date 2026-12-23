@@ -734,7 +734,7 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "仅实时采集的行程含曲线数据",
+      "description": "自动关联行程时间窗内的实时遥测车速与电量",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -804,7 +804,7 @@
       "targets": [
         {
           "format": "time_series",
-          "rawSql": "SELECT observed_at AS time, speed_kmh AS \"车速(km/h)\", soc_percent AS \"电量(%)\" FROM analytics.v_drive_positions WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN trip_id = '${trip_id:raw}'::bigint ELSE trip_id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) AND (speed_kmh IS NOT NULL OR soc_percent IS NOT NULL) ORDER BY observed_at;",
+          "rawSql": "SELECT observed_at AS time, speed_kmh AS \"车速(km/h)\", soc_percent AS \"电量(%)\" FROM analytics.v_drive_telemetry WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN trip_id = '${trip_id:raw}'::bigint ELSE trip_id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) ORDER BY observed_at;",
           "refId": "A"
         }
       ],

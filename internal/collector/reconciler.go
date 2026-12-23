@@ -585,6 +585,10 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 					continue
 				}
 				synced++
+				nowUTC := r.now()
+				if needsDetail && !t.EndedAt.IsZero() && nowUTC.Sub(t.EndedAt) <= 10*time.Minute {
+					r.scheduler.WakeHint(v.ID, nowUTC)
+				}
 				if needsDetail {
 					anyNew = true
 					if detail, derr := r.client.GetTripDetail(ctx, sess, v.VID, t.ExternalID); derr == nil {
@@ -621,6 +625,11 @@ func (r *Runner) syncVehicleHistory(ctx context.Context, accountID int64, v stor
 		for _, ch := range charges {
 			if _, uerr := r.store.UpsertChargeSession(ctx, v.ID, ch); uerr == nil {
 				synced++
+				nowUTC := r.now()
+				chEnd := ch.StartedAt.Add(time.Duration(ch.DurationSec) * time.Second)
+				if nowUTC.Sub(ch.StartedAt) <= 15*time.Minute || nowUTC.Sub(chEnd) <= 15*time.Minute {
+					r.scheduler.WakeHint(v.ID, nowUTC)
+				}
 			}
 		}
 		return nil

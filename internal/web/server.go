@@ -119,9 +119,10 @@ type Server struct {
 	templates    *template.Template
 	mux          *http.ServeMux
 
-	mu          sync.Mutex
-	apiTokenVal string
-	sessions    map[string]sessionData
+	mu           sync.Mutex
+	apiTokenVal  string
+	wakeTokenVal string
+	sessions     map[string]sessionData
 
 	loginMu       sync.Mutex
 	loginAttempts map[string]loginAttemptBucket
@@ -236,8 +237,17 @@ func (s *Server) apiToken() string {
 	return s.apiTokenVal
 }
 
+// SetWakeToken hot-updates the independent Bearer token accepted by POST /api/v1/vehicles/{id}/wake-hint.
+func (s *Server) SetWakeToken(token string) {
+	s.mu.Lock()
+	s.wakeTokenVal = strings.TrimSpace(token)
+	s.mu.Unlock()
+}
+
 func (s *Server) wakeToken() string {
-	return strings.TrimSpace(s.cfg.WakeToken)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.wakeTokenVal
 }
 
 func (s *Server) requireTokenFunc(tokenFn func() string, next http.HandlerFunc) http.HandlerFunc {
@@ -333,12 +343,13 @@ func (s *Server) clearLoginFailures(ip string) {
 }
 
 type sessionData struct {
-	Username              string
-	CSRFToken             string
-	PendingLoginID        string
-	PendingQRID           string
-	LastGeneratedAPIToken string
-	ExpiresAt             time.Time
+	Username               string
+	CSRFToken              string
+	PendingLoginID         string
+	PendingQRID            string
+	LastGeneratedAPIToken  string
+	LastGeneratedWakeToken string
+	ExpiresAt              time.Time
 }
 
 const sessionCookieName = "mimate_session"
@@ -478,6 +489,7 @@ func NewServer(cfg Config, q query.Querier, sched *engine.SleepSafeScheduler) (*
 	s := &Server{
 		cfg:           cfg,
 		apiTokenVal:   strings.TrimSpace(cfg.APIToken),
+		wakeTokenVal:  strings.TrimSpace(cfg.WakeToken),
 		querier:       q,
 		scheduler:     sched,
 		assetVer:      assetVer,
@@ -610,6 +622,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /admin/accounts/{id}/delete", s.handleAdminDeleteAccount)
 	s.mux.HandleFunc("POST /admin/settings", s.handleAdminSaveSettings)
 	s.mux.HandleFunc("POST /admin/api-token/generate", s.handleAdminGenerateAPIToken)
+	s.mux.HandleFunc("POST /admin/wake-token/generate", s.handleAdminGenerateWakeToken)
 	s.mux.HandleFunc("GET /admin/logs", s.handleAdminLogs)
 	s.mux.HandleFunc("POST /admin/logs/level", s.handleAdminSetLogLevel)
 	s.mux.HandleFunc("GET /admin/vehicles/{id}/parking-photos", s.handleAdminParkingPhotosList)
@@ -769,12 +782,14 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	var generatedAPIToken string
-	if sess.LastGeneratedAPIToken != "" {
+	var generatedAPIToken, generatedWakeToken string
+	if sess.LastGeneratedAPIToken != "" || sess.LastGeneratedWakeToken != "" {
 		generatedAPIToken = sess.LastGeneratedAPIToken
+		generatedWakeToken = sess.LastGeneratedWakeToken
 		s.mu.Lock()
 		if cur, exists := s.sessions[sid]; exists {
 			cur.LastGeneratedAPIToken = ""
+			cur.LastGeneratedWakeToken = ""
 			s.sessions[sid] = cur
 		}
 		s.mu.Unlock()
@@ -866,38 +881,40 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	haYAML := buildHALovelaceYAML(vehicles)
 
 	_ = s.templates.ExecuteTemplate(w, "index.html", map[string]interface{}{
-		"CSRFToken":         sess.CSRFToken,
-		"AssetVer":          s.assetVer,
-		"Version":           s.cfg.Version,
-		"GrafanaURL":        s.grafanaURL(),
-		"Vehicles":          vehicles,
-		"Accounts":          accounts,
-		"Health":            health,
-		"Charges":           charges,
-		"Geofences":         geofences,
-		"TariffPlans":       tariffs,
-		"HomeChargers":      homeChargers,
-		"Care":              care,
-		"Configs":           configs,
-		"Reports":           reports,
-		"ReportAgg":         reportAgg,
-		"ReportMD":          reportMD,
-		"HALovelaceYAML":    haYAML,
-		"HasPhotos":         s.photoProv != nil,
-		"MapInitJSON":       string(mapInitBytes),
-		"HasAdmin":          s.admin != nil,
-		"HasBackfill":       s.onBackfill != nil,
-		"HasOnboarder":      s.onboarder != nil,
-		"HasSettings":       hasSettings,
-		"Settings":          settings,
-		"PendingLoginID":    sess.PendingLoginID,
-		"PendingQR":         pendingQR,
-		"HasNotifier":       s.notifierActive(),
-		"HasLogBuffer":      s.logBuf != nil,
-		"LogLevel":          logLevel,
-		"HasAPIToken":       s.apiToken() != "",
-		"GeneratedAPIToken": generatedAPIToken,
-		"Flash":             r.URL.Query().Get("msg"),
+		"CSRFToken":          sess.CSRFToken,
+		"AssetVer":           s.assetVer,
+		"Version":            s.cfg.Version,
+		"GrafanaURL":         s.grafanaURL(),
+		"Vehicles":           vehicles,
+		"Accounts":           accounts,
+		"Health":             health,
+		"Charges":            charges,
+		"Geofences":          geofences,
+		"TariffPlans":        tariffs,
+		"HomeChargers":       homeChargers,
+		"Care":               care,
+		"Configs":            configs,
+		"Reports":            reports,
+		"ReportAgg":          reportAgg,
+		"ReportMD":           reportMD,
+		"HALovelaceYAML":     haYAML,
+		"HasPhotos":          s.photoProv != nil,
+		"MapInitJSON":        string(mapInitBytes),
+		"HasAdmin":           s.admin != nil,
+		"HasBackfill":        s.onBackfill != nil,
+		"HasOnboarder":       s.onboarder != nil,
+		"HasSettings":        hasSettings,
+		"Settings":           settings,
+		"PendingLoginID":     sess.PendingLoginID,
+		"PendingQR":          pendingQR,
+		"HasNotifier":        s.notifierActive(),
+		"HasLogBuffer":       s.logBuf != nil,
+		"LogLevel":           logLevel,
+		"HasAPIToken":        s.apiToken() != "",
+		"GeneratedAPIToken":  generatedAPIToken,
+		"HasWakeToken":       s.wakeToken() != "",
+		"GeneratedWakeToken": generatedWakeToken,
+		"Flash":              r.URL.Query().Get("msg"),
 	})
 }
 
@@ -1944,6 +1961,7 @@ func (s *Server) handleAdminSaveSettings(w http.ResponseWriter, r *http.Request)
 			BarkURL:               strings.TrimSpace(r.FormValue("bark_url")),
 			BarkGroup:             strings.TrimSpace(r.FormValue("bark_group")),
 			BarkSound:             strings.TrimSpace(r.FormValue("bark_sound")),
+			BarkIcon:              strings.TrimSpace(r.FormValue("bark_icon")),
 			BarkTimeSensitive:     strings.TrimSpace(r.FormValue("bark_time_sensitive")),
 			BarkAllowedHosts:      strings.TrimSpace(r.FormValue("bark_allowed_hosts")),
 			WebhookURL:            strings.TrimSpace(r.FormValue("webhook_url")),
@@ -1957,11 +1975,13 @@ func (s *Server) handleAdminSaveSettings(w http.ResponseWriter, r *http.Request)
 			EnableSentryControl:   formBool(r.FormValue("enable_sentry_control")),
 			EnableChargingControl: formBool(r.FormValue("enable_charging_control")),
 			APIToken:              strings.TrimSpace(r.FormValue("api_token")),
+			WakeToken:             strings.TrimSpace(r.FormValue("wake_token")),
 		},
 		ClearBarkURL:       formBool(r.FormValue("clear_bark_url")),
 		ClearWebhookSecret: formBool(r.FormValue("clear_webhook_secret")),
 		ClearMQTTPassword:  formBool(r.FormValue("clear_mqtt_password")),
 		ClearAPIToken:      formBool(r.FormValue("clear_api_token")),
+		ClearWakeToken:     formBool(r.FormValue("clear_wake_token")),
 	}
 
 	warnings, err := s.settingsMgr.SaveAndApplySettings(r.Context(), upd)
@@ -2014,6 +2034,44 @@ func (s *Server) handleAdminGenerateAPIToken(w http.ResponseWriter, r *http.Requ
 	s.mu.Unlock()
 	slog.Info("admin_api_token_generated", "module", "web")
 	redirectMsgTab(w, r, "已生成并启用新的 API Token（仅展示一次，请立即复制）", "tab-ha")
+}
+
+func (s *Server) handleAdminGenerateWakeToken(w http.ResponseWriter, r *http.Request) {
+	_, ok := s.requireAdminCSRF(w, r)
+	if !ok {
+		return
+	}
+	if s.settingsMgr == nil {
+		redirectMsgTab(w, r, "系统设置存储未启用，请通过 MIMATE_WAKE_TOKEN 环境变量配置", "tab-ha")
+		return
+	}
+	_, sid, sok := s.currentSession(r)
+	if !sok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	cur, err := s.settingsMgr.LoadSettings(r.Context())
+	if err != nil {
+		slog.Warn("admin_wake_token_load_failed", "module", "web", "err", err.Error())
+		redirectMsgTab(w, r, "读取设置失败："+err.Error(), "tab-ha")
+		return
+	}
+	tok := randomToken(32)
+	cur.WakeToken = tok
+	if _, err := s.settingsMgr.SaveAndApplySettings(r.Context(), storage.RuntimeSettingsUpdate{Settings: cur}); err != nil {
+		slog.Warn("admin_wake_token_save_failed", "module", "web", "err", err.Error())
+		redirectMsgTab(w, r, "生成 Wake Token 失败："+err.Error(), "tab-ha")
+		return
+	}
+	s.SetWakeToken(tok)
+	s.mu.Lock()
+	if sd, exists := s.sessions[sid]; exists {
+		sd.LastGeneratedWakeToken = tok
+		s.sessions[sid] = sd
+	}
+	s.mu.Unlock()
+	slog.Info("admin_wake_token_generated", "module", "web")
+	redirectMsgTab(w, r, "已生成并启用新的 Wake Token（仅展示一次，请立即复制）", "tab-ha")
 }
 
 func (s *Server) handleAdminLogs(w http.ResponseWriter, r *http.Request) {

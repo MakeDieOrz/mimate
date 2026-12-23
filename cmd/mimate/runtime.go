@@ -111,6 +111,7 @@ func (m *runtimeManager) Apply(cfg storage.RuntimeSettings) []string {
 	}
 	if srv != nil {
 		srv.SetAPIToken(strings.TrimSpace(cfg.APIToken))
+		srv.SetWakeToken(strings.TrimSpace(cfg.WakeToken))
 	}
 
 	// 2b. Optional OSM Nominatim reverse geocoder

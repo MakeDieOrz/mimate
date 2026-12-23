@@ -262,4 +262,99 @@ func TestPostgresIntegrationAuditSuite(t *testing.T) {
 	if err != nil || creds.PassToken != "pt-int-secret" {
 		t.Fatalf("LoadAccountAuth after rotation failed: err=%v pass=%q", err, creds.PassToken)
 	}
+
+	// 6. Live telemetry speed/SOC curve view + trip backfill.
+	f64 := func(v float64) *float64 { return &v }
+	if err := repo2.InsertTelemetrySample(ctx, vehID, provider.TelemetrySnapshot{
+		ObservedAt: tStart.Add(2 * time.Minute),
+		ReceivedAt: tStart.Add(2 * time.Minute),
+		Source:     "telemetry",
+		Quality:    "live",
+		SOCPercent: f64(82.0),
+		SpeedKMH:   f64(45.0),
+	}); err != nil {
+		t.Fatalf("InsertTelemetrySample 1: %v", err)
+	}
+	if err := repo2.InsertTelemetrySample(ctx, vehID, provider.TelemetrySnapshot{
+		ObservedAt: tEnd.Add(-2 * time.Minute),
+		ReceivedAt: tEnd.Add(-2 * time.Minute),
+		Source:     "telemetry",
+		Quality:    "live",
+		SOCPercent: f64(78.0),
+		SpeedKMH:   f64(68.0),
+	}); err != nil {
+		t.Fatalf("InsertTelemetrySample 2: %v", err)
+	}
+	if _, err := repo2.RecalculateOfflineEnrichment(ctx); err != nil {
+		t.Fatalf("RecalculateOfflineEnrichment telemetry backfill: %v", err)
+	}
+	var sSOC, eSOC, maxSpd *float64
+	if err := pool.QueryRow(ctx, `SELECT start_soc, end_soc, max_speed_kmh FROM core.trips WHERE id = $1`, tripID).Scan(&sSOC, &eSOC, &maxSpd); err != nil {
+		t.Fatalf("read backfilled trip SOC/speed: %v", err)
+	}
+	if sSOC == nil || *sSOC != 82.0 || eSOC == nil || *eSOC != 78.0 || maxSpd == nil || *maxSpd != 68.0 {
+		t.Fatalf("expected backfilled start_soc=82 end_soc=78 max_speed=68, got %v/%v/%v", sSOC, eSOC, maxSpd)
+	}
+	if roDSN != "" {
+		roPool, err := OpenPool(ctx, roDSN)
+		if err != nil {
+			t.Fatalf("re-open roPool for v_drive_telemetry: %v", err)
+		}
+		defer roPool.Close()
+		var cnt int
+		if err := roPool.QueryRow(ctx, `SELECT COUNT(*) FROM analytics.v_drive_telemetry WHERE trip_id = $1`, tripID).Scan(&cnt); err != nil || cnt != 2 {
+			t.Fatalf("expected ro role to read 2 rows from analytics.v_drive_telemetry, err=%v cnt=%d", err, cnt)
+		}
+	}
+
+	// 7. Merge live telemetry charging session into overlapping cloud_history record.
+	chgStart := tEnd.Add(12 * time.Minute)
+	if err := repo2.RecordChargingObservation(ctx, vehID, true, provider.TelemetrySnapshot{
+		ObservedAt:       chgStart,
+		ReceivedAt:       chgStart,
+		SOCPercent:       f64(50.0),
+		RangeKM:          f64(300.0),
+		ChargingPowerKW:  f64(7.2),
+		ChargingVoltageV: f64(220.0),
+		ChargingCurrentA: f64(32.0),
+	}); err != nil {
+		t.Fatalf("RecordChargingObservation start: %v", err)
+	}
+	if err := repo2.RecordChargingObservation(ctx, vehID, true, provider.TelemetrySnapshot{
+		ObservedAt:       chgStart.Add(30 * time.Minute),
+		ReceivedAt:       chgStart.Add(30 * time.Minute),
+		SOCPercent:       f64(60.0),
+		RangeKM:          f64(350.0),
+		ChargingPowerKW:  f64(11.0),
+		ChargingVoltageV: f64(221.0),
+		ChargingCurrentA: f64(31.5),
+	}); err != nil {
+		t.Fatalf("RecordChargingObservation update: %v", err)
+	}
+	if err := repo2.RecordChargingObservation(ctx, vehID, false, provider.TelemetrySnapshot{
+		ObservedAt: chgStart.Add(55 * time.Minute),
+		ReceivedAt: chgStart.Add(55 * time.Minute),
+		SOCPercent: f64(65.0),
+		RangeKM:    f64(380.0),
+	}); err != nil {
+		t.Fatalf("RecordChargingObservation end: %v", err)
+	}
+	merged, err := repo2.MergeTelemetryChargingSessions(ctx, vehID)
+	if err != nil || merged != 1 {
+		t.Fatalf("expected 1 merged charging session, err=%v merged=%d", err, merged)
+	}
+	var sessionCnt, sampleCnt int
+	var maxPwr, cStartSOC, cEndSOC *float64
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM core.charging_sessions WHERE vehicle_id = $1`, vehID).Scan(&sessionCnt); err != nil || sessionCnt != 1 {
+		t.Fatalf("expected exactly 1 charging session after merge, err=%v cnt=%d", err, sessionCnt)
+	}
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM core.charging_samples WHERE session_id = $1`, chargeID).Scan(&sampleCnt); err != nil || sampleCnt != 2 {
+		t.Fatalf("expected 2 charging_samples migrated to cloud session %d, err=%v cnt=%d", chargeID, err, sampleCnt)
+	}
+	if err := pool.QueryRow(ctx, `SELECT max_power_kw, start_soc, end_soc FROM core.charging_sessions WHERE id = $1`, chargeID).Scan(&maxPwr, &cStartSOC, &cEndSOC); err != nil {
+		t.Fatalf("read merged charging metadata: %v", err)
+	}
+	if maxPwr == nil || *maxPwr != 11.0 || cStartSOC == nil || *cStartSOC != 50.0 || cEndSOC == nil || *cEndSOC != 65.0 {
+		t.Fatalf("unexpected merged charging metadata: maxPwr=%v startSOC=%v endSOC=%v", maxPwr, cStartSOC, cEndSOC)
+	}
 }

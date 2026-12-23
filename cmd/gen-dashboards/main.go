@@ -1555,9 +1555,9 @@ ORDER BY 5 ASC NULLS LAST LIMIT 20;`,
 						}),
 
 					makeTimeseriesPanel(8, tPair(l, "车速与电量", "Speed & SOC"),
-						tPair(l, "仅实时采集的行程含曲线数据", "Live-polled drives only"),
+						tPair(l, "自动关联行程时间窗内的实时遥测车速与电量", "Live telemetry speed & SOC matched to this trip window"),
 						grid(0, 24, 24, 9),
-						fmt.Sprintf(`SELECT observed_at AS time, speed_kmh AS "%s", soc_percent AS "%s" FROM analytics.v_drive_positions WHERE %s AND (speed_kmh IS NOT NULL OR soc_percent IS NOT NULL) ORDER BY observed_at;`,
+						fmt.Sprintf(`SELECT observed_at AS time, speed_kmh AS "%s", soc_percent AS "%s" FROM analytics.v_drive_telemetry WHERE %s ORDER BY observed_at;`,
 							spdCol, socCol, tpc),
 						"velocitykmh",
 						[]map[string]interface{}{

@@ -674,10 +674,14 @@ func (f *fakeSettingsManager) SaveAndApplySettings(_ context.Context, upd storag
 	if upd.ClearAPIToken {
 		f.cur.APIToken = ""
 	}
+	if upd.ClearWakeToken {
+		f.cur.WakeToken = ""
+	}
 	f.cur.HasBarkURL = f.cur.BarkURL != ""
 	f.cur.HasWebhookSecret = f.cur.WebhookSecret != ""
 	f.cur.HasMQTTPassword = f.cur.MQTTPassword != ""
 	f.cur.HasAPIToken = f.cur.APIToken != ""
+	f.cur.HasWakeToken = f.cur.WakeToken != ""
 	return nil, nil
 }
 
@@ -781,8 +785,10 @@ func TestAdminSettingsCSRFAndHotApply(t *testing.T) {
 		"enable_climate_control":  {"on"},
 		"enable_charging_control": {"on"},
 		"bark_url":                {"https://api.day.app/new-bark-secret"},
+		"bark_icon":               {"https://example.com/mimate.png"},
 		"webhook_secret":          {"new-wh-secret"},
 		"mqtt_password":           {"new-mqtt-pass"},
+		"wake_token":              {"new-wake-secret"},
 	})
 	if rw.Code != http.StatusSeeOther {
 		t.Fatalf("expected 303 on valid settings POST, got %d", rw.Code)
@@ -790,15 +796,40 @@ func TestAdminSettingsCSRFAndHotApply(t *testing.T) {
 	if fsm.calls != 1 || fsm.lastUpd.Settings.QuietHours != "00:00-06:00" || !fsm.lastUpd.Settings.EnableClimateControl || !fsm.lastUpd.Settings.EnableChargingControl {
 		t.Fatalf("unexpected settings update: calls=%d upd=%+v", fsm.calls, fsm.lastUpd)
 	}
+	if fsm.lastUpd.Settings.BarkIcon != "https://example.com/mimate.png" || fsm.lastUpd.Settings.WakeToken != "new-wake-secret" {
+		t.Fatalf("expected bark_icon & wake_token preserved in update, got icon=%q wake=%q", fsm.lastUpd.Settings.BarkIcon, fsm.lastUpd.Settings.WakeToken)
+	}
 
 	after := getIndex()
-	if !strings.Contains(after, "http://nas.local:3000") {
-		t.Fatal("expected updated Grafana URL reflected immediately in GET /")
+	if !strings.Contains(after, "http://nas.local:3000") || !strings.Contains(after, "https://example.com/mimate.png") {
+		t.Fatal("expected updated Grafana URL & BarkIcon reflected immediately in GET /")
 	}
-	for _, secret := range []string{"new-bark-secret", "new-wh-secret", "new-mqtt-pass"} {
+	for _, secret := range []string{"new-bark-secret", "new-wh-secret", "new-mqtt-pass", "new-wake-secret"} {
 		if strings.Contains(after, secret) {
 			t.Fatalf("rendered HTML leaked updated secret %q", secret)
 		}
+	}
+
+	// Generate one-click Wake Token via CSRF-protected POST and verify dynamic clear.
+	reqGen := httptest.NewRequest(http.MethodPost, "/admin/wake-token/generate", strings.NewReader(url.Values{"csrf_token": {csrf}}.Encode()))
+	reqGen.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqGen.AddCookie(sessCookie)
+	rwGen := httptest.NewRecorder()
+	h.ServeHTTP(rwGen, reqGen)
+	if rwGen.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303 on wake-token generate, got %d", rwGen.Code)
+	}
+	genTok := srv.wakeToken()
+	if genTok == "" || !strings.Contains(getIndex(), genTok) {
+		t.Fatal("expected newly generated wake token displayed once on GET /")
+	}
+	srv.SetWakeToken("")
+	reqWakeCleared := httptest.NewRequest(http.MethodPost, "/api/v1/vehicles/1/wake-hint", nil)
+	reqWakeCleared.Header.Set("Authorization", "Bearer "+genTok)
+	rwWakeCleared := httptest.NewRecorder()
+	h.ServeHTTP(rwWakeCleared, reqWakeCleared)
+	if rwWakeCleared.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 after clearing wake token, got %d", rwWakeCleared.Code)
 	}
 }
 
