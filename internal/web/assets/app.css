@@ -358,7 +358,8 @@
     .subcard,
     .kpi-card,
     .confirm-dialog,
-    .modal-dialog {
+    .modal-dialog,
+    .photo-lightbox {
       corner-shape: squircle;
     }
   }
@@ -968,7 +969,8 @@
 
   /* Native modal <dialog> with top-layer transitions */
   dialog.confirm-dialog,
-  dialog.modal-dialog {
+  dialog.modal-dialog,
+  dialog.photo-lightbox {
     padding: 0;
     border-radius: var(--radius-lg);
     border: 1px solid var(--border-color);
@@ -984,19 +986,21 @@
 
   @media (prefers-reduced-motion: no-preference) {
     dialog.confirm-dialog,
-    dialog.modal-dialog {
+    dialog.modal-dialog,
+    dialog.photo-lightbox {
       transform: scale(0.96);
     }
   }
 
   @media (prefers-reduced-motion: reduce) {
     dialog.confirm-dialog,
-    dialog.modal-dialog {
+    dialog.modal-dialog,
+    dialog.photo-lightbox {
       transition-duration: 0.1s;
     }
   }
 
-  :is(dialog.confirm-dialog[open], dialog.modal-dialog[open]):where(:not([data-closing])) {
+  :is(dialog.confirm-dialog[open], dialog.modal-dialog[open], dialog.photo-lightbox[open]):where(:not([data-closing])) {
     opacity: 1;
 
     @starting-style {
@@ -1600,31 +1604,228 @@
     word-break: break-word;
   }
 
+  .photo-gallery-shell {
+    container: photo-gallery / inline-size;
+  }
+
   .photo-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+    grid-template-columns: 1fr;
     gap: 0.75rem;
   }
 
   .photo-card {
+    display: flex;
+    flex-direction: column;
     margin: 0;
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
     overflow: hidden;
-    background: var(--bg-subtle);
+    background: var(--bg-surface);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
   }
 
-  .photo-card img {
+  .photo-card:hover {
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .photo-trigger {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    inline-size: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: zoom-in;
+  }
+
+  .photo-trigger:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+
+  .photo-media {
+    position: relative;
     display: block;
-    width: 100%;
-    height: auto;
+    inline-size: 100%;
+    aspect-ratio: 16 / 10;
+    background: #0b1120;
+    overflow: hidden;
+  }
+
+  .photo-media img {
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
     object-fit: cover;
+    object-position: center;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .photo-media img {
+      transition: transform 0.2s ease;
+    }
+
+    .photo-trigger:hover .photo-media img,
+    .photo-trigger:focus-visible .photo-media img {
+      transform: scale(1.02);
+    }
+  }
+
+  .photo-zoom-hint {
+    position: absolute;
+    inset-block-end: 0.45rem;
+    inset-inline-end: 0.45rem;
+    padding: 0.15rem 0.45rem;
+    border-radius: 999px;
+    background: rgb(15 23 42 / 0.72);
+    color: #f8fafc;
+    font-size: 0.7rem;
+    line-height: 1.4;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+  }
+
+  .photo-trigger:hover .photo-zoom-hint,
+  .photo-trigger:focus-visible .photo-zoom-hint {
+    opacity: 1;
   }
 
   .photo-card figcaption {
-    font-size: 0.75rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.78rem;
+    padding: 0.45rem 0.65rem;
+    border-top: 1px solid var(--border-color);
+    background: var(--bg-surface);
+  }
+
+  .photo-label {
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+  }
+
+  .photo-time {
+    font-size: 0.72rem;
     color: var(--text-muted);
-    padding: 0.4rem 0.6rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .photo-card[data-photo-role="overhead"] .photo-media {
+    aspect-ratio: 4 / 3;
+  }
+
+  .photo-card[data-photo-role="overhead"] .photo-media img {
+    object-fit: contain;
+  }
+
+  @container photo-gallery (inline-size >= 26rem) {
+    .photo-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .photo-grid.has-overhead .photo-card[data-photo-role="overhead"] {
+      grid-column: 1 / -1;
+    }
+  }
+
+  @container photo-gallery (inline-size >= 44rem) {
+    .photo-grid.has-overhead {
+      grid-template-columns: minmax(11.5rem, 0.82fr) repeat(2, minmax(0, 1fr));
+      grid-template-rows: auto auto;
+      align-items: stretch;
+    }
+
+    .photo-grid.has-overhead .photo-card[data-photo-role="overhead"] {
+      grid-column: 1;
+      grid-row: 1 / span 2;
+    }
+
+    .photo-grid.has-overhead .photo-card[data-photo-role="overhead"] .photo-media {
+      aspect-ratio: auto;
+      flex: 1 1 auto;
+      min-block-size: 0;
+    }
+
+    .photo-grid.has-overhead .photo-card[data-photo-role="overhead"] .photo-media img {
+      object-fit: cover;
+      object-position: center;
+    }
+  }
+
+  dialog.photo-lightbox {
+    max-inline-size: min(68rem, calc(100dvw - 1.5rem));
+    inline-size: auto;
+    max-block-size: 92dvh;
+    overflow: hidden;
+    padding: 0;
+  }
+
+  dialog.photo-lightbox[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .photo-lightbox-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    padding: 0.6rem 0.85rem;
+    border-bottom: 1px solid var(--border-color);
+    background: var(--bg-surface);
+  }
+
+  .photo-lightbox-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.5rem;
+    min-inline-size: 0;
+  }
+
+  .photo-lightbox-title {
+    margin: 0;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .photo-lightbox-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .photo-lightbox-stage {
+    display: grid;
+    place-items: center;
+    background: #0b1120;
+    padding: 0.5rem;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  .photo-lightbox-stage img {
+    display: block;
+    max-inline-size: min(66rem, calc(100dvw - 2.5rem));
+    max-block-size: calc(90dvh - 4.5rem);
+    inline-size: auto;
+    block-size: auto;
+    object-fit: contain;
+    border-radius: 0.25rem;
   }
 
   .ha-compare-grid {

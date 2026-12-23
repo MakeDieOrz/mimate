@@ -1516,15 +1516,84 @@
     });
   }
 
-  // On-demand memory-only parking photo preview (lazy loaded only on click).
+  // On-demand memory-only parking photo preview (lazy loaded only on click) + lightbox modal.
   const photoGrid = document.getElementById("parking-photo-grid");
   const photoStatus = document.getElementById("parking-photo-status");
+  const photoLightbox = document.getElementById("photo-lightbox");
+  const photoLightboxImg = document.getElementById("photo-lightbox-img");
+  const photoLightboxTitle = document.getElementById("photo-lightbox-title");
+  const photoLightboxCounter = document.getElementById("photo-lightbox-counter");
+  const photoLightboxPrev = document.getElementById("photo-lightbox-prev");
+  const photoLightboxNext = document.getElementById("photo-lightbox-next");
+  let galleryItems = [];
+  let galleryIndex = 0;
+
+  const renderLightboxItem = (idx) => {
+    if (!galleryItems.length || !photoLightboxImg) return;
+    galleryIndex = ((idx % galleryItems.length) + galleryItems.length) % galleryItems.length;
+    const cur = galleryItems[galleryIndex];
+    photoLightboxImg.src = cur.src;
+    photoLightboxImg.alt = cur.label;
+    if (photoLightboxTitle) {
+      photoLightboxTitle.textContent = cur.timeText ? `${cur.label} · ${cur.timeText}` : cur.label;
+    }
+    if (photoLightboxCounter) {
+      photoLightboxCounter.textContent = `${galleryIndex + 1} / ${galleryItems.length}`;
+    }
+    const multi = galleryItems.length > 1;
+    if (photoLightboxPrev) photoLightboxPrev.hidden = !multi;
+    if (photoLightboxNext) photoLightboxNext.hidden = !multi;
+  };
+
+  const openPhotoLightbox = (idx) => {
+    if (!photoLightbox || typeof photoLightbox.showModal !== "function" || !galleryItems.length) return;
+    renderLightboxItem(idx);
+    photoLightbox.showModal();
+  };
+
+  if (photoLightbox) {
+    if (photoLightboxPrev) {
+      photoLightboxPrev.addEventListener("click", () => renderLightboxItem(galleryIndex - 1));
+    }
+    if (photoLightboxNext) {
+      photoLightboxNext.addEventListener("click", () => renderLightboxItem(galleryIndex + 1));
+    }
+    document.addEventListener("keydown", (e) => {
+      if (!photoLightbox.open || galleryItems.length <= 1) return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        renderLightboxItem(galleryIndex - 1);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        renderLightboxItem(galleryIndex + 1);
+      }
+    });
+    if (!("closedBy" in HTMLDialogElement.prototype)) {
+      const isOutside = (e, dialog) => {
+        const r = dialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let pressedOutside = false;
+      photoLightbox.addEventListener("pointerdown", (e) => {
+        pressedOutside = isOutside(e, photoLightbox);
+      });
+      photoLightbox.addEventListener("pointerup", (e) => {
+        if (pressedOutside && isOutside(e, photoLightbox)) {
+          closeTopLayer(photoLightbox, "cancel");
+        }
+        pressedOutside = false;
+      });
+    }
+  }
+
   for (const btn of document.querySelectorAll("[data-load-photos]")) {
     btn.addEventListener("click", async () => {
       const vid = btn.dataset.loadPhotos;
       if (!vid || !photoGrid || !photoStatus) return;
       photoStatus.textContent = "正在从小米云端按需拉取环视图元数据…";
       photoGrid.textContent = "";
+      photoGrid.classList.remove("has-overhead");
+      galleryItems = [];
       try {
         const res = await fetch(`/admin/vehicles/${encodeURIComponent(vid)}/parking-photos`, {
           credentials: "same-origin",
@@ -1533,8 +1602,8 @@
           photoStatus.textContent = `加载失败（HTTP ${res.status}）`;
           return;
         }
-        const items = await res.json();
-        if (!Array.isArray(items) || items.length === 0) {
+        const rawItems = await res.json();
+        if (!Array.isArray(rawItems) || rawItems.length === 0) {
           photoStatus.textContent = "当前暂无云端缓存的泊车环视图。";
           return;
         }
@@ -1546,22 +1615,73 @@
           LEFT: "左视",
           RIGHT: "右视",
         };
+        const orderMap = {
+          OVERHEAD: 0,
+          FRONT: 1,
+          REAR: 2,
+          BACK: 2,
+          LEFT: 3,
+          RIGHT: 4,
+        };
+        const items = rawItems.slice().sort((a, b) => {
+          const oa = orderMap[a.picture_type] ?? 5;
+          const ob = orderMap[b.picture_type] ?? 5;
+          return oa - ob;
+        });
+        const hasOverhead = items.some((it) => it.picture_type === "OVERHEAD");
+        photoGrid.classList.toggle("has-overhead", hasOverhead);
+
         const stamp = Date.now();
-        for (const it of items) {
+        items.forEach((it, idx) => {
+          const label = labelMap[it.picture_type] || it.picture_type;
+          const timeText = it.captured_at ? new Date(it.captured_at).toLocaleString("zh-CN") : "";
+          const src = `/admin/vehicles/${encodeURIComponent(vid)}/parking-photos/${encodeURIComponent(it.picture_type)}?t=${stamp}`;
+          galleryItems.push({ label, timeText, src });
+
           const fig = document.createElement("figure");
           fig.className = "photo-card";
+          fig.dataset.photoRole = it.picture_type === "OVERHEAD" ? "overhead" : "side";
+
+          const trigger = document.createElement("button");
+          trigger.type = "button";
+          trigger.className = "photo-trigger";
+          trigger.setAttribute("aria-label", `放大查看${label}`);
+          trigger.addEventListener("click", () => openPhotoLightbox(idx));
+
+          const media = document.createElement("span");
+          media.className = "photo-media";
+
           const img = document.createElement("img");
-          img.alt = labelMap[it.picture_type] || it.picture_type;
+          img.alt = label;
           img.loading = "lazy";
-          img.src = `/admin/vehicles/${encodeURIComponent(vid)}/parking-photos/${encodeURIComponent(it.picture_type)}?t=${stamp}`;
+          img.src = src;
+
+          const zoomHint = document.createElement("span");
+          zoomHint.className = "photo-zoom-hint";
+          zoomHint.setAttribute("aria-hidden", "true");
+          zoomHint.textContent = "放大";
+
+          media.appendChild(img);
+          media.appendChild(zoomHint);
+
           const cap = document.createElement("figcaption");
-          const dt = it.captured_at ? new Date(it.captured_at).toLocaleString("zh-CN") : "";
-          cap.textContent = `${labelMap[it.picture_type] || it.picture_type}${dt ? " · " + dt : ""}`;
-          fig.appendChild(img);
-          fig.appendChild(cap);
+          const labelEl = document.createElement("span");
+          labelEl.className = "photo-label";
+          labelEl.textContent = label;
+          cap.appendChild(labelEl);
+          if (timeText) {
+            const timeEl = document.createElement("span");
+            timeEl.className = "photo-time num";
+            timeEl.textContent = timeText;
+            cap.appendChild(timeEl);
+          }
+
+          trigger.appendChild(media);
+          trigger.appendChild(cap);
+          fig.appendChild(trigger);
           photoGrid.appendChild(fig);
-        }
-        photoStatus.textContent = `已加载 ${items.length} 张环视图（内存临时解密，关闭页面即释放）。`;
+        });
+        photoStatus.textContent = `已加载 ${items.length} 张环视图，点击任意图片可放大预览（内存临时解密，关闭页面即释放）。`;
       } catch (_) {
         photoStatus.textContent = "加载泊车环视图失败，请稍后重试。";
       }

@@ -267,7 +267,9 @@
                 {{end}}
               </div>
               <div id="parking-photo-status" class="muted mt-xs" role="status" aria-live="polite">点击后临时拉取显示，不落盘保存。</div>
-              <div id="parking-photo-grid" class="photo-grid mt-xs"></div>
+              <div class="photo-gallery-shell mt-xs">
+                <div id="parking-photo-grid" class="photo-grid"></div>
+              </div>
             </div>
           </details>
           {{end}}
@@ -1266,6 +1268,23 @@
     </form>
   </dialog>
   {{end}}
+
+  <dialog id="photo-lightbox" class="photo-lightbox" closedby="any" aria-labelledby="photo-lightbox-title">
+    <div class="photo-lightbox-header">
+      <div class="photo-lightbox-meta">
+        <h2 id="photo-lightbox-title" class="photo-lightbox-title">泊车环视图</h2>
+        <span id="photo-lightbox-counter" class="muted num"></span>
+      </div>
+      <div class="photo-lightbox-actions">
+        <button type="button" id="photo-lightbox-prev" class="btn btn-sm" aria-label="上一张">‹ 上一张</button>
+        <button type="button" id="photo-lightbox-next" class="btn btn-sm" aria-label="下一张">下一张 ›</button>
+        <button type="button" class="btn-icon" data-close-modal="photo-lightbox" aria-label="关闭">×</button>
+      </div>
+    </div>
+    <div class="photo-lightbox-stage">
+      <img id="photo-lightbox-img" alt="">
+    </div>
+  </dialog>
 
   <dialog id="confirm-dialog" class="confirm-dialog" closedby="any" aria-labelledby="confirm-title">
     <h1 id="confirm-title">确认操作</h1>

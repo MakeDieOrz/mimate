@@ -1116,13 +1116,13 @@ func TestV17APIsPhotosReportAndHATabs(t *testing.T) {
 	rwIdx := httptest.NewRecorder()
 	h.ServeHTTP(rwIdx, reqIdx)
 	body := rwIdx.Body.String()
-	for _, want := range []string{"tab-report", "用车报告", "tab-ha", "HA 集成", "data-load-photos=", "ha-lovelace-yaml", "report-md"} {
+	for _, want := range []string{"tab-report", "用车报告", "tab-ha", "HA 集成", "data-load-photos=", "photo-gallery-shell", `id="photo-lightbox"`, `closedby="any"`, "ha-lovelace-yaml", "report-md"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("expected %q in GET / HTML", want)
 		}
 	}
-	if strings.Contains(body, "onclick=") {
-		t.Fatal("GET / HTML must not contain inline onclick handlers (strict CSP)")
+	if strings.Contains(body, "onclick=") || strings.Contains(body, `style="`) {
+		t.Fatal("GET / HTML must not contain inline onclick/style attributes (strict CSP)")
 	}
 
 	reqList := httptest.NewRequest(http.MethodGet, "/admin/vehicles/1/parking-photos", nil)
