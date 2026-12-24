@@ -4,7 +4,7 @@
 
 *MiMate is an unofficial, self-hosted, read-only-by-default data logger and analytics dashboard for Xiaomi EVs (Go + PostgreSQL 16 + Grafana), with Home Assistant integration, Bark/Webhook alerts, CLI, and a 16-tool read-only MCP server.*
 
-> 当前版本：`v1.0.0-rc.8`（预发布，双架构镜像 `linux/amd64` / `linux/arm64`：`ghcr.io/makedieorz/mimate:v1.0.0-rc.8` 与 `ghcr.io/makedieorz/mimate-grafana:v1.0.0-rc.8`）
+> 当前版本：`v1.0.0`（双架构镜像 `linux/amd64` / `linux/arm64`：`ghcr.io/makedieorz/mimate:v1.0.0` 与 `ghcr.io/makedieorz/mimate-grafana:v1.0.0`）
 
 ---
 
@@ -277,7 +277,7 @@ docker compose up -d
 ## 常见问题
 
 **为什么当天的行程或充电没有马上出现？**
-先到管理台「运行日志」和 Grafana「10 · 系统健康」确认采集状态。如果车辆之前处于 `Suspended`（休眠挂起）且兜底探测间隔被改成了 `0`，实时采集不会主动唤醒车辆；可将「设置」中的休眠兜底探测间隔设为 `5` 分钟（`v1.0.0-rc.4` 起默认值），或在「账号/车辆」页面点「立即同步」。
+先到管理台「运行日志」和 Grafana「10 · 系统健康」确认采集状态。如果车辆之前处于 `Suspended`（休眠挂起）且兜底探测间隔被改成了 `0`，实时采集不会主动唤醒车辆；可将「设置」中的休眠兜底探测间隔设为 `5` 分钟（默认值），或在「账号/车辆」页面点「立即同步」。
 
 **为什么某些历史行程没有车速曲线、某些充电记录没有功率曲线？**
 小米云端历史接口只返回行程摘要和稀疏轨迹点，不包含秒级车速或充电功率。实时采集开启期间经过的行程与充电记录会自动保存实时曲线（并自动合并进云端记录）。
