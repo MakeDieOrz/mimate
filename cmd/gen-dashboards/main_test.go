@@ -180,6 +180,25 @@ func TestGeneratedDashboardsIntegrity(t *testing.T) {
 							t.Fatalf("03-trip-detail in %s must query %s", p, col)
 						}
 					}
+					if panel["id"] == float64(8) && (panel["type"] != "trend" || !strings.Contains(rawStr, "MIN(observed_at) OVER ()")) {
+						t.Fatalf("03-trip-detail panel 8 in %s must be an elapsed-time trend curve, got type=%v", p, panel["type"])
+					}
+				}
+				if spec.Slug == "05-charging-detail" && (panel["id"] == float64(9) || panel["id"] == float64(10)) {
+					if panel["type"] != "trend" || !strings.Contains(rawStr, "MIN(observed_at) OVER ()") {
+						t.Fatalf("05-charging-detail panel %v in %s must be an elapsed-time trend curve, got type=%v", panel["id"], p, panel["type"])
+					}
+				}
+				if (spec.Slug == "02-drives" && (panel["id"] == float64(7) || panel["id"] == float64(10))) ||
+					(spec.Slug == "04-charging" && (panel["id"] == float64(8) || panel["id"] == float64(10))) {
+					pRaw, _ := json.Marshal(panel)
+					ps := strings.ReplaceAll(string(pRaw), `\u0026`, "&")
+					if !strings.Contains(ps, "from=${__data.fields.start_ms}&to=${__data.fields.end_ms}") {
+						t.Fatalf("%s panel %v in %s must pass row-scoped start_ms/end_ms in drill URL", spec.Slug, panel["id"], p)
+					}
+					if !strings.Contains(ps, `"custom.hidden"`) {
+						t.Fatalf("%s panel %v in %s must hide start_ms/end_ms helper columns", spec.Slug, panel["id"], p)
+					}
 				}
 				if spec.Slug == "06-efficiency" {
 					for _, token := range []string{"analytics.v_daily_ad", "driving_energy_pct", "v_efficiency_correlation"} {

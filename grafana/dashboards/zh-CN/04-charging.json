@@ -660,7 +660,7 @@
                   {
                     "targetBlank": false,
                     "title": "查看充电详情",
-                    "url": "/d/mimate-05-charging-detail?var-vehicle_id=${vehicle_id}\u0026var-session_id=${__value.raw}\u0026from=${__from}\u0026to=${__to}"
+                    "url": "/d/mimate-05-charging-detail?var-vehicle_id=${vehicle_id}\u0026var-session_id=${__value.raw}\u0026from=${__data.fields.start_ms}\u0026to=${__data.fields.end_ms}"
                   }
                 ]
               }
@@ -701,6 +701,30 @@
                 "value": "prefix:¥"
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "start_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "end_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
           }
         ]
       },
@@ -721,7 +745,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", started_at AS \"时间\", effective_energy_kwh AS \"电量(kWh)\", effective_cost AS \"费用(¥)\", COALESCE(NULLIF(geofence_name, ''), NULLIF(location_name, ''), '-') AS \"地点\" FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND effective_energy_kwh IS NOT NULL ORDER BY effective_energy_kwh DESC LIMIT 10;",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"时间\", effective_energy_kwh AS \"电量(kWh)\", effective_cost AS \"费用(¥)\", COALESCE(NULLIF(geofence_name, ''), NULLIF(location_name, ''), '-') AS \"地点\", FLOOR(EXTRACT(EPOCH FROM (started_at - interval '2 minutes')) * 1000)::bigint AS start_ms, CEIL(EXTRACT(EPOCH FROM (COALESCE(ended_at, started_at + GREATEST(COALESCE(duration_sec, 300), 300) * interval '1 second') + interval '2 minutes')) * 1000)::bigint AS end_ms FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND effective_energy_kwh IS NOT NULL ORDER BY effective_energy_kwh DESC LIMIT 10;",
           "refId": "A"
         }
       ],
@@ -767,7 +791,7 @@
                   {
                     "targetBlank": false,
                     "title": "查看充电详情",
-                    "url": "/d/mimate-05-charging-detail?var-vehicle_id=${vehicle_id}\u0026var-session_id=${__value.raw}\u0026from=${__from}\u0026to=${__to}"
+                    "url": "/d/mimate-05-charging-detail?var-vehicle_id=${vehicle_id}\u0026var-session_id=${__value.raw}\u0026from=${__data.fields.start_ms}\u0026to=${__data.fields.end_ms}"
                   }
                 ]
               }
@@ -856,6 +880,30 @@
                 "value": "prefix:¥"
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "start_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "end_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
           }
         ]
       },
@@ -876,7 +924,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", started_at AS \"开始时间\", ended_at AS \"结束时间\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"时长\", COALESCE(NULLIF(charge_type, ''), '-') AS \"类型\", effective_energy_kwh AS \"有效电量(kWh)\", energy_input_kwh AS \"输入电量(kWh)\", charge_loss_pct AS \"损耗(%)\", effective_cost AS \"费用(¥)\", COALESCE(NULLIF(location_name, ''), NULLIF(geofence_name, ''), '-') AS \"充电桩/地点\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"地理围栏\", CASE energy_source_priority WHEN 'meter' THEN '家充桩电表 (最高)' WHEN 'cloud_bill' THEN '官方超充账单 (高)' WHEN 'bill' THEN '官方账单 (高)' WHEN 'vehicle_counter' THEN '车端累计 (中)' WHEN 'power_integral' THEN '功率积分 (估算)' WHEN 'soc_delta' THEN 'SOC 估算 (备选)' ELSE COALESCE(energy_source_priority, '未知') END AS \"对账依据\" FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"开始时间\", ended_at AS \"结束时间\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"时长\", COALESCE(NULLIF(charge_type, ''), '-') AS \"类型\", effective_energy_kwh AS \"有效电量(kWh)\", energy_input_kwh AS \"输入电量(kWh)\", charge_loss_pct AS \"损耗(%)\", effective_cost AS \"费用(¥)\", COALESCE(NULLIF(location_name, ''), NULLIF(geofence_name, ''), '-') AS \"充电桩/地点\", COALESCE(NULLIF(geofence_name, ''), '-') AS \"地理围栏\", CASE energy_source_priority WHEN 'meter' THEN '家充桩电表 (最高)' WHEN 'cloud_bill' THEN '官方超充账单 (高)' WHEN 'bill' THEN '官方账单 (高)' WHEN 'vehicle_counter' THEN '车端累计 (中)' WHEN 'power_integral' THEN '功率积分 (估算)' WHEN 'soc_delta' THEN 'SOC 估算 (备选)' ELSE COALESCE(energy_source_priority, '未知') END AS \"对账依据\", FLOOR(EXTRACT(EPOCH FROM (started_at - interval '2 minutes')) * 1000)::bigint AS start_ms, CEIL(EXTRACT(EPOCH FROM (COALESCE(ended_at, started_at + GREATEST(COALESCE(duration_sec, 300), 300) * interval '1 second') + interval '2 minutes')) * 1000)::bigint AS end_ms FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;",
           "refId": "A"
         }
       ],

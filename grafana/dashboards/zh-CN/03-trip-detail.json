@@ -663,6 +663,30 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "开始时间"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "结束时间"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "里程(km)"
             },
             "properties": [
@@ -751,13 +775,14 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "自动关联行程时间窗内的实时遥测车速与电量",
+      "description": "以本次行程起点为 0 分展开实时曲线，切换下拉框自动适配时间轴",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
           "custom": {
+            "axisLabel": "车速(km/h)",
             "drawStyle": "line",
             "fillOpacity": 15,
             "gradientMode": "opacity",
@@ -773,9 +798,64 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "耗时"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " 分"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "车速(km/h)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "电量(%)"
             },
             "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineInterpolation",
+                "value": "smooth"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "auto"
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 5
+              },
               {
                 "id": "custom.axisPlacement",
                 "value": "right"
@@ -785,11 +865,22 @@
                 "value": "percent"
               },
               {
-                "id": "min",
+                "id": "custom.axisLabel",
+                "value": "电量(%)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.axisSoftMin",
                 "value": 0
               },
               {
-                "id": "max",
+                "id": "custom.axisSoftMax",
                 "value": 100
               }
             ]
@@ -817,17 +908,18 @@
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
-        }
+        },
+        "xField": "耗时"
       },
       "targets": [
         {
-          "format": "time_series",
-          "rawSql": "SELECT observed_at AS time, speed_kmh AS \"车速(km/h)\", soc_percent AS \"电量(%)\" FROM analytics.v_drive_telemetry WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN trip_id = '${trip_id:raw}'::bigint ELSE trip_id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) ORDER BY observed_at;",
+          "format": "table",
+          "rawSql": "SELECT (EXTRACT(EPOCH FROM (observed_at - MIN(observed_at) OVER ())) / 60.0)::double precision AS \"耗时\", speed_kmh AS \"车速(km/h)\", soc_percent AS \"电量(%)\" FROM analytics.v_drive_telemetry WHERE (CASE WHEN '${trip_id:raw}' ~ '^[0-9]+$' THEN trip_id = '${trip_id:raw}'::bigint ELSE trip_id = (SELECT id FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) ORDER BY observed_at;",
           "refId": "A"
         }
       ],
       "title": "车速与电量",
-      "type": "timeseries"
+      "type": "trend"
     }
   ],
   "refresh": "5m",

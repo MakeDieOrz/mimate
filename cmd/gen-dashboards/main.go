@@ -428,6 +428,63 @@ func makeDualAxisTrendPanel(id int, title, desc string, gp map[string]int, sql, 
 	}
 }
 
+func makeDetailCurveTrendPanel(id int, title, desc string, gp map[string]int, sql, xField, xUnit, leftUnit, leftAxisLabel string, overrides []map[string]interface{}, calcs []string) map[string]interface{} {
+	custom := map[string]interface{}{
+		"drawStyle":         "line",
+		"lineInterpolation": "smooth",
+		"lineWidth":         2,
+		"fillOpacity":       15,
+		"gradientMode":      "opacity",
+		"showPoints":        "auto",
+		"pointSize":         4,
+		"spanNulls":         true,
+	}
+	if leftAxisLabel != "" {
+		custom["axisLabel"] = leftAxisLabel
+	}
+	defaults := map[string]interface{}{
+		"color":  map[string]interface{}{"mode": "palette-classic"},
+		"custom": custom,
+	}
+	if leftUnit != "" {
+		defaults["unit"] = leftUnit
+	}
+	allOverrides := make([]map[string]interface{}, 0, len(overrides)+1)
+	if xField != "" && xUnit != "" {
+		allOverrides = append(allOverrides, overrideUnitDecimals(xField, xUnit, 1))
+	}
+	allOverrides = append(allOverrides, overrides...)
+	if len(calcs) == 0 {
+		calcs = []string{"min", "mean", "max"}
+	}
+	return map[string]interface{}{
+		"id":          id,
+		"type":        "trend",
+		"title":       title,
+		"description": desc,
+		"gridPos":     gp,
+		"datasource":  ds(),
+		"targets":     targetTable(sql),
+		"fieldConfig": map[string]interface{}{
+			"defaults":  defaults,
+			"overrides": allOverrides,
+		},
+		"options": map[string]interface{}{
+			"xField": xField,
+			"legend": map[string]interface{}{
+				"displayMode": "table",
+				"showLegend":  true,
+				"placement":   "bottom",
+				"calcs":       calcs,
+			},
+			"tooltip": map[string]interface{}{
+				"mode": "multi",
+				"sort": "desc",
+			},
+		},
+	}
+}
+
 func makeRowPanel(id int, title string, y int) map[string]interface{} {
 	return map[string]interface{}{
 		"id":        id,
@@ -889,6 +946,25 @@ func overrideUnit(name, unit string) map[string]interface{} {
 		"matcher": map[string]interface{}{"id": "byName", "options": name},
 		"properties": []map[string]interface{}{
 			{"id": "unit", "value": unit},
+		},
+	}
+}
+
+func overrideUnitDecimals(name, unit string, decimals int) map[string]interface{} {
+	return map[string]interface{}{
+		"matcher": map[string]interface{}{"id": "byName", "options": name},
+		"properties": []map[string]interface{}{
+			{"id": "unit", "value": unit},
+			{"id": "decimals", "value": decimals},
+		},
+	}
+}
+
+func overrideHidden(name string) map[string]interface{} {
+	return map[string]interface{}{
+		"matcher": map[string]interface{}{"id": "byName", "options": name},
+		"properties": []map[string]interface{}{
+			{"id": "custom.hidden", "value": true},
 		},
 	}
 }
@@ -1405,7 +1481,7 @@ ORDER BY (days_remaining < 0) ASC NULLS LAST, days_remaining ASC NULLS LAST LIMI
 				durCol := tPair(l, "时长", "Duration")
 				consCol := tPair(l, "电耗(kWh/100km)", "kWh/100km")
 				weightedConsExpr := `COALESCE((SUM(energy_used_kwh) FILTER (WHERE distance_km > 0 AND energy_used_kwh > 0) / NULLIF(SUM(distance_km) FILTER (WHERE distance_km > 0 AND energy_used_kwh > 0), 0)) * 100.0, AVG(avg_consumption) FILTER (WHERE avg_consumption IS NOT NULL))`
-				drillURL := fmt.Sprintf("/d/%s03-trip-detail?var-vehicle_id=${vehicle_id}&var-trip_id=${__value.raw}&from=${__from}&to=${__to}", uidPrefix)
+				drillURL := fmt.Sprintf("/d/%s03-trip-detail?var-vehicle_id=${vehicle_id}&var-trip_id=${__value.raw}&from=${__data.fields.start_ms}&to=${__data.fields.end_ms}", uidPrefix)
 				return []map[string]interface{}{
 					makeRowPanel(201, tPair(l, "行驶概览", "Driving Overview"), 0),
 					makeStatPanel(2, l, tPair(l, "行程次数", "Total Drives"), tPair(l, "所选时间范围内的行程总数", "Trips in range"), grid(0, 1, 6, 4),
@@ -1458,7 +1534,7 @@ ORDER BY (days_remaining < 0) ASC NULLS LAST, days_remaining ASC NULLS LAST LIMI
 					makeTablePanel(10, tPair(l, "单程里程 Top 10 排行榜", "Top 10 Longest Drives"),
 						tPair(l, "点击 ID 跳转至对应轨迹与能耗详情", "Click ID to open route & energy breakdown"),
 						grid(0, 22, 24, 7),
-						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", distance_km AS "%s", %s AS "%s", avg_consumption AS "%s", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_district, ''), NULLIF(start_city, ''), '-') AS "%s", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_district, ''), NULLIF(end_city, ''), '-') AS "%s" FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at) AND distance_km IS NOT NULL ORDER BY distance_km DESC LIMIT 10;`,
+						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", distance_km AS "%s", %s AS "%s", avg_consumption AS "%s", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_district, ''), NULLIF(start_city, ''), '-') AS "%s", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_district, ''), NULLIF(end_city, ''), '-') AS "%s", FLOOR(EXTRACT(EPOCH FROM (started_at - interval '2 minutes')) * 1000)::bigint AS start_ms, CEIL(EXTRACT(EPOCH FROM (COALESCE(ended_at, started_at + GREATEST(COALESCE(duration_sec, 300), 300) * interval '1 second') + interval '2 minutes')) * 1000)::bigint AS end_ms FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at) AND distance_km IS NOT NULL ORDER BY distance_km DESC LIMIT 10;`,
 							tPair(l, "开始时间", "Started At"), tPair(l, "里程(km)", "Distance (km)"),
 							formatDurationSQL("duration_sec"), durCol, consCol,
 							tPair(l, "起点", "Start"), tPair(l, "终点", "End"), vc),
@@ -1467,13 +1543,15 @@ ORDER BY (days_remaining < 0) ASC NULLS LAST, days_remaining ASC NULLS LAST LIMI
 							overrideWidth("ID", 64),
 							overrideUnit(tPair(l, "里程(km)", "Distance (km)"), " km"),
 							overrideColorThresholds(consCol, effThresholds, "color-text"),
+							overrideHidden("start_ms"),
+							overrideHidden("end_ms"),
 						}),
 
 					makeRowPanel(203, tPair(l, "最近行程明细", "Recent Drives Log"), 29),
 					makeTablePanel(7, tPair(l, "最近行程（点击 ID 查看轨迹详情）", "Recent Drives (Click ID for Route Detail)"),
 						tPair(l, "点击最左侧 ID 可跳转至行程详情", "Click ID to open route detail"),
 						grid(0, 30, 24, 11),
-						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", ended_at AS "%s", %s AS "%s", distance_km AS "%s", energy_used_kwh AS "%s", avg_consumption AS "%s", avg_speed_kmh AS "%s", max_speed_kmh AS "%s", assisted_drive_km AS "%s", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_district, ''), NULLIF(start_city, ''), '-') AS "%s", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_district, ''), NULLIF(end_city, ''), '-') AS "%s", %s AS "%s" FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;`,
+						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", ended_at AS "%s", %s AS "%s", distance_km AS "%s", energy_used_kwh AS "%s", avg_consumption AS "%s", avg_speed_kmh AS "%s", max_speed_kmh AS "%s", assisted_drive_km AS "%s", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_district, ''), NULLIF(start_city, ''), '-') AS "%s", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_district, ''), NULLIF(end_city, ''), '-') AS "%s", %s AS "%s", FLOOR(EXTRACT(EPOCH FROM (started_at - interval '2 minutes')) * 1000)::bigint AS start_ms, CEIL(EXTRACT(EPOCH FROM (COALESCE(ended_at, started_at + GREATEST(COALESCE(duration_sec, 300), 300) * interval '1 second') + interval '2 minutes')) * 1000)::bigint AS end_ms FROM analytics.v_drives WHERE %s AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;`,
 							tPair(l, "开始时间", "Started At"), tPair(l, "结束时间", "Ended At"),
 							formatDurationSQL("duration_sec"), durCol,
 							tPair(l, "里程(km)", "Distance (km)"), tPair(l, "耗电(kWh)", "Energy (kWh)"),
@@ -1489,6 +1567,8 @@ ORDER BY (days_remaining < 0) ASC NULLS LAST, days_remaining ASC NULLS LAST LIMI
 							overrideUnit(tPair(l, "里程(km)", "Distance (km)"), " km"),
 							overrideUnit(tPair(l, "耗电(kWh)", "Energy (kWh)"), " kWh"),
 							overrideColorThresholds(consCol, effThresholds, "color-text"),
+							overrideHidden("start_ms"),
+							overrideHidden("end_ms"),
 						}),
 				}
 			},
@@ -1573,6 +1653,8 @@ ORDER BY (days_remaining < 0) ASC NULLS LAST, days_remaining ASC NULLS LAST LIMI
 							qualitySQL("quality", l), tPair(l, "质量", "Quality"), tc),
 						[]map[string]interface{}{
 							overrideWidth("ID", 64),
+							overrideWidth(tPair(l, "开始时间", "Started At"), 160),
+							overrideWidth(tPair(l, "结束时间", "Ended At"), 160),
 							overrideUnit(tPair(l, "里程(km)", "Distance (km)"), " km"),
 							overrideUnit(tPair(l, "耗电(kWh)", "Energy (kWh)"), " kWh"),
 							overrideUnit(idleCol, " kWh"),
@@ -1580,15 +1662,17 @@ ORDER BY (days_remaining < 0) ASC NULLS LAST, days_remaining ASC NULLS LAST LIMI
 							overrideUnit(hvacPctCol, "percent"),
 						}),
 
-					makeTimeseriesPanel(8, tPair(l, "车速与电量", "Speed & SOC"),
-						tPair(l, "自动关联行程时间窗内的实时遥测车速与电量", "Live telemetry speed & SOC matched to this trip window"),
+					makeDetailCurveTrendPanel(8, tPair(l, "车速与电量", "Speed & SOC"),
+						tPair(l, "以本次行程起点为 0 分展开实时曲线，切换下拉框自动适配时间轴", "Plots elapsed minutes from trip start so the curve always fills the chart"),
 						grid(0, 22, 24, 9),
-						fmt.Sprintf(`SELECT observed_at AS time, speed_kmh AS "%s", soc_percent AS "%s" FROM analytics.v_drive_telemetry WHERE %s ORDER BY observed_at;`,
-							spdCol, socCol, tpc),
-						"velocitykmh",
+						fmt.Sprintf(`SELECT (EXTRACT(EPOCH FROM (observed_at - MIN(observed_at) OVER ())) / 60.0)::double precision AS "%s", speed_kmh AS "%s", soc_percent AS "%s" FROM analytics.v_drive_telemetry WHERE %s ORDER BY observed_at;`,
+							tPair(l, "耗时", "Elapsed"), spdCol, socCol, tpc),
+						tPair(l, "耗时", "Elapsed"), tPair(l, " 分", " min"),
+						"velocitykmh", spdCol,
 						[]map[string]interface{}{
-							overrideAxisRight(socCol, "percent", fptr(0), fptr(100)),
-						}, "line", []string{"min", "mean", "max"}),
+							overrideSeriesColor(spdCol, "blue"),
+							overrideTrendRightLine(socCol, "percent", socCol, "orange", fptr(0), fptr(100)),
+						}, []string{"min", "mean", "max"}),
 				}
 			},
 		},
@@ -1608,7 +1692,7 @@ ORDER BY (days_remaining < 0) ASC NULLS LAST, days_remaining ASC NULLS LAST LIMI
 			Panels: func(l lang, uidPrefix, _ string) []map[string]interface{} {
 				vc := vehicleCond("vehicle_id")
 				durCol := tPair(l, "时长", "Duration")
-				drillURL := fmt.Sprintf("/d/%s05-charging-detail?var-vehicle_id=${vehicle_id}&var-session_id=${__value.raw}&from=${__from}&to=${__to}", uidPrefix)
+				drillURL := fmt.Sprintf("/d/%s05-charging-detail?var-vehicle_id=${vehicle_id}&var-session_id=${__value.raw}&from=${__data.fields.start_ms}&to=${__data.fields.end_ms}", uidPrefix)
 				return []map[string]interface{}{
 					makeStatPanel(2, l, tPair(l, "充电次数", "Charging Sessions"), "", grid(0, 0, 6, 4),
 						fmt.Sprintf(`SELECT COUNT(*) AS "Sessions" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at);`, vc), "", nil, nil, nil, "value"),
@@ -1653,20 +1737,22 @@ ORDER BY (days_remaining < 0) ASC NULLS LAST, days_remaining ASC NULLS LAST LIMI
 					makeTablePanel(10, tPair(l, "单次充电量 Top 10", "Top 10 Charges by Energy"),
 						tPair(l, "按有效充入电量降序排行，点击 ID 查看详情", "Largest sessions by effective energy"),
 						grid(14, 13, 10, 8),
-						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", effective_energy_kwh AS "%s", effective_cost AS "%s", COALESCE(NULLIF(geofence_name, ''), NULLIF(location_name, ''), '-') AS "%s" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) AND effective_energy_kwh IS NOT NULL ORDER BY effective_energy_kwh DESC LIMIT 10;`,
+						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", effective_energy_kwh AS "%s", effective_cost AS "%s", COALESCE(NULLIF(geofence_name, ''), NULLIF(location_name, ''), '-') AS "%s", FLOOR(EXTRACT(EPOCH FROM (started_at - interval '2 minutes')) * 1000)::bigint AS start_ms, CEIL(EXTRACT(EPOCH FROM (COALESCE(ended_at, started_at + GREATEST(COALESCE(duration_sec, 300), 300) * interval '1 second') + interval '2 minutes')) * 1000)::bigint AS end_ms FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) AND effective_energy_kwh IS NOT NULL ORDER BY effective_energy_kwh DESC LIMIT 10;`,
 							tPair(l, "时间", "Started At"), tPair(l, "电量(kWh)", "Energy (kWh)"), tPair(l, "费用(¥)", "Cost (CNY)"), tPair(l, "地点", "Place"), vc),
 						[]map[string]interface{}{
 							overrideDataLink("ID", tPair(l, "查看充电详情", "Open Charging Detail"), drillURL),
 							overrideWidth("ID", 58),
 							overrideUnit(tPair(l, "电量(kWh)", "Energy (kWh)"), " kWh"),
 							overrideUnit(tPair(l, "费用(¥)", "Cost (CNY)"), "prefix:¥"),
+							overrideHidden("start_ms"),
+							overrideHidden("end_ms"),
 						}),
 
 					makeRowPanel(402, tPair(l, "充电明细", "Charging Sessions Log"), 21),
 					makeTablePanel(8, tPair(l, "充电记录（点击 ID 查看明细与曲线）", "Charging Sessions (Click ID for Detail)"),
 						tPair(l, "点击最左侧 ID 跳转至详情页查看关联桩记录、超充账单与曲线", "Click ID to open detail view"),
 						grid(0, 22, 24, 10),
-						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", ended_at AS "%s", %s AS "%s", COALESCE(NULLIF(charge_type, ''), '-') AS "%s", effective_energy_kwh AS "%s", energy_input_kwh AS "%s", charge_loss_pct AS "%s", effective_cost AS "%s", COALESCE(NULLIF(location_name, ''), NULLIF(geofence_name, ''), '-') AS "%s", COALESCE(NULLIF(geofence_name, ''), '-') AS "%s", %s AS "%s" FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;`,
+						fmt.Sprintf(`SELECT id AS "ID", started_at AS "%s", ended_at AS "%s", %s AS "%s", COALESCE(NULLIF(charge_type, ''), '-') AS "%s", effective_energy_kwh AS "%s", energy_input_kwh AS "%s", charge_loss_pct AS "%s", effective_cost AS "%s", COALESCE(NULLIF(location_name, ''), NULLIF(geofence_name, ''), '-') AS "%s", COALESCE(NULLIF(geofence_name, ''), '-') AS "%s", %s AS "%s", FLOOR(EXTRACT(EPOCH FROM (started_at - interval '2 minutes')) * 1000)::bigint AS start_ms, CEIL(EXTRACT(EPOCH FROM (COALESCE(ended_at, started_at + GREATEST(COALESCE(duration_sec, 300), 300) * interval '1 second') + interval '2 minutes')) * 1000)::bigint AS end_ms FROM analytics.v_charges WHERE %s AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;`,
 							tPair(l, "开始时间", "Started At"), tPair(l, "结束时间", "Ended At"),
 							formatDurationSQL("duration_sec"), durCol,
 							tPair(l, "类型", "Type"),
@@ -1686,6 +1772,8 @@ ORDER BY (days_remaining < 0) ASC NULLS LAST, days_remaining ASC NULLS LAST LIMI
 							overrideUnit(tPair(l, "输入电量(kWh)", "Input (kWh)"), " kWh"),
 							overrideUnit(tPair(l, "损耗(%)", "Loss (%)"), "percent"),
 							overrideUnit(tPair(l, "费用(¥)", "Cost (CNY)"), "prefix:¥"),
+							overrideHidden("start_ms"),
+							overrideHidden("end_ms"),
 						}),
 				}
 			},
@@ -1740,6 +1828,8 @@ ORDER BY (days_remaining < 0) ASC NULLS LAST, days_remaining ASC NULLS LAST LIMI
 							tPair(l, "峰谷电费明细", "TOU Breakdown"), sc),
 						[]map[string]interface{}{
 							overrideWidth("ID", 64),
+							overrideWidth(tPair(l, "开始时间", "Started At"), 160),
+							overrideWidth(tPair(l, "结束时间", "Ended At"), 160),
 							overrideUnit(tPair(l, "有效电量(kWh)", "Effective (kWh)"), " kWh"),
 							overrideUnit(tPair(l, "输入电量(kWh)", "Input (kWh)"), " kWh"),
 							overrideUnit(tPair(l, "电表电量(kWh)", "Meter (kWh)"), " kWh"),
@@ -1769,25 +1859,29 @@ ORDER BY (days_remaining < 0) ASC NULLS LAST, days_remaining ASC NULLS LAST LIMI
 							overrideUnit(tPair(l, "储值卡抵扣(¥)", "Card (CNY)"), "prefix:¥"),
 						}),
 
-					makeTimeseriesPanel(9, tPair(l, "充电功率与电量", "Power & SOC"),
-						tPair(l, "仅实时采集的记录含曲线数据", "Live-polled sessions only"),
+					makeDetailCurveTrendPanel(9, tPair(l, "充电功率与电量", "Power & SOC"),
+						tPair(l, "以本次充电起点为 0 分展开实时曲线（仅实时采集的记录含采样点）", "Elapsed minutes from session start (live-polled sessions only)"),
 						grid(0, 15, 12, 9),
-						fmt.Sprintf(`SELECT observed_at AS time, power_kw AS "%s", soc_percent AS "%s" FROM analytics.v_charge_samples WHERE %s ORDER BY observed_at;`,
-							pwrCol, socCol, ssc),
-						"kwatt",
+						fmt.Sprintf(`SELECT (EXTRACT(EPOCH FROM (observed_at - MIN(observed_at) OVER ())) / 60.0)::double precision AS "%s", power_kw AS "%s", soc_percent AS "%s" FROM analytics.v_charge_samples WHERE %s ORDER BY observed_at;`,
+							tPair(l, "耗时", "Elapsed"), pwrCol, socCol, ssc),
+						tPair(l, "耗时", "Elapsed"), tPair(l, " 分", " min"),
+						"kwatt", pwrCol,
 						[]map[string]interface{}{
-							overrideAxisRight(socCol, "percent", fptr(0), fptr(100)),
-						}, "line", []string{"mean", "max", "lastNotNull"}),
+							overrideSeriesColor(pwrCol, "green"),
+							overrideTrendRightLine(socCol, "percent", socCol, "orange", fptr(0), fptr(100)),
+						}, []string{"mean", "max", "lastNotNull"}),
 
-					makeTimeseriesPanel(10, tPair(l, "电压与电流", "Voltage & Current"),
-						tPair(l, "仅实时采集的记录含曲线数据", "Live-polled sessions only"),
+					makeDetailCurveTrendPanel(10, tPair(l, "电压与电流", "Voltage & Current"),
+						tPair(l, "以本次充电起点为 0 分展开实时曲线（仅实时采集的记录含采样点）", "Elapsed minutes from session start (live-polled sessions only)"),
 						grid(12, 15, 12, 9),
-						fmt.Sprintf(`SELECT observed_at AS time, voltage_v AS "%s", current_a AS "%s" FROM analytics.v_charge_samples WHERE %s ORDER BY observed_at;`,
-							voltCol, currCol, ssc),
-						"volt",
+						fmt.Sprintf(`SELECT (EXTRACT(EPOCH FROM (observed_at - MIN(observed_at) OVER ())) / 60.0)::double precision AS "%s", voltage_v AS "%s", current_a AS "%s" FROM analytics.v_charge_samples WHERE %s ORDER BY observed_at;`,
+							tPair(l, "耗时", "Elapsed"), voltCol, currCol, ssc),
+						tPair(l, "耗时", "Elapsed"), tPair(l, " 分", " min"),
+						"volt", voltCol,
 						[]map[string]interface{}{
-							overrideAxisRight(currCol, "amp", nil, nil),
-						}, "line", []string{"min", "mean", "max"}),
+							overrideSeriesColor(voltCol, "blue"),
+							overrideTrendRightLine(currCol, "amp", currCol, "orange", nil, nil),
+						}, []string{"min", "mean", "max"}),
 				}
 			},
 		},

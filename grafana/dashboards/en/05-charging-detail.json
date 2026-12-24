@@ -340,6 +340,30 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "Started At"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Ended At"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "Effective (kWh)"
             },
             "properties": [
@@ -556,13 +580,14 @@
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Live-polled sessions only",
+      "description": "Elapsed minutes from session start (live-polled sessions only)",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
           "custom": {
+            "axisLabel": "Power (kW)",
             "drawStyle": "line",
             "fillOpacity": 15,
             "gradientMode": "opacity",
@@ -578,9 +603,64 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "Elapsed"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " min"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Power (kW)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "SOC (%)"
             },
             "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineInterpolation",
+                "value": "smooth"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "auto"
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 5
+              },
               {
                 "id": "custom.axisPlacement",
                 "value": "right"
@@ -590,11 +670,22 @@
                 "value": "percent"
               },
               {
-                "id": "min",
+                "id": "custom.axisLabel",
+                "value": "SOC (%)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              },
+              {
+                "id": "custom.axisSoftMin",
                 "value": 0
               },
               {
-                "id": "max",
+                "id": "custom.axisSoftMax",
                 "value": 100
               }
             ]
@@ -622,30 +713,32 @@
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
-        }
+        },
+        "xField": "Elapsed"
       },
       "targets": [
         {
-          "format": "time_series",
-          "rawSql": "SELECT observed_at AS time, power_kw AS \"Power (kW)\", soc_percent AS \"SOC (%)\" FROM analytics.v_charge_samples WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN session_id = '${session_id:raw}'::bigint ELSE session_id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) ORDER BY observed_at;",
+          "format": "table",
+          "rawSql": "SELECT (EXTRACT(EPOCH FROM (observed_at - MIN(observed_at) OVER ())) / 60.0)::double precision AS \"Elapsed\", power_kw AS \"Power (kW)\", soc_percent AS \"SOC (%)\" FROM analytics.v_charge_samples WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN session_id = '${session_id:raw}'::bigint ELSE session_id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) ORDER BY observed_at;",
           "refId": "A"
         }
       ],
       "title": "Power \u0026 SOC",
-      "type": "timeseries"
+      "type": "trend"
     },
     {
       "datasource": {
         "type": "postgres",
         "uid": "mimate-pg-ro"
       },
-      "description": "Live-polled sessions only",
+      "description": "Elapsed minutes from session start (live-polled sessions only)",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "palette-classic"
           },
           "custom": {
+            "axisLabel": "Voltage (V)",
             "drawStyle": "line",
             "fillOpacity": 15,
             "gradientMode": "opacity",
@@ -661,9 +754,64 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "Elapsed"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": " min"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Voltage (V)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "blue",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "Current (A)"
             },
             "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineInterpolation",
+                "value": "smooth"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "auto"
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 5
+              },
               {
                 "id": "custom.axisPlacement",
                 "value": "right"
@@ -671,6 +819,17 @@
               {
                 "id": "unit",
                 "value": "amp"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "Current (A)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
               }
             ]
           }
@@ -697,17 +856,18 @@
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
-        }
+        },
+        "xField": "Elapsed"
       },
       "targets": [
         {
-          "format": "time_series",
-          "rawSql": "SELECT observed_at AS time, voltage_v AS \"Voltage (V)\", current_a AS \"Current (A)\" FROM analytics.v_charge_samples WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN session_id = '${session_id:raw}'::bigint ELSE session_id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) ORDER BY observed_at;",
+          "format": "table",
+          "rawSql": "SELECT (EXTRACT(EPOCH FROM (observed_at - MIN(observed_at) OVER ())) / 60.0)::double precision AS \"Elapsed\", voltage_v AS \"Voltage (V)\", current_a AS \"Current (A)\" FROM analytics.v_charge_samples WHERE (CASE WHEN '${session_id:raw}' ~ '^[0-9]+$' THEN session_id = '${session_id:raw}'::bigint ELSE session_id = (SELECT id FROM analytics.v_charges WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) ORDER BY started_at DESC LIMIT 1) END) ORDER BY observed_at;",
           "refId": "A"
         }
       ],
       "title": "Voltage \u0026 Current",
-      "type": "timeseries"
+      "type": "trend"
     }
   ],
   "refresh": "5m",

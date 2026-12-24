@@ -737,7 +737,7 @@
                   {
                     "targetBlank": false,
                     "title": "Open Trip Detail",
-                    "url": "/d/mimate-en-03-trip-detail?var-vehicle_id=${vehicle_id}\u0026var-trip_id=${__value.raw}\u0026from=${__from}\u0026to=${__to}"
+                    "url": "/d/mimate-en-03-trip-detail?var-vehicle_id=${vehicle_id}\u0026var-trip_id=${__value.raw}\u0026from=${__data.fields.start_ms}\u0026to=${__data.fields.end_ms}"
                   }
                 ]
               }
@@ -810,6 +810,30 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "start_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "end_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
           }
         ]
       },
@@ -830,7 +854,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", started_at AS \"Started At\", distance_km AS \"Distance (km)\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\", avg_consumption AS \"kWh/100km\", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_district, ''), NULLIF(start_city, ''), '-') AS \"Start\", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_district, ''), NULLIF(end_city, ''), '-') AS \"End\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND distance_km IS NOT NULL ORDER BY distance_km DESC LIMIT 10;",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"Started At\", distance_km AS \"Distance (km)\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\", avg_consumption AS \"kWh/100km\", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_district, ''), NULLIF(start_city, ''), '-') AS \"Start\", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_district, ''), NULLIF(end_city, ''), '-') AS \"End\", FLOOR(EXTRACT(EPOCH FROM (started_at - interval '2 minutes')) * 1000)::bigint AS start_ms, CEIL(EXTRACT(EPOCH FROM (COALESCE(ended_at, started_at + GREATEST(COALESCE(duration_sec, 300), 300) * interval '1 second') + interval '2 minutes')) * 1000)::bigint AS end_ms FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) AND distance_km IS NOT NULL ORDER BY distance_km DESC LIMIT 10;",
           "refId": "A"
         }
       ],
@@ -876,7 +900,7 @@
                   {
                     "targetBlank": false,
                     "title": "Open Trip Detail",
-                    "url": "/d/mimate-en-03-trip-detail?var-vehicle_id=${vehicle_id}\u0026var-trip_id=${__value.raw}\u0026from=${__from}\u0026to=${__to}"
+                    "url": "/d/mimate-en-03-trip-detail?var-vehicle_id=${vehicle_id}\u0026var-trip_id=${__value.raw}\u0026from=${__data.fields.start_ms}\u0026to=${__data.fields.end_ms}"
                   }
                 ]
               }
@@ -985,6 +1009,30 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "start_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "end_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
           }
         ]
       },
@@ -1005,7 +1053,7 @@
       "targets": [
         {
           "format": "table",
-          "rawSql": "SELECT id AS \"ID\", started_at AS \"Started At\", ended_at AS \"Ended At\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\", distance_km AS \"Distance (km)\", energy_used_kwh AS \"Energy (kWh)\", avg_consumption AS \"kWh/100km\", avg_speed_kmh AS \"Avg Speed\", max_speed_kmh AS \"Max Speed\", assisted_drive_km AS \"AD (km)\", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_district, ''), NULLIF(start_city, ''), '-') AS \"Start\", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_district, ''), NULLIF(end_city, ''), '-') AS \"End\", COALESCE(quality, '-') AS \"Quality\" FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;",
+          "rawSql": "SELECT id AS \"ID\", started_at AS \"Started At\", ended_at AS \"Ended At\", CASE WHEN duration_sec IS NULL OR duration_sec \u003c= 0 THEN '-' WHEN duration_sec \u003e= 3600 THEN (duration_sec / 3600)::int || 'h ' || ((duration_sec % 3600) / 60)::int || 'm' WHEN duration_sec \u003e= 60 THEN (duration_sec / 60)::int || 'm' ELSE duration_sec::int || 's' END AS \"Duration\", distance_km AS \"Distance (km)\", energy_used_kwh AS \"Energy (kWh)\", avg_consumption AS \"kWh/100km\", avg_speed_kmh AS \"Avg Speed\", max_speed_kmh AS \"Max Speed\", assisted_drive_km AS \"AD (km)\", COALESCE(NULLIF(start_geofence, ''), NULLIF(start_address, ''), NULLIF(start_district, ''), NULLIF(start_city, ''), '-') AS \"Start\", COALESCE(NULLIF(end_geofence, ''), NULLIF(end_address, ''), NULLIF(end_district, ''), NULLIF(end_city, ''), '-') AS \"End\", COALESCE(quality, '-') AS \"Quality\", FLOOR(EXTRACT(EPOCH FROM (started_at - interval '2 minutes')) * 1000)::bigint AS start_ms, CEIL(EXTRACT(EPOCH FROM (COALESCE(ended_at, started_at + GREATEST(COALESCE(duration_sec, 300), 300) * interval '1 second') + interval '2 minutes')) * 1000)::bigint AS end_ms FROM analytics.v_drives WHERE (CASE WHEN '${vehicle_id:raw}' ~ '^[0-9]+$' THEN vehicle_id = '${vehicle_id:raw}'::bigint ELSE TRUE END) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 100;",
           "refId": "A"
         }
       ],

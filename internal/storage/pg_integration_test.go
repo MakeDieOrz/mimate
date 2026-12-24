@@ -305,6 +305,23 @@ func TestPostgresIntegrationAuditSuite(t *testing.T) {
 		if err := roPool.QueryRow(ctx, `SELECT COUNT(*) FROM analytics.v_drive_telemetry WHERE trip_id = $1`, tripID).Scan(&cnt); err != nil || cnt != 2 {
 			t.Fatalf("expected ro role to read 2 rows from analytics.v_drive_telemetry, err=%v cnt=%d", err, cnt)
 		}
+		rows, err := roPool.Query(ctx, `SELECT (EXTRACT(EPOCH FROM (observed_at - MIN(observed_at) OVER ())) / 60.0)::double precision FROM analytics.v_drive_telemetry WHERE trip_id = $1 ORDER BY observed_at`, tripID)
+		if err != nil {
+			t.Fatalf("elapsed-minute query on analytics.v_drive_telemetry failed: %v", err)
+		}
+		var elapsed []float64
+		for rows.Next() {
+			var m float64
+			if err := rows.Scan(&m); err != nil {
+				rows.Close()
+				t.Fatalf("scan elapsed minute: %v", err)
+			}
+			elapsed = append(elapsed, m)
+		}
+		rows.Close()
+		if len(elapsed) != 2 || elapsed[0] != 0 || elapsed[1] <= 0 {
+			t.Fatalf("expected elapsed minutes [0, >0], got %v", elapsed)
+		}
 	}
 
 	// 7. Merge live telemetry charging session into overlapping cloud_history record.
